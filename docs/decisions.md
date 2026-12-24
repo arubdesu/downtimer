@@ -2169,7 +2169,7 @@ What counts as superseded for AppleGit: the AppleGit recipe's package installs A
 
 ## 164. The nightly feed is `upd8s.downtimer.jp.net` and stable will be `updates.downtimer.jp.net`, each its own bucket, and the feed file is `index.xml`
 
-**Decided 2026-12-24 (operator, T12).** The R2 bucket `downtimer-uwotm8s`, connected as the custom domain `https://upd8s.downtimer.jp.net` with a minimum TLS version of 1.2, is the nightly channel: the newest build, released whenever the operator runs `tools/release.sh`. Stable is to be a separate bucket on `https://updates.downtimer.jp.net`, not created yet. Each bucket holds its own feed and its own archives. The feed file is `index.xml`, in the format the updater parses (Sparkle's appcast format, unchanged). Archives are named `Downtimer-<version>-<build>.zip` and uploaded with `Cache-Control: max-age=31536000, immutable`, and `index.xml` with `Cache-Control: max-age=300`. Zip stays the archive format. A build reads one feed, so the app has no channel switcher, and one is a later concern recorded in T12.
+**Decided 2026-12-24 (operator, T12).** The R2 bucket `downtimer-uwotm8s`, connected as the custom domain `https://upd8s.downtimer.jp.net` with a minimum TLS version of 1.2, is the nightly channel: the newest build, released whenever the operator runs `tools/release.sh`. Stable is to be a separate bucket on `https://updates.downtimer.jp.net`, not created yet. Each bucket holds its own feed and its own archives. The feed file is `index.xml`, in the format the updater parses (Sparkle's appcast format, unchanged). Archives are named `Downtimer-<version>-<build>.zip` and uploaded with `Cache-Control: max-age=31536000, immutable`, and `index.xml` with `Cache-Control: max-age=300`. Zip stays the archive format. A build reads one feed, so the app has no channel switcher, and one is a later concern recorded in T12. **Amended 2026-12-25:** archives are uploaded under `releases/<version>/<build>/` (decision *Each release's archives live under `releases/<version>/<build>/`, and the feed names them there*).
 
 **Why:** a channel per bucket keeps a nightly from ever appearing in the stable feed by a wrong key, and lets stable move to another host by DNS alone. `index.xml` keeps the file distinct from Sparkle's `appcast.xml`, so nobody reading the bucket takes it for a feed Sparkle reads. A name with the build in it never changes meaning, so it can be cached for a year, and the feed is the one object that must be fresh. Zip, because the updater unpacks with `ditto -x -k`, which reads zip and nothing else, and a second format would be a second unpack path to verify.
 
@@ -2185,7 +2185,7 @@ What counts as superseded for AppleGit: the AppleGit recipe's package installs A
 
 ## 166. A release is one script the operator runs by hand, which prints each upload and waits for Return
 
-**Decided 2026-12-24 (operator, T12).** `tools/release.sh` is the release, run from inside this checkout: build signed with `INSTALL_DIR=""`, zip with `ditto`, `notarytool submit --wait` with the status checked, `stapler staple` and `validate`, `spctl --assess --type execute`, re-zip as `Downtimer-<version>-<build>.zip`, the disk image of decision *A first install is the notarized disk image, dragged into the user's own Applications folder* unless `--no-dmg`, fetch the live `index.xml` over https (404 or 403 is an empty feed), `release_feed.py`, then each upload printed in full and run only after Return: the zip, the disk image, then `index.xml`. Uploads use 7bridge's `wrangler` by absolute path with `--remote` always passed, from `build/release`. It refuses to start outside the checkout, with a `wrangler.toml`, `wrangler.json` or `wrangler.jsonc` in the working directory or above it, or with a dirty tree unless `ALLOW_DIRTY=1`. `--dry-run` does everything up to the uploads with an ad hoc build, no notarization, and a throwaway key unless one is given. The README's *Publishing an update (experimental)* has the control flow and the exit codes.
+**Decided 2026-12-24 (operator, T12).** `tools/release.sh` is the release, run from inside this checkout: build signed with `INSTALL_DIR=""`, zip with `ditto`, `notarytool submit --wait` with the status checked, `stapler staple` and `validate`, `spctl --assess --type execute`, re-zip as `Downtimer-<version>-<build>.zip`, the disk image of decision *A first install is the notarized disk image, dragged into the user's own Applications folder* unless `--no-dmg`, fetch the live `index.xml` over https (404 or 403 is an empty feed), `release_feed.py`, then each upload printed in full and run only after Return: the zip, the disk image, then `index.xml`. **Amended 2026-12-25:** the order is the zip, the disk image, `Downtimer.dmg`, `releases/latest.json`, then `index.xml`, with the archives under `releases/<version>/<build>/` (decisions *Each release's archives live under `releases/<version>/<build>/`, and the feed names them there* and *A "latest" URL is a 302 a Worker answers from `releases/latest.json`, and how it is served waits on the operator*). Uploads use 7bridge's `wrangler` by absolute path with `--remote` always passed, from `build/release`. It refuses to start outside the checkout, with a `wrangler.toml`, `wrangler.json` or `wrangler.jsonc` in the working directory or above it, or with a dirty tree unless `ALLOW_DIRTY=1`. `--dry-run` does everything up to the uploads with an ad hoc build, no notarization, and a throwaway key unless one is given. The README's *Publishing an update (experimental)* has the control flow and the exit codes.
 
 **Why:** the steps have an order that matters twice (staple before the archive, archives before the feed) and a mistake in either ships something a copy cannot verify or a feed naming an archive that is not there. Every outward step is the operator's to see first, per the repository's no-surprises rule, so the command is printed and waits. The live feed is fetched so a release on another Mac never drops earlier entries, and a fetch that fails for any other reason stops rather than writing a feed without them. A wrangler config above the working directory would be read, and possibly written, by the upload, which is another project's state. `--remote` because wrangler 4 may write to local storage without it and report success.
 
@@ -2207,11 +2207,43 @@ What counts as superseded for AppleGit: the AppleGit recipe's package installs A
 
 **Cost:** `Downtimer.dmg` is cached for up to 300 seconds, so a click just after a release can download the previous build, which then updates itself. A `--no-dmg` release leaves `Downtimer.dmg` one release behind. The page can drift from the app in anything the tests do not hold: its summary of the lights and of what the app never does is prose. Whether Pages' default `Cache-Control` for HTML yields to `_headers` is not measured until the first deploy.
 
+## 169. Each release's archives live under `releases/<version>/<build>/`, and the feed names them there
+
+**Decided 2026-12-25 (operator, T12).** `tools/release.sh` uploads a release's zip and disk image as `releases/<version>/<build>/Downtimer-<version>-<build>.zip` and `.dmg`, with `Cache-Control: max-age=31536000, immutable`, and passes the zip's versioned URL to `release_feed.py` as the new item's enclosure. Earlier items are written back from the fields they were read with, so they keep their URLs. 0.1.0 build `20261224.0757`, published before this, stays at the flat `/Downtimer-0.1.0-20261224.0757.zip` and `.dmg`, and those objects stay for as long as the feed names them. A version or build with any character but letters, digits, `.`, `_` and `-` stops the release at exit 8, because each becomes a folder name. This amends decision *The nightly feed is `upd8s.downtimer.jp.net` and stable will be `updates.downtimer.jp.net`, each its own bucket, and the feed file is `index.xml`*, which put the archives at the bucket's root.
+
+**Why:** a folder per version and build gives each release a URL that never changes meaning, so it can be cached for a year, and a unit that can be listed and removed together. The operator expects to keep roughly every version, so the root would otherwise collect two files a release with nothing grouping them. Rewriting the earlier enclosures would send a copy that already read the feed to a URL its cached copy does not name, for no gain.
+
+**Cost:** the bucket's root keeps the 0.1.0 objects, a layout nobody would choose, and the feed mixes two URL shapes. R2 has no folders, only key prefixes, so "a release's folder" is two objects removed one at a time.
+
+## 170. A "latest" URL is a 302 a Worker answers from `releases/latest.json`, and how it is served waits on the operator
+
+**Decided 2026-12-25 (operator, T12).** `tools/release.sh` writes `releases/latest.json`, `{"version", "build", "zip", "dmg"}` with paths on the bucket's host and `"dmg": null` under `--no-dmg`, and uploads it after the archives and before `index.xml`, with `Cache-Control: max-age=300`. `workers/latest-redirect` is a Worker whose `latestRedirect` answers `/releases/latest/Downtimer.dmg` and `/releases/latest/Downtimer.zip` with a **302**, never a 301, to the pointer's path, with `Cache-Control: no-store`. A missing or unreadable pointer, a path that is not under `/releases/`, or an archive the bucket does not hold gives a 404. Every path outside `/releases/latest/` is passed on unchanged. Its `wrangler.jsonc` binds the bucket and has no route and no custom domain, so a deploy of it serves nothing yet, and no page or document links a latest URL. How it is served is open, to the operator, in T12: either `get.downtimer.jp.net` as the Worker's Custom Domain, or a route `upd8s.downtimer.jp.net/releases/latest/*` deployed and checked with `curl -sI` before anything links it.
+
+**Why:** a redirect costs no storage, and a copy under `latest/` would be a third copy of every disk image. 302 because browsers cache a 301 with no expiry, so a 301 would pin a person to one release for good. The pointer is written by the release that knows what it uploaded, and goes up after the archives so it never names one that is not there, and before the feed so the redirect never lags it. The Worker checks the archive exists rather than trusting the pointer, so a removed build answers 404 rather than sending a browser to nothing. The serving is left open because Cloudflare's documentation does not say whether a Worker route takes precedence over an R2 custom domain on the same hostname, checked on 2026-12-25. The routes page says "Routes add Workers functionality to your existing proxied hostnames, in front of your application server", and that routes "take precedence if configured on the same hostname" over a Worker's Custom Domain (https://developers.cloudflare.com/workers/configuration/routing/routes/). R2's limits page says custom domains let you "mutate content via Cloudflare Workers" (https://developers.cloudflare.com/r2/platform/limits/). Neither names an R2 custom domain and a route together.
+
+**Cost:** a Worker to deploy and keep, and a node gate in `run-tests.sh`, which fails on a Mac without node. `get.downtimer.jp.net` would add a hostname and a DNS record, and its paths outside `/releases/latest/` would reach nothing. A route on `upd8s` rests on a behavior measured once by the operator, not documented. Under `--no-dmg` the latest disk image answers 404 while `Downtimer.dmg` still serves the previous one. Workers' free plan limits requests a day, which is not measured against this traffic.
+
+## 171. The root `Downtimer.dmg` stays, uploaded with every disk image
+
+**Decided 2026-12-25 (operator).** `tools/release.sh` keeps uploading each disk image a second time as `Downtimer.dmg` at the bucket's root, with `Cache-Control: max-age=300`, after the versioned disk image and before the pointer. The splash page keeps linking `https://upd8s.downtimer.jp.net/Downtimer.dmg`. Once a latest URL is served and checked, the page could link `/releases/latest/Downtimer.dmg` instead and the copy could stop, which is a later decision and not this one.
+
+**Why:** the splash page links it, and changing the page waits on the latest redirect, which is not served yet. A copy is one more object of about 12 MB, which the storage math in *Remove an old build from R2* in `docs/releasing.md` absorbs.
+
+**Cost:** each disk image is stored twice while the copy is newest, and the copy is one more upload behind its own Return. Decision *The splash page lives in `site/`, is deployed by hand, and links a stable `Downtimer.dmg`* is unchanged.
+
+## 172. Old builds are removed by hand, one object at a time, and never one the feed or the pointer names
+
+**Decided 2026-12-25 (operator).** `docs/releasing.md`'s *Remove an old build from R2* lists what is in the bucket with read-only commands, then removes an old nightly's `releases/<version>/<build>/` zip and disk image with `wrangler r2 object delete <bucket>/<key> --remote`, run by the operator. A build `index.xml` names, the build `releases/latest.json` names, `Downtimer.dmg`, the pointer and `index.xml` are never removed. Stable versions are kept.
+
+**Why:** a copy reads the feed and downloads the zip the item it chose names, so removing a named zip turns that update into a failed download, and removing the pointer's archive turns the latest URL into a 404. Storage is cheap enough to keep nearly everything: a release is about 24 MB with a disk image and 11.4 MB without, R2's free tier is 10 GB-month, about 400 releases with a disk image, and past it storage is $0.015 per GB-month on the operator's current plan (https://developers.cloudflare.com/r2/pricing/), with no egress charge. A year of nightly releases with disk images is about 8.8 GB.
+
+**Cost:** `release_feed.py` keeps every earlier item, so today every published build is named and none can be removed without first taking its item out of the feed, which no tool here does (T12). wrangler has no command to list a bucket's objects, so the full list needs the dashboard or an R2 API token with object read access. R2's price for new subscriptions is $0.0185 per GB-month from 1 January 2027, and existing ones move to it on 15 March 2027, per the same pricing page.
+
 ## What we chose not to do
 
 An option rejected, a claim that proved false, and a feature held back. Each is here because the reasoning behind it is plausible enough to arrive at again, and rediscovering why it fails costs more than reading it.
 
-## 169. Partial clone (`--filter=blob:none`) — rejected
+## 173. Partial clone (`--filter=blob:none`) — rejected
 
 **The anti-pattern:** adopting a technique because a neighboring tool uses it well, without checking that the question it answers is the question you have.
 
@@ -2223,7 +2255,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none for the recipe repos. If downtimer ever caches reference repositories of its own, revisit — that is exactly the case partial clone is for.
 
-## 170. osquery *can* reach upstream — retracted claim
+## 174. osquery *can* reach upstream — retracted claim
 
 **The anti-pattern:** asserting a dependency's limits from familiarity rather than from its table list, then designing around a wall that was never there. This one was repeated confidently several times before anybody checked, which is why it is kept.
 
@@ -2233,7 +2265,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost / limits:** no auth headers, so `api.github.com` sits at 60 requests/hour unauthenticated — which is what genuinely rules out pre-commit hook currency, rather than any lack of capability. One request per row and no caching, so `GROUP BY` or a `DISTINCT` subquery is load-bearing, not cosmetic.
 
-## 171. Fuzzy duration expectations in the UI — deferred
+## 175. Fuzzy duration expectations in the UI — deferred
 
 **A decision withheld rather than made:** the honest version needs duration data across many runs, and a plausible-sounding threshold ladder invented without it would be worse than showing nothing. Tracked as T27 in `design-blockage-and-todos.md`, unblocked by the churn history as it accumulates.
 
@@ -2252,7 +2284,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Worth knowing before designing it:** the three lights differ by an order of magnitude — 9.8s, 8.0s and 1.5s on the same run — and light 3's cheapest path is the one currently taken. Any estimate that treats "a re-scan" as one duration will be wrong about two of the three.
 
-## 172. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
+## 176. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
 
 **Rejected for now:** teaching `downtimer-provenance` to read Spotlight so light 3 keeps its Spotlight answers without osqueryi.
 
@@ -2262,7 +2294,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none measured. Two levers would change that and are recorded in T1: reading munki's usage database with Python's `sqlite3` would free the disuse check from osquery, and an `NSMetadataQuery` for application bundles in the helper could stand in for the `apps`-table scope sweep.
 
-## 173. One default per setting through `dtconfig.setting` for location settings — rejected
+## 177. One default per setting through `dtconfig.setting` for location settings — rejected
 
 **Rejected:** reading the twelve paths and lists that fall back to empty in code (`StatusPath` in eight modules, `AutopkgRecipeMapPath`, `AutopkgCacheDir`, `AutopkgAppDirs`, `GitRoots`, `AutopkgOverrideDirs`, `AutopkgCliSearchPath`, `SofaFeedURL`, the usage database and three munki paths) through `dtconfig.setting`, so each had one default.
 

@@ -7,6 +7,7 @@ real ones, since they only read and write the fixture. Each fake answers only th
 built for and fails on any other, so a changed invocation fails a test instead of passing it.
 """
 
+import json
 import os
 import re
 import shutil
@@ -28,6 +29,10 @@ DOMAIN = "release.invalid"
 BUCKET = "fixture-bucket"
 BUILD = "20261224.0700"
 RELEASE_NAME = "Downtimer-0.1.0-" + BUILD
+# Where a release's archives go: one folder per version and build, never written twice.
+RELEASE_FOLDER = "releases/0.1.0/" + BUILD
+ZIP_OBJECT = RELEASE_FOLDER + "/" + RELEASE_NAME + ".zip"
+DMG_OBJECT = RELEASE_FOLDER + "/" + RELEASE_NAME + ".dmg"
 # The fake build.sh: records what it was given and lays down a bundle sealing it, as build.sh does.
 FAKE_BUILD = """#!/bin/bash
 set -euo pipefail
@@ -42,7 +47,7 @@ cat >"${root}/build/Downtimer.app/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key><string>com.github.arubdesu.downtimer</string>
-	<key>CFBundleShortVersionString</key><string>0.1.0 (fixture)</string>
+	<key>CFBundleShortVersionString</key><string>${FAKE_SHORT_VERSION-0.1.0 (fixture)}</string>
 	<key>CFBundleVersion</key><string>@BUILD@</string>
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>DowntimerUpdatePublicEDKey</key><string>${UPDATE_PUBLIC_KEY}</string>
@@ -172,6 +177,12 @@ class ReleaseFixture(unittest.TestCase):
     def release_path(self, name: str) -> str:
         return os.path.join(self.root, "build", "release", name)
 
+    def pointer(self) -> Dict[str, object]:
+        with open(self.release_path("latest.json")) as handle:
+            loaded = json.load(handle)
+        self.assertIsInstance(loaded, dict)
+        return dict(loaded)
+
 
 class Arguments(ReleaseFixture):
     def test_help_prints_the_usage_and_runs_nothing(self) -> None:
@@ -255,6 +266,15 @@ class Refusals(ReleaseFixture):
         self.assertEqual(status, 8, output)
         self.assertIn("DowntimerUpdateFeedURL", output)
 
+    def test_a_version_that_would_nest_a_folder_or_break_the_pointer_is_refused(self) -> None:
+        # The version is the first word, so a space never reaches the check.
+        for version in ("0.1/0", '0.1"0', "0.1\\0"):
+            with self.subTest(version=version):
+                status, output = self.run_release("--dry-run", FAKE_SHORT_VERSION=version)
+                self.assertEqual(status, 8, output)
+                self.assertIn("is not letters, digits", output)
+                self.assertFalse(os.path.exists(self.release_path("latest.json")))
+
 
 class DryRun(ReleaseFixture):
     def test_the_dry_run_builds_ad_hoc_writes_the_feed_and_uploads_nothing(self) -> None:
@@ -276,22 +296,24 @@ class DryRun(ReleaseFixture):
         self.assertTrue(os.path.isfile(self.release_path(RELEASE_NAME + ".zip")))
         items = release_feed.read_feed_items(self.release_path("index.xml"))
         self.assertEqual(
-            [item["url"] for item in items], ["https://{}/{}.zip".format(DOMAIN, RELEASE_NAME)]
+            [item["url"] for item in items], ["https://{}/{}".format(DOMAIN, ZIP_OBJECT)]
         )
         self.assertEqual(items[0]["version"], BUILD)
         self.assertIn("starting an empty feed", output)
-        # The four upload commands, printed in order, each in full.
+        # The five upload commands, printed in order, each in full.
         printed = re.findall(r"^\S*wrangler r2 object put (\S+) .*$", output, re.M)
         self.assertEqual(
             printed,
             [
-                BUCKET + "/" + RELEASE_NAME + ".zip",
-                BUCKET + "/" + RELEASE_NAME + ".dmg",
+                BUCKET + "/" + ZIP_OBJECT,
+                BUCKET + "/" + DMG_OBJECT,
                 BUCKET + "/Downtimer.dmg",
+                BUCKET + "/releases/latest.json",
                 BUCKET + "/index.xml",
             ],
         )
         self.assertIn("newest   https://{}/Downtimer.dmg".format(DOMAIN), output)
+        self.assertIn("download https://{}/{}".format(DOMAIN, DMG_OBJECT), output)
         for line in re.findall(r"^\S*wrangler r2 object put .*$", output, re.M):
             self.assertTrue(line.rstrip().endswith("--remote"), line)
 
@@ -323,6 +345,27 @@ class DryRun(ReleaseFixture):
         self.assertEqual(self.calls("codesign"), [])
         self.assertNotIn(".dmg", output)
 
+    def test_the_pointer_names_this_release_and_its_dmg(self) -> None:
+        status, output = self.run_release("--dry-run")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(
+            self.pointer(),
+            {"version": "0.1.0", "build": BUILD, "zip": "/" + ZIP_OBJECT, "dmg": "/" + DMG_OBJECT},
+        )
+
+    def test_no_dmg_writes_a_pointer_with_no_dmg(self) -> None:
+        status, output = self.run_release("--dry-run", "--no-dmg")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(
+            self.pointer(),
+            {"version": "0.1.0", "build": BUILD, "zip": "/" + ZIP_OBJECT, "dmg": None},
+        )
+        printed = re.findall(r"^\S*wrangler r2 object put (\S+) .*$", output, re.M)
+        self.assertEqual(
+            printed,
+            [BUCKET + "/" + ZIP_OBJECT, BUCKET + "/releases/latest.json", BUCKET + "/index.xml"],
+        )
+
     def test_the_live_feed_is_kept_and_a_failed_fetch_stops_the_release(self) -> None:
         live = os.path.join(self.directory, "live.xml")
         earlier = {
@@ -339,10 +382,14 @@ class DryRun(ReleaseFixture):
             handle.write(release_feed.render_feed([earlier]))
         status, output = self.run_release("--dry-run", FAKE_FEED=live, FAKE_HTTP_STATUS="200")
         self.assertEqual(status, 0, output)
-        builds = [
-            item["version"] for item in release_feed.read_feed_items(self.release_path("index.xml"))
-        ]
-        self.assertEqual(builds, [BUILD, "20261212.1200"])
+        items = release_feed.read_feed_items(self.release_path("index.xml"))
+        self.assertEqual([item["version"] for item in items], [BUILD, "20261212.1200"])
+        # The new build's enclosure is its versioned path; the earlier one keeps its flat URL.
+        self.assertEqual(
+            [item["url"] for item in items],
+            ["https://{}/{}".format(DOMAIN, ZIP_OBJECT), earlier["url"]],
+        )
+        self.assertEqual(items[1], earlier)
         fetched = self.calls("curl")[0]
         self.assertIn("--proto =https", fetched)
         self.assertIn("https://{}/index.xml?release=".format(DOMAIN), fetched)
@@ -359,7 +406,7 @@ class SignedRelease(ReleaseFixture):
     """The signed path with every outward-facing program faked; nothing leaves the fixture."""
 
     def test_each_upload_waits_for_return_and_the_feed_goes_last(self) -> None:
-        status, output = self.run_release(stdin="\n\n\n\n", **self.signed_settings())
+        status, output = self.run_release(stdin="\n\n\n\n\n", **self.signed_settings())
         self.assertEqual(status, 0, output)
         self.assertEqual(
             self.built_with()["SIGNING_IDENTITY"], self.signed_settings()["SIGNING_IDENTITY"]
@@ -369,18 +416,22 @@ class SignedRelease(ReleaseFixture):
         self.assertEqual(
             uploads,
             [
-                "wrangler r2 object put {}/{}.zip --file {} --content-type "
-                "application/zip {}".format(
-                    BUCKET, RELEASE_NAME, self.release_path(RELEASE_NAME + ".zip"), archive
+                "wrangler r2 object put {}/{} --file {} --content-type application/zip {}".format(
+                    BUCKET, ZIP_OBJECT, self.release_path(RELEASE_NAME + ".zip"), archive
                 ),
-                "wrangler r2 object put {}/{}.dmg --file {} --content-type "
+                "wrangler r2 object put {}/{} --file {} --content-type "
                 "application/x-apple-diskimage {}".format(
-                    BUCKET, RELEASE_NAME, self.release_path(RELEASE_NAME + ".dmg"), archive
+                    BUCKET, DMG_OBJECT, self.release_path(RELEASE_NAME + ".dmg"), archive
                 ),
                 # The same file again under the splash page's stable name, cached like the feed.
                 "wrangler r2 object put {}/Downtimer.dmg --file {} --content-type "
                 "application/x-apple-diskimage --cache-control max-age=300 --remote".format(
                     BUCKET, self.release_path(RELEASE_NAME + ".dmg")
+                ),
+                # The pointer after every archive it names, and before the feed.
+                "wrangler r2 object put {}/releases/latest.json --file {} --content-type "
+                "application/json --cache-control max-age=300 --remote".format(
+                    BUCKET, self.release_path("latest.json")
                 ),
                 "wrangler r2 object put {}/index.xml --file {} --content-type application/xml "
                 "--cache-control max-age=300 --remote".format(
@@ -393,7 +444,7 @@ class SignedRelease(ReleaseFixture):
         self.assertEqual(set(working), {self.release_path("").rstrip("/")})
 
     def test_the_app_and_the_dmg_are_each_notarized_stapled_and_assessed(self) -> None:
-        status, output = self.run_release(stdin="\n\n\n\n", **self.signed_settings())
+        status, output = self.run_release(stdin="\n\n\n\n\n", **self.signed_settings())
         self.assertEqual(status, 0, output)
         app = os.path.join(self.root, "build", "Downtimer.app")
         dmg = self.release_path(RELEASE_NAME + ".dmg")
@@ -427,15 +478,18 @@ class SignedRelease(ReleaseFixture):
             ],
         )
 
-    def test_no_dmg_notarizes_once_and_uploads_two_files(self) -> None:
-        status, output = self.run_release("--no-dmg", stdin="\n\n", **self.signed_settings())
+    def test_no_dmg_notarizes_once_and_uploads_three_files(self) -> None:
+        status, output = self.run_release("--no-dmg", stdin="\n\n\n", **self.signed_settings())
         self.assertEqual(status, 0, output)
         self.assertEqual(len([line for line in self.calls("xcrun") if " submit " in line]), 1)
-        self.assertEqual(len(self.calls("wrangler")), 2)
+        self.assertEqual(
+            [line.split(" ")[4] for line in self.calls("wrangler")],
+            [BUCKET + "/" + ZIP_OBJECT, BUCKET + "/releases/latest.json", BUCKET + "/index.xml"],
+        )
 
     def test_a_rejected_submission_prints_its_log_and_uploads_nothing(self) -> None:
         status, output = self.run_release(
-            stdin="\n\n\n\n", FAKE_NOTARY_STATUS="Invalid", **self.signed_settings()
+            stdin="\n\n\n\n\n", FAKE_NOTARY_STATUS="Invalid", **self.signed_settings()
         )
         self.assertEqual(status, 11, output)
         self.assertIn("fixture log", output)
@@ -443,17 +497,22 @@ class SignedRelease(ReleaseFixture):
 
     def test_no_return_means_no_upload(self) -> None:
         status, output = self.run_release(stdin="", **self.signed_settings())
-        self.assertEqual(status, 26, output)
+        self.assertEqual(status, 27, output)
         self.assertEqual(self.calls("wrangler"), [])
 
     def test_the_stable_dmg_waits_for_its_own_return_and_the_feed_waits_behind_it(self) -> None:
         status, output = self.run_release(stdin="\n\n", **self.signed_settings())
-        self.assertEqual(status, 28, output)
+        self.assertEqual(status, 29, output)
         self.assertIn("no confirmation for Downtimer.dmg", output)
         uploaded = [line.split(" ")[4] for line in self.calls("wrangler")]
-        self.assertEqual(
-            uploaded, [BUCKET + "/" + RELEASE_NAME + ".zip", BUCKET + "/" + RELEASE_NAME + ".dmg"]
-        )
+        self.assertEqual(uploaded, [BUCKET + "/" + ZIP_OBJECT, BUCKET + "/" + DMG_OBJECT])
+
+    def test_the_feed_waits_behind_the_pointer(self) -> None:
+        status, output = self.run_release(stdin="\n\n\n", **self.signed_settings())
+        self.assertEqual(status, 30, output)
+        self.assertIn("no confirmation for releases/latest.json", output)
+        uploaded = [line.split(" ")[4] for line in self.calls("wrangler")]
+        self.assertNotIn(BUCKET + "/index.xml", uploaded)
 
 
 class TheExitCodesClimb(unittest.TestCase):

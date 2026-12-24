@@ -1,0 +1,15 @@
+// The "latest" redirect, deployed by the operator from this folder and by nothing else.
+// docs/releasing.md has the steps. It has no route and no custom domain: how it is served waits
+// on the operator's choice between get.downtimer.jp.net as its Custom Domain and a route on
+// upd8s.downtimer.jp.net, recorded in docs/decisions.md. As it stands a deploy serves nothing.
+{
+  "name": "downtimer-latest-redirect",
+  "main": "src/latest-redirect.js",
+  // Pinned so the runtime never changes under a deployed Worker, as 7bridge pins its own.
+  "compatibility_date": "2026-12-08",
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "downtimer-uwotm8s" }],
+  // Where the archives are served, so the redirect is correct from this host or another.
+  "vars": { "OBJECT_ORIGIN": "https://upd8s.downtimer.jp.net" },
+  "workers_dev": false,
+  "preview_urls": false
+}
