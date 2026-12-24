@@ -9,6 +9,7 @@
   --button-text: #ffffff;
   --rule: #d2d2d7;
   --code-background: #f2f2f4;
+  --note-background: #eef4f7;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -19,6 +20,7 @@
     --button-text: #0b1f28;
     --rule: #48484a;
     --code-background: #2c2c2e;
+    --note-background: #1f2a30;
   }
 }
 body {
@@ -50,6 +52,17 @@ h2 { margin-top: 2.25rem; font-size: 1.35rem; }
 }
 .button:hover { text-decoration: underline; }
 .button:focus-visible { outline-color: var(--text); }
+.disclosure {
+  margin: 1.5rem auto 0;
+  max-width: 34rem;
+  padding: 0.6rem 1rem;
+  border-left: 4px solid var(--accent);
+  border-radius: 0.4rem;
+  background: var(--note-background);
+  color: var(--text);
+  font-size: 0.95rem;
+}
+.disclosure p { margin: 0; }
 #download { text-align: center; }
 .facts { display: inline-block; margin: 0; padding: 0; list-style: none; color: var(--muted); }
 code, pre { font-family: ui-monospace, Menlo, monospace; font-size: 0.9em; }

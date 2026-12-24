@@ -131,6 +131,36 @@ class ThePagesLoadNothingFromElsewhere(unittest.TestCase):
         self.assertNotIn("@font-face", css)
 
 
+class TheSplashPageSaysItWasWrittenByAI(unittest.TestCase):
+    """The disclosure is the first thing in <main>, so it shows above the fold before the
+    download button, and names what a person made rather than AI."""
+
+    def test_the_disclosure_is_there_and_comes_before_the_download_button(self) -> None:
+        page = Page(os.path.join(SITE, "index.html"))
+        tags = page.tags
+        notes = [
+            index
+            for index, (tag, attributes) in enumerate(tags)
+            if tag == "aside" and attributes.get("class") == "disclosure"
+        ]
+        buttons = [
+            index
+            for index, (tag, attributes) in enumerate(tags)
+            if tag == "a" and attributes.get("href") == DOWNLOAD_URL
+        ]
+        self.assertEqual(len(notes), 1, "the page has no AI disclosure, or more than one")
+        self.assertEqual(len(buttons), 1)
+        self.assertLess(notes[0], buttons[0], "the AI disclosure comes after the download")
+        self.assertEqual(tags[notes[0]][1].get("role"), "note")
+        with open(os.path.join(SITE, "index.html")) as handle:
+            found = re.search(r'<aside class="disclosure".*?</aside>', handle.read(), re.S)
+        assert found is not None
+        text = re.sub(r"<[^>]+>", "", found.group(0))
+        for phrase in ("written by AI", "app icon", "every design and QA decision"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+
 class TheLocalReferencesResolve(unittest.TestCase):
     def test_every_local_file_and_anchor_a_page_names_is_there(self) -> None:
         for name in site_pages_on_disk():
@@ -176,6 +206,7 @@ class TheColorsContrast(unittest.TestCase):
         ("accent", "background"),
         ("button-text", "accent"),
         ("text", "code-background"),
+        ("text", "note-background"),
     )
 
     def test_each_scheme_reaches_seven_to_one(self) -> None:
