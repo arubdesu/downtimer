@@ -1,8 +1,9 @@
 #!/bin/bash
 # The operator's release: build signed, notarize and staple the app, zip it, optionally wrap it in
 # a notarized disk image for a first download, sign the zip into the update feed (index.xml), and
-# upload the archives, the disk image again as the splash page's stable Downtimer.dmg, and then the
-# feed to the nightly R2 bucket. Run by hand and by nothing else:
+# upload the archives under releases/<version>/<build>/, the disk image again as the splash page's
+# stable Downtimer.dmg, the releases/latest.json pointer, and then the feed to the nightly R2
+# bucket. Run by hand and by nothing else:
 # no check, agent or test runs the upload half. Every upload is printed in full and waits for
 # Return. README.md, "Publishing an update", has the control flow and the exit codes.
 #
@@ -17,14 +18,15 @@ usage: tools/release.sh [--dry-run] [--no-dmg] [--help]
 
 Builds, notarizes and staples Downtimer.app, zips it as Downtimer-<version>-<build>.zip, wraps
 it in a notarized Downtimer-<version>-<build>.dmg for a first download, signs the zip into
-index.xml (keeping the live feed's earlier entries), then prints each upload and runs it after
-Return: the zip, the dmg, the same dmg again as Downtimer.dmg (the download the splash page at
-downtimer.jp.net links, cached for 300 seconds), then index.xml.
+index.xml (keeping the live feed's earlier entries), writes releases/latest.json naming both,
+then prints each upload and runs it after Return: the zip and the dmg under
+releases/<version>/<build>/, the same dmg again as Downtimer.dmg (the download the splash page
+at downtimer.jp.net links, cached for 300 seconds), releases/latest.json, then index.xml.
 
   --dry-run   everything up to the uploads, with an ad hoc build, no notarization, a throwaway
               update key unless UPDATE_KEY_FILE is set, and the uploads printed but not run
   --no-dmg    no disk image, so no second notarization round and no Downtimer.dmg upload;
-              the feed never names the dmg
+              latest.json names no dmg, and the feed never names one
   --help      this text
 
 Run it from inside the downtimer checkout. It refuses a directory with a wrangler config in it
@@ -71,10 +73,12 @@ EXIT_DMG_VALIDATE=22
 EXIT_DMG_GATEKEEPER=23
 EXIT_FEED_FETCH=24
 EXIT_FEED_WRITE=25
-EXIT_UPLOAD_ZIP=26
-EXIT_UPLOAD_DMG=27
-EXIT_UPLOAD_DMG_ALIAS=28
-EXIT_UPLOAD_FEED=29
+EXIT_POINTER_WRITE=26
+EXIT_UPLOAD_ZIP=27
+EXIT_UPLOAD_DMG=28
+EXIT_UPLOAD_DMG_ALIAS=29
+EXIT_UPLOAD_POINTER=30
+EXIT_UPLOAD_FEED=31
 EXIT_USAGE=64
 
 DRY_RUN=0
@@ -110,6 +114,14 @@ ALLOW_DIRTY="${ALLOW_DIRTY:-0}"
 # every release and is the one object a client must see fresh.
 ARCHIVE_CACHE="max-age=31536000, immutable"
 FEED_CACHE="max-age=300"
+# Each release's archives live under releases/<version>/<build>/, a folder that never changes
+# once written, so one build can be listed and removed as a unit. The pointer names the newest
+# release's archives, for the redirect in workers/latest-redirect; it changes with every release,
+# so it is cached like the feed, and the Worker reads it through its bucket binding, uncached.
+RELEASES_PREFIX="releases"
+POINTER_NAME="latest.json"
+POINTER_OBJECT="${RELEASES_PREFIX}/${POINTER_NAME}"
+POINTER_CACHE="max-age=300"
 # The splash page's download, the newest disk image under a name that never changes, so a release
 # never redeploys the page. Its content changes with every release, so it is cached like the feed.
 DMG_ALIAS_NAME="Downtimer.dmg"
@@ -196,11 +208,21 @@ VERSION="${SHORT_VERSION%% *}"
 BUILD="$(info_value CFBundleVersion)"
 [ -n "${VERSION}" ] && [ -n "${BUILD}" ] \
     || fatal "${EXIT_BUILT_APP}" "${APP} has no CFBundleShortVersionString or CFBundleVersion"
+# Both become folder names in an object key and strings in latest.json, which is written with
+# printf, so anything but letters, digits, '.', '_' and '-' is refused: a '/' would nest the
+# folder, and a quote would break the pointer.
+for value in "${VERSION}" "${BUILD}"; do
+    [[ "${value}" =~ ^[A-Za-z0-9._-]+$ ]] \
+        || fatal "${EXIT_BUILT_APP}" "${APP}'s version or build '${value}' is not letters, digits, '.', '_' and '-'"
+done
 [ "$(info_value DowntimerUpdateFeedURL)" = "${FEED_URL}" ] \
     || fatal "${EXIT_BUILT_APP}" "${APP} does not seal ${FEED_URL} as DowntimerUpdateFeedURL"
 [ "$(info_value DowntimerUpdatePublicEDKey)" = "${UPDATE_PUBLIC_KEY}" ] \
     || fatal "${EXIT_BUILT_APP}" "${APP} does not seal the update key's public half"
 RELEASE_NAME="Downtimer-${VERSION}-${BUILD}"
+RELEASE_FOLDER="${RELEASES_PREFIX}/${VERSION}/${BUILD}"
+ZIP_OBJECT="${RELEASE_FOLDER}/${RELEASE_NAME}.zip"
+DMG_OBJECT="${RELEASE_FOLDER}/${RELEASE_NAME}.dmg"
 echo "$(stamp) built ${SHORT_VERSION}, build ${BUILD}"
 
 # 2. The archive notarytool submits. It is replaced after stapling, because a ticket stapled to
@@ -294,14 +316,24 @@ case "${FEED_STATUS}" in
     *) fatal "${EXIT_FEED_FETCH}" "${FEED_URL} answered ${FEED_STATUS}" ;;
 esac
 "${PYTHON}" "${REPO_ROOT}/tools/release_feed.py" --key "${UPDATE_KEY_FILE}" --archive "${RELEASE_ZIP}" \
-    --url "https://${RELEASE_DOMAIN}/${RELEASE_NAME}.zip" --feed "${FEED}" \
+    --url "https://${RELEASE_DOMAIN}/${ZIP_OBJECT}" --feed "${FEED}" \
     || fatal "${EXIT_FEED_WRITE}" "release_feed.py could not write ${FEED}"
 
-# 8. The uploads: archives first, so the feed never names one that is not there yet. Each is
-# printed in full, and run only after Return. The object is named after the file unless a fifth
-# argument names it.
+# The pointer the latest redirect reads: paths on the bucket's own host, so the redirect can be
+# served from this host or another. With --no-dmg it names no dmg, and the redirect then answers
+# 404 for the dmg rather than send anyone to the previous release's.
+POINTER="${RELEASE_DIR}/${POINTER_NAME}"
+POINTER_DMG="null"
+[ -n "${RELEASE_DMG}" ] && POINTER_DMG="\"/${DMG_OBJECT}\""
+printf '{"version": "%s", "build": "%s", "zip": "/%s", "dmg": %s}\n' \
+    "${VERSION}" "${BUILD}" "${ZIP_OBJECT}" "${POINTER_DMG}" >"${POINTER}" \
+    || fatal "${EXIT_POINTER_WRITE}" "could not write ${POINTER}"
+
+# 8. The uploads: archives first, so neither the pointer nor the feed ever names one that is not
+# there yet, and the pointer before the feed, so the redirect is never older than the feed. Each
+# is printed in full, and run only after Return, under the object key its fifth argument names.
 upload() {
-    local file="$1" content_type="$2" cache="$3" failure="$4" object="${5:-$(basename "$1")}"
+    local file="$1" content_type="$2" cache="$3" failure="$4" object="$5"
     local command=("${WRANGLER}" r2 object put "${RELEASE_BUCKET}/${object}" --file "${file}"
         --content-type "${content_type}" --cache-control "${cache}" --remote)
     echo
@@ -316,20 +348,23 @@ upload() {
     (cd "${RELEASE_DIR}" && "${command[@]}") || fatal "${failure}" "the upload of ${file} as ${object} failed"
     echo "$(stamp) uploaded ${object}"
 }
-upload "${RELEASE_ZIP}" application/zip "${ARCHIVE_CACHE}" "${EXIT_UPLOAD_ZIP}"
+upload "${RELEASE_ZIP}" application/zip "${ARCHIVE_CACHE}" "${EXIT_UPLOAD_ZIP}" "${ZIP_OBJECT}"
 if [ -n "${RELEASE_DMG}" ]; then
-    upload "${RELEASE_DMG}" application/x-apple-diskimage "${ARCHIVE_CACHE}" "${EXIT_UPLOAD_DMG}"
+    upload "${RELEASE_DMG}" application/x-apple-diskimage "${ARCHIVE_CACHE}" "${EXIT_UPLOAD_DMG}" \
+        "${DMG_OBJECT}"
     upload "${RELEASE_DMG}" application/x-apple-diskimage "${DMG_ALIAS_CACHE}" \
         "${EXIT_UPLOAD_DMG_ALIAS}" "${DMG_ALIAS_NAME}"
 fi
-upload "${FEED}" application/xml "${FEED_CACHE}" "${EXIT_UPLOAD_FEED}"
+upload "${POINTER}" application/json "${POINTER_CACHE}" "${EXIT_UPLOAD_POINTER}" "${POINTER_OBJECT}"
+upload "${FEED}" application/xml "${FEED_CACHE}" "${EXIT_UPLOAD_FEED}" "${FEED_NAME}"
 
 echo
 echo "$(stamp) $([ "${DRY_RUN}" = 1 ] && echo 'dry run finished' || echo 'released') ${RELEASE_NAME}"
 echo "  feed     ${FEED_URL}"
-echo "  archive  https://${RELEASE_DOMAIN}/${RELEASE_NAME}.zip"
+echo "  archive  https://${RELEASE_DOMAIN}/${ZIP_OBJECT}"
+echo "  pointer  https://${RELEASE_DOMAIN}/${POINTER_OBJECT}"
 if [ -n "${RELEASE_DMG}" ]; then
-    echo "  download https://${RELEASE_DOMAIN}/${RELEASE_NAME}.dmg"
+    echo "  download https://${RELEASE_DOMAIN}/${DMG_OBJECT}"
     echo "  newest   https://${RELEASE_DOMAIN}/${DMG_ALIAS_NAME}"
 fi
 exit 0

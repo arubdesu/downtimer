@@ -32,7 +32,7 @@ python3 -m venv .venv
 ./run-tests.sh
 ```
 
-It is the contract, not a convenience wrapper. It checks the pinned tool versions, then runs ruff, ty, mypy, the Python suite under managed_python3, the documentation audit and `swift test`, all at once, and prints each gate's log in a fixed order. A missing tool fails its gate rather than skipping it. The README's *Development* section runs the same gates one at a time, for when one fails and you want it alone.
+It is the contract, not a convenience wrapper. It checks the pinned tool versions, then runs ruff, ty, mypy, the Python suite under managed_python3, the documentation audit, `swift test` and the latest redirect's `node --test`, all at once, and prints each gate's log in a fixed order. A missing tool fails its gate rather than skipping it. The README's *Development* section runs the same gates one at a time, for when one fails and you want it alone.
 
 After changing daemon code, regenerate the instrumentation map, which the documentation audit compares against the code:
 

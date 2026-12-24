@@ -198,6 +198,30 @@ class ToolTests(unittest.TestCase):
         builds = [item["version"] for item in release_feed.read_feed_items(self.feed)]
         self.assertEqual(builds, ["20261213.0900", "20261212.1200"])
 
+    def test_a_versioned_enclosure_leaves_a_flat_earlier_item_byte_for_byte(self) -> None:
+        # The live 0.1.0 item, published at the bucket's root before releases/ existed.
+        self.write_archive(fixture_info())
+        self.assertEqual(self.run_tool()[0], 0)
+        with open(self.feed) as handle:
+            before = handle.read()
+        earlier_item = before[
+            before.index("    <item>") : before.index("    </item>") + len("    </item>")
+        ]
+        self.assertIn(FIXTURE_URL, earlier_item)
+        newer = fixture_info()
+        newer["CFBundleVersion"] = "20261226.0700"
+        self.write_archive(newer)
+        versioned = "https://updates.example.com/releases/0.2.0/20261226.0700/Downtimer.zip"
+        arguments = ["--key", self.key, "--archive", self.archive, "--url", versioned]
+        arguments += ["--feed", self.feed, "--date", FIXTURE_DATE]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(release_feed.main(arguments), 0)
+        with open(self.feed) as handle:
+            after = handle.read()
+        items = release_feed.read_feed_items(self.feed)
+        self.assertEqual([item["url"] for item in items], [versioned, FIXTURE_URL])
+        self.assertTrue(after.endswith(earlier_item + "\n  </channel>\n</rss>\n"), after)
+
     def test_the_committed_fixtures_are_this_tools_output(self) -> None:
         with open(os.path.join(FIXTURES, "update-archive.zip"), "rb") as handle:
             self.assertEqual(handle.read(), archive_bytes(fixture_info()))

@@ -158,9 +158,18 @@ gate_swift() {
     return "${status}"
 }
 
+# The latest redirect's Worker logic, under node's own test runner with no dependencies, as
+# 7bridge's web/test runs. node is not installed for this: the gate uses the one on PATH, and
+# fails without it like every other missing tool.
+gate_worker() {
+    command -v node >/dev/null 2>&1 || { note "no node on PATH - the latest redirect is unverified without it"; return 1; }
+    note "node $(node --version)"
+    (cd "${REPO_ROOT}/workers/latest-redirect" && node --test test/)
+}
+
 # The report order, and each gate's heading. Parallel arrays rather than an associative one,
 # because macOS ships bash 3.2.
-GATES=(pins ruff ty mypy unittest docs swift)
+GATES=(pins ruff ty mypy unittest docs swift worker)
 TITLES=(
     "tool versions (dev-requirements.txt)"
     "ruff (check: lint, line length, pycodestyle; format --check)"
@@ -169,6 +178,7 @@ TITLES=(
     "python unittest — ${MANAGED_PYTHON}"
     "docs audit"
     "swift test"
+    "worker (node --test)"
 )
 
 GATE_LOGS="$(mktemp -d "${TMPDIR:-/tmp}/downtimer-gates.XXXXXX")"

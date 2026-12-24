@@ -17,7 +17,7 @@ used for signing a file the operator already trusts, never for verifying anythin
 
     tools/release_feed.py --archive build/release/Downtimer-0.2.0-20261224.0700.zip \\
         --key ~/keys/downtimer-ed25519 \\
-        --url https://updates.example.com/Downtimer-0.2.0-20261224.0700.zip \\
+        --url https://u.example/releases/0.2.0/20261224.0700/Downtimer-0.2.0-20261224.0700.zip \\
         --feed build/release/index.xml
     tools/release_feed.py --key ~/keys/downtimer-ed25519 --public-key
 """

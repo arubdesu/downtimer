@@ -16,8 +16,11 @@ flowchart LR
     end
     apple["Apple's notary service"]
     subgraph cloudflare["Cloudflare R2"]
-        nightly[("bucket downtimer-uwotm8s<br/>https://upd8s.downtimer.jp.net<br/>index.xml, .zip, .dmg, Downtimer.dmg")]
+        nightly[("bucket downtimer-uwotm8s<br/>https://upd8s.downtimer.jp.net<br/>index.xml, Downtimer.dmg,<br/>releases/latest.json,<br/>releases/version/build/.zip and .dmg")]
         stable[("planned stable bucket<br/>https://updates.downtimer.jp.net")]
+    end
+    subgraph workers["Cloudflare Workers"]
+        redirect["workers/latest-redirect<br/>not deployed: no route or custom domain yet"]
     end
     subgraph mac["A Mac running Downtimer"]
         subgraph bundle["Downtimer.app"]
@@ -38,6 +41,7 @@ flowchart LR
     feedtool -. "public half" .-> build
     release --> wrangler --> nightly
     wrangler -. "not created yet" .-> stable
+    redirect -. "R2 binding: get releases/latest.json, head the archive" .-> nightly
     offer --> stager
     stager -- "fetch index.xml, download .zip" --> nightly
     stager --> verification
@@ -49,7 +53,7 @@ flowchart LR
     watcher --> installer
 ```
 
-The operator's Mac builds, notarizes, signs the feed and uploads. `tools/release.sh` runs `build.sh` with the public half of the key that `release_feed.py --public-key` derives from the private key file, so the private key never leaves the operator's Mac and the public key is sealed into every build as `DowntimerUpdatePublicEDKey`. The same build seals the feed URL as `DowntimerUpdateFeedURL`. Apple's notary service sees the zipped app and the disk image. The nightly bucket `downtimer-uwotm8s`, behind `https://upd8s.downtimer.jp.net`, holds `index.xml`, the zips and the disk images, and the stable bucket on `https://updates.downtimer.jp.net` is planned and not created. On a Mac running Downtimer, `UpdateOffer` drives `UpdateStager` (fetch, download, verify with `ArchiveSignature` and `UpdateVerification`, stage), `UpdateInstaller` (swap) and `UpdateHealth` (arm, report, judge). Their files live in `.Downtimer-update.noindex` beside the app, and the rollback watcher is the previous version's own executable, started by a one-shot launchd agent.
+The operator's Mac builds, notarizes, signs the feed and uploads. `tools/release.sh` runs `build.sh` with the public half of the key that `release_feed.py --public-key` derives from the private key file, so the private key never leaves the operator's Mac and the public key is sealed into every build as `DowntimerUpdatePublicEDKey`. The same build seals the feed URL as `DowntimerUpdateFeedURL`. Apple's notary service sees the zipped app and the disk image. The nightly bucket `downtimer-uwotm8s`, behind `https://upd8s.downtimer.jp.net`, holds `index.xml`, `Downtimer.dmg`, the pointer `releases/latest.json`, and each release's zip and disk image under `releases/<version>/<build>/` (0.1.0, published before that, stays at the root). The latest redirect in `workers/latest-redirect` reads the pointer through a bucket binding; it has no route or custom domain until the operator chooses how it is served (*The latest redirect*, below). The stable bucket on `https://updates.downtimer.jp.net` is planned and not created. On a Mac running Downtimer, `UpdateOffer` drives `UpdateStager` (fetch, download, verify with `ArchiveSignature` and `UpdateVerification`, stage), `UpdateInstaller` (swap) and `UpdateHealth` (arm, report, judge). Their files live in `.Downtimer-update.noindex` beside the app, and the rollback watcher is the previous version's own executable, started by a one-shot launchd agent.
 
 ## The release pipeline
 
@@ -90,16 +94,39 @@ sequenceDiagram
     end
     R->>R2: curl https://upd8s.downtimer.jp.net/index.xml?release=stamp
     R2-->>R: 200 kept, 403 or 404 empty, else stop (24)
-    R->>F: --key --archive zip --url --feed index.xml (25)
-    loop the zip, the dmg, the dmg again as Downtimer.dmg, then index.xml
+    R->>F: --key --archive zip --url https://domain/releases/version/build/zip --feed index.xml (25)
+    R->>R: printf build/release/latest.json, dmg null under --no-dmg (26)
+    loop releases/version/build/ zip and dmg, the dmg again as Downtimer.dmg, releases/latest.json, then index.xml
         R->>Op: print the wrangler command in full
         Op->>R: Return
-        R->>W: r2 object put bucket/name --remote
-        W->>R2: upload (26, 27, 28, 29 on failure)
+        R->>W: r2 object put bucket/key --remote
+        W->>R2: upload (27, 28, 29, 30, 31 on failure)
     end
 ```
 
-The numbers in parentheses are the script's exit codes, each stopping the run at that step. Nothing is built until the script knows it runs inside the checkout, with no wrangler config in or above the working directory, from a clean tree (or `ALLOW_DIRTY=1`), with its settings and wrangler present and the key readable. The build is never installed. The app is zipped for submission, notarized, stapled and assessed, then zipped again so the stapled ticket is inside the archive the updater downloads. Unless `--no-dmg`, the stapled app and a link to `/Applications` become a compressed APFS disk image, which is verified, signed, notarized, stapled and assessed on its own. A dry run signs the image ad hoc and skips every notarization step. The live feed is fetched with a cache-busting query so earlier entries are kept, `release_feed.py` signs the zip into it, and each upload is printed and waits for Return. With a disk image, the same file is uploaded a second time as `Downtimer.dmg` with `max-age=300`, the stable name the splash page at `https://downtimer.jp.net` links, so a release never redeploys the page. A dry run prints the four commands, or two with `--no-dmg`, and runs none.
+The numbers in parentheses are the script's exit codes, each stopping the run at that step. Nothing is built until the script knows it runs inside the checkout, with no wrangler config in or above the working directory, from a clean tree (or `ALLOW_DIRTY=1`), with its settings and wrangler present and the key readable. The build is never installed. The app is zipped for submission, notarized, stapled and assessed, then zipped again so the stapled ticket is inside the archive the updater downloads. Unless `--no-dmg`, the stapled app and a link to `/Applications` become a compressed APFS disk image, which is verified, signed, notarized, stapled and assessed on its own. A dry run signs the image ad hoc and skips every notarization step. The live feed is fetched with a cache-busting query so earlier entries are kept, and `release_feed.py` signs the zip into it with the zip's versioned URL, leaving every earlier item's URL as it was. The pointer `latest.json` names this release's zip and disk image, or `null` for the disk image under `--no-dmg`. Each upload is printed and waits for Return. Archives go up first, under `releases/<version>/<build>/`, so nothing names an archive that is not there; the pointer goes before the feed. With a disk image, the same file is uploaded a second time as `Downtimer.dmg` with `max-age=300`, the stable name the splash page at `https://downtimer.jp.net` links, so a release never redeploys the page. A dry run prints the five commands, or three with `--no-dmg`, and runs none.
+
+## The latest redirect
+
+```mermaid
+flowchart TD
+    request["a request reaches the Worker"] --> prefix{"path starts<br/>/releases/latest/?"}
+    prefix -- no --> pass["fetch(request), unchanged"]
+    prefix -- yes --> method{"GET or HEAD?"}
+    method -- no --> m405["405, Allow: GET, HEAD"]
+    method -- yes --> name{"Downtimer.dmg<br/>or Downtimer.zip?"}
+    name -- no --> n404["404"]
+    name -- yes --> pointer{"bucket.get<br/>releases/latest.json"}
+    pointer -- "null" --> p404["404: no release has been published"]
+    pointer -- "not a JSON object" --> j404["404"]
+    pointer -- read --> path{"dmg or zip field is a string<br/>starting /releases/, no '..'?"}
+    path -- "no, or null under --no-dmg" --> f404["404"]
+    path -- yes --> head{"bucket.head(path)"}
+    head -- "null" --> h404["404: not in the bucket"]
+    head -- found --> redirect["302, Location: OBJECT_ORIGIN + path"]
+```
+
+`latestRedirect` in `workers/latest-redirect/src/latest-redirect.js` is the chart, and `node --test` runs it against a fake bucket in the `run-tests.sh` gate *worker (node --test)*. Every answer under the prefix carries `Cache-Control: no-store`, so neither a redirect nor a 404 outlives the next release, and the redirect is a 302 because browsers cache a 301 with no expiry. `OBJECT_ORIGIN` is `https://upd8s.downtimer.jp.net` in `wrangler.jsonc`, so the `Location` points at the bucket whichever hostname serves the Worker. That hostname is the operator's choice, open in T12: `get.downtimer.jp.net` as the Worker's Custom Domain, or a route `upd8s.downtimer.jp.net/releases/latest/*` checked with `curl -si` before anything links it, because Cloudflare's documentation does not say a route takes precedence over an R2 custom domain on the same hostname. [releasing.md](releasing.md)'s *Deploy the latest redirect* has the steps.
 
 ## One update check in the app
 
