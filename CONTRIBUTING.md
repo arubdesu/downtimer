@@ -1,0 +1,56 @@
+# Contributing to downtimer
+
+This is the orientation for a person sending a change: what the app is for, how its two halves fit, how to set up, how to run the gate, and how to send the change. The rules for changing or reviewing the code, and the reasons behind each one, are in [AGENTS.md](AGENTS.md). Read it before your first change, because most of its rules exist because breaking them produced a bug that shipped.
+
+## What the app is for
+
+A Mac accumulates software from managers that do not know about each other. Downtimer answers one question — *is this Mac current, and if not, what closes the gap* — with three squares in the menubar and a window that hands over the command. It never runs that command.
+
+The two rules that follow from that, *a light may only fail for something with a known resolution* and *a row may only claim what was measured*, open AGENTS.md. Most defects here are a violation of one of them.
+
+## How the two halves fit
+
+- **The daemon** (`daemon/`, Python) runs the checks. Three LaunchAgents start it on a schedule, one per light, and it writes its answers as JSON artifacts to the support directory: `status.json` for the lights and `resolutions.json` for the rows in the window, among others.
+- **The app** (`app/`, Swift) reads those artifacts and draws the menubar squares, the menu, the Resolutions window and Settings. It never runs a command for the person, and it never infers a pass the daemon did not write.
+
+The daemon owns the structure of the data and the app owns how it reads, as *The contracts between the two halves* in AGENTS.md says. The [README](README.md) is the control-flow reference and indexes every other document.
+
+## Setting up
+
+You need macOS with a Swift toolchain (Xcode or the Command Line Tools), MacAdmins Python at `/usr/local/bin/managed_python3`, and Apple's `/usr/bin/python3`. The Python suite runs under managed_python3 alone, the interpreter the daemon runs under, so code may use syntax `/usr/bin/python3` (3.9) cannot parse. The Swift suite still needs `/usr/bin/python3`: `UpdaterTests` serves a feed from it with `http.server`.
+
+The gates run from one venv whose tools are pinned in `dev-requirements.txt`. `run-tests.sh` uses the repository's `.venv`, or the venv that `DOWNTIMER_VENV` names. Build one in the repository, or point `DOWNTIMER_VENV` at an existing one:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r dev-requirements.txt
+```
+
+## Running the gate
+
+```bash
+./run-tests.sh
+```
+
+It is the contract, not a convenience wrapper. It checks the pinned tool versions, then runs ruff, ty, mypy, the Python suite under managed_python3, the documentation audit and `swift test`, all at once, and prints each gate's log in a fixed order. A missing tool fails its gate rather than skipping it. The README's *Development* section runs the same gates one at a time, for when one fails and you want it alone.
+
+After changing daemon code, regenerate the instrumentation map, which the documentation audit compares against the code:
+
+```bash
+python3 tools/instrumentation_map.py --write
+```
+
+`./build.sh` builds `build/Downtimer.app`, including the Help book. A test needs none of it, and AGENTS.md says what a test may and may not touch on the computer that runs it.
+
+## Sending a change
+
+- Update the document that owns what you changed. AGENTS.md's *Comments and documentation* has the table of which document owns what, and nothing is written twice.
+- Run `./run-tests.sh` and include its counts: `Ran N tests` for each interpreter and `Executed N tests` for Swift. The counts date the tree a reviewer is reading.
+
+### Sending a change for review
+
+Send a reviewer the change and the tracked files, never a working copy: its untracked directories hold your computer's local state. AGENTS.md has the rule and the paths a reviewer never reads. These are the commands, for the person sending it:
+
+- To show the changes: `git diff main...<branch>`, or `gh pr diff <PR number>` with GitHub access.
+- For surrounding context, the reviewer reads the working tree's tracked files, which `git ls-files` lists.
+- If the reviewer needs the code as a file, archive exactly the tracked files at the branch's commit, with no history (about 1.2 MB): `git archive --format=tar.gz -o /tmp/downtimer-src.tar.gz <branch>`.

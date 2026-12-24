@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Honest about the architecture: every Mach-O in the payload is arm64, including the
+	     vendored thrift extension, which comes from a wheel built for the arm64 interpreter.
+	     Calling this universal would be the anti-pattern Appendix F names. -->
+	<key>name</key>
+	<string>downtimer-arm64-${version}.pkg</string>
+	<!-- Distinct from the app's own CFBundleIdentifier and carrying a `pkg` segment, so the
+	     receipt under /var/db/receipts names the package rather than being mistaken for the
+	     bundle. Never change it: a changed identifier orphans the old receipt and the upgrade
+	     is missed. -->
+	<key>identifier</key>
+	<string>com.github.arubdesu.pkg.downtimer</string>
+	<!-- Must equal APP_VERSION in build.sh; tools/docs_audit.py fails the suite when they drift,
+	     because a package version that disagrees with the bundle it carries breaks exactly the
+	     upgrade detection the identifier above exists to enable. -->
+	<key>version</key>
+	<string>0.1.0</string>
+	<key>install_location</key>
+	<string>/</string>
+	<!-- root:wheel for everything, which is what both destinations want and what avoids
+	     shipping whatever ownership the build host happened to have. -->
+	<key>ownership</key>
+	<string>recommended</string>
+	<!-- The app declares LSMinimumSystemVersion 13.0. Without this gate the package installs
+	     happily on 12 and delivers a bundle that cannot launch, which reads as our bug. -->
+	<key>min-os-version</key>
+	<string>13.0</string>
+	<!-- Required for min-os-version to be enforced: the check lives in the distribution XML
+	     that productbuild writes, not in the component package. -->
+	<key>distribution_style</key>
+	<true/>
+	<!-- Install where we say, not next to an older copy the Installer happens to find. With
+	     relocation on, a stray Downtimer.app in ~/Downloads silently becomes the upgrade
+	     target and /Applications never receives the new build. -->
+	<key>suppress_bundle_relocation</key>
+	<true/>
+	<!-- munkipkg passes this to `productsign`, which wants the **Installer** certificate.
+	     Signing the package with the Application certificate fails, and the error names the
+	     certificate rather than the mistake, so it reads as a keychain problem.
+
+	     The common name must match a keychain identity exactly. Confirm it before a release
+	     build, because a near-miss fails at the last step of a long one:
+
+	         security find-identity -v -p basic | grep "Developer ID Installer"
+
+	     `timestamp` is required for notarization: an unstamped signature stops verifying the
+	     day the certificate expires, rather than continuing to attest to what was true when it
+	     was made. tools/docs_audit.py checks the team ID here against the CodeRequirement in
+	     docs/deployment.md, since a PPPC profile naming a different team grants nothing and
+	     reports no error. -->
+	<key>signing_info</key>
+	<dict>
+		<key>identity</key>
+		<string>Developer ID Installer: Allister Banks (4H5SXJ6NRT)</string>
+		<key>timestamp</key>
+		<true/>
+	</dict>
+	<key>postinstall_action</key>
+	<string>none</string>
+	<key>title</key>
+	<string>Downtimer</string>
+</dict>
+</plist>

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Keeps the menubar icon present across logins, and brings it back if it dies on its own.
+
+     KeepAlive is a dict rather than `true`, and the distinction is the whole behavior of the
+     Quit menu item. `KeepAlive: true` respawns the job on *every* exit, so choosing Quit put
+     the icon back within seconds and there was no way to dismiss it short of unloading the
+     agent. `SuccessfulExit: false` restarts only a job whose last run ended badly, and
+     `NSApplication.terminate(_:)` exits 0, so a deliberate quit stays quit while a crash or a
+     kill is still recovered. Carrying this through the move into the bundle is the reason the
+     agents were registered rather than the app being made a login item: a login item has no
+     KeepAlive, so quit would have been free and crash recovery would have gone with it.
+
+     ThrottleInterval is launchd's floor of 10s. A bundle that crashes on launch would otherwise
+     respawn as fast as it can fail.
+
+     These ship inside the bundle at Contents/Library/LaunchAgents and are registered by
+     AgentRegistration through SMAppService, not installed to /Library/LaunchAgents. The reason
+     is the Login Items row: a plist under /Library declares no owning app, so Background Task
+     Management parents it to a developer container named from the signing certificate.
+     AssociatedBundleIdentifiers records the association without changing that parent, which was
+     measured before this move; an SMAppService registration is what produces an app owned
+     record without a com.apple.servicemanagement profile.
+
+     BundleProgram is a bundle relative path, which is why nothing here names /Applications any
+     more. ProgramArguments still carries argv, and its first element is argv[0] rather than the
+     executable: launchd takes the program from BundleProgram when both are present.
+
+     Registration does not rewrite these keys, so every launchd behavior below is the same as it
+     was when they lived under /Library. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.github.arubdesu.downtimer.app</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<string>com.github.arubdesu.downtimer</string>
+	<key>BundleProgram</key>
+	<string>Contents/MacOS/Downtimer</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>Downtimer</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+</dict>
+</plist>

@@ -1,0 +1,12 @@
+[MAIN]
+# No gate or hook runs pylint: ruff's PLE rules, mypy and ty cover its error class here (see
+# docs/decisions.md, "The lint gate is ruff, and pylint's error class is left to mypy and ty").
+# This stays for an editor or a person running pylint by hand from the repository root. The
+# tests import daemon and tool modules by name, as run-tests.sh's PYTHONPATH arranges, so pylint
+# needs the same paths; `test_tool_directories` puts osquery-extensions on sys.path itself.
+init-hook = "import sys; sys.path[:0] = ['daemon', 'tests', 'tools', 'osquery-extensions']"
+
+[TYPECHECK]
+# The osquery Thrift bindings are vendored into the built bundle and are not in the venv, which is
+# also why ty.toml allows osquery.extension_client unresolved.
+ignored-modules = osquery

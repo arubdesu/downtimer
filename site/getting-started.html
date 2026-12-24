@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Getting started on your own Mac - Downtimer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="document">
+<header><nav aria-label="Site"><a href="index.html">Downtimer</a></nav></header>
+<main>
+<h1 id="getting-started-on-your-own-mac">Getting started on your own Mac</h1>
+<p>This is for one person installing Downtimer on one personal Mac with Apple silicon and macOS 13 or later. A fleet that an organization manages is deployment.md's subject, and what Downtimer does on a Mac an employer or school manages is in work-mac.md.</p>
+<h2 id="what-it-does">What it does</h2>
+<p>Downtimer is a menu bar app that says whether this Mac is current. It draws up to three squares: Apple's software (macOS, XProtect and App Store apps), your git repositories (off until you turn it on), and third-party apps and tools. A square fails only for something you can act on, and the Resolutions window gives the command that closes each gap. Downtimer never runs that command for you: you copy it, read it, and run it yourself.</p>
+<h2 id="before-you-install-five-tools-in-order">Before you install: five tools, in order</h2>
+<p>The checks use five tools that a personal Mac usually lacks. Install them in this order, because each one after the first adds to what the one before it unlocks. The app still opens with any of them missing: a missing tool shows as a triangle in the menu bar or a line in the <em>Setup</em> menu, never as a failure it cannot explain.</p>
+<table>
+<tr><th>Order</th><th>Tool</th><th>What it unlocks</th></tr>
+<tr><td>1</td><td>MacAdmins Python 3.15 (<code>managed_python3</code>)</td><td>every check: it runs Downtimer's daemon</td></tr>
+<tr><td>2</td><td>osquery (<code>osqueryi</code>)</td><td>the Apple square, and when apps were last opened</td></tr>
+<tr><td>3</td><td>the macadmins osquery extension</td><td>the Apple square's comparison with the SOFA feed</td></tr>
+<tr><td>4</td><td>AutoPkg</td><td>the third-party square's checks against AutoPkg recipes</td></tr>
+<tr><td>5</td><td>git from the Command Line Tools</td><td>AutoPkg's recipe repositories, and the Git square if you turn it on</td></tr>
+</table>
+<h3 id="1-macadmins-python-3-15">1. MacAdmins Python 3.15</h3>
+<p>Download the newest <code>python_recommended_signed-3.15.*.pkg</code> from the <a href="https://github.com/macadmins/python/releases">MacAdmins Python releases</a> and open it. On 2026-12-24 that is <code>python_recommended_signed-3.15.1.80795.pkg</code>. It installs a framework in <code>/Library/ManagedFrameworks/Python/</code> and the link <code>/usr/local/bin/managed_python3</code>. Confirm:</p>
+<pre><code>/usr/local/bin/managed_python3 -V</code></pre>
+<p>It prints <code>Python 3.15.1</code> or newer.</p>
+<p><strong>Why 3.15, and what 3.14 would do.</strong> Downtimer's own dependency check accepts 3.14.5 or newer (<code>dependencies.py</code>), and the osquery bindings it uses are pure Python, so a 3.14 interpreter is not refused. But this release is built and tested on 3.15 only: its precompiled bytecode and the vendored thrift extension are built for CPython 3.15, so under 3.14 every module is compiled again on each run and the extension is not loaded. The menu bar's setup bar also counts the first step as done only at 3.15 or newer. Running it under 3.14 is not tested. Install 3.15.</p>
+<h3 id="2-osquery">2. osquery</h3>
+<p>Download the newest <code>osquery-&lt;version&gt;.pkg</code> from the <a href="https://github.com/osquery/osquery/releases">osquery releases</a> and open it. On 2026-12-24 the newest that is not a prerelease is 5.24.1. osquery's own <a href="https://github.com/osquery/osquery/blob/master/docs/wiki/installation/install-macos.md">macOS install notes</a> say the package installs <code>/opt/osquery/lib/osquery.app</code> and the link <code>/usr/local/bin/osqueryi</code>. Downtimer runs <code>osqueryi</code> when it checks and needs no osquery daemon, so skip that page's <em>Post installation steps</em>. Confirm:</p>
+<pre><code>/usr/local/bin/osqueryi --version</code></pre>
+<p>It prints <code>osqueryi version 5.24.1</code> or newer.</p>
+<h3 id="3-the-macadmins-osquery-extension">3. The macadmins osquery extension</h3>
+<p>Download <code>macadmins_extension.zip</code> from the <a href="https://github.com/macadmins/osquery-extension/releases">macadmins osquery-extension releases</a> (v1.5.6 on 2026-12-24) and double-click it to unzip it in Downloads. The macOS extension is <code>macadmins_extension/darwin/macadmins_extension.ext</code> inside it. Copy it to the place Downtimer looks, owned by root, because osquery refuses an extension another user can change:</p>
+<pre><code>sudo mkdir -p /opt/osquery-extensions</code></pre>
+<pre><code>sudo cp ~/Downloads/macadmins_extension/darwin/macadmins_extension.ext /opt/osquery-extensions/</code></pre>
+<p>Confirm that the file is there and its signature is intact:</p>
+<pre><code>codesign --verify --verbose /opt/osquery-extensions/macadmins_extension.ext</code></pre>
+<p>It prints <code>valid on disk</code> and <code>satisfies its Designated Requirement</code>.</p>
+<h3 id="4-autopkg">4. AutoPkg</h3>
+<p>Download <code>autopkg-&lt;version&gt;.pkg</code> from the <a href="https://github.com/autopkg/autopkg/releases/latest">latest AutoPkg release</a> (3.0.0 on 2026-12-24) and open it. Confirm:</p>
+<pre><code>/usr/local/bin/autopkg version</code></pre>
+<p>It prints <code>3.0.0</code> or newer.</p>
+<h3 id="5-git-from-the-command-line-tools">5. git from the Command Line Tools</h3>
+<p>Apple's Command Line Tools include the git Downtimer prefers and the git AutoPkg uses to add recipe repositories. Install them:</p>
+<pre><code>xcode-select --install</code></pre>
+<p>Choose <em>Install</em> in the dialog that opens. Confirm:</p>
+<pre><code>/Library/Developer/CommandLineTools/usr/bin/git --version</code></pre>
+<p>It prints <code>git version 2.</code> and Apple's build in parentheses.</p>
+<h2 id="install-downtimer-into-your-own-applications-folder">Install Downtimer into your own Applications folder</h2>
+<ol>
+<li>Download <a href="https://upd8s.downtimer.jp.net/Downtimer.dmg"><code>Downtimer.dmg</code></a>, the newest nightly's disk image, or the <code>Downtimer-&lt;version&gt;-&lt;build&gt;.dmg</code> you were sent.</li>
+<li>Open it. The window shows <code>Downtimer.app</code> and a shortcut named <code>Applications</code>.</li>
+<li><p><strong>Do not drag Downtimer onto that shortcut.</strong> It points at the Mac's shared <code>/Applications</code> folder. Instead, open your home folder's own Applications folder: in Finder, choose <em>Go &gt; Home</em>, then open <em>Applications</em>. If there is no Applications folder in your home folder, make one:</p>
+<pre><code>mkdir -p ~/Applications</code></pre></li>
+<li>Drag <code>Downtimer.app</code> from the disk image into that folder, <code>~/Applications</code>.</li>
+<li>Eject the disk image, then open <code>~/Applications/Downtimer.app</code>.</li>
+</ol>
+<p><strong>Why your own folder.</strong> A copy in <code>~/Applications</code> belongs to you, so Downtimer's updater can replace it with no password prompt. A copy owned by the system administrator account (root) can only be updated after a one-time administrator password prompt, which the updater offers once. The shortcut in the disk image points at <code>/Applications</code> because a shortcut cannot point at each person's own home folder: its target is a fixed path, so it would name the person who built the disk image.</p>
+<h2 id="the-prompts-you-will-see">The prompts you will see</h2>
+<p>In the order they usually appear:</p>
+<ol>
+<li><strong>Opening a downloaded app.</strong> macOS says Downtimer was downloaded from the internet and asks whether to open it. The disk image and the app are both notarized by Apple, so choose <em>Open</em>.</li>
+<li><strong>Background items added.</strong> Downtimer registers four background agents, one for the menu bar and three that run the checks on a schedule, and macOS shows a <em>Background Items Added</em> notification. They are listed in <em>System Settings &gt; General &gt; Login Items &amp; Extensions</em> under <em>Allow in the Background</em>. Leave them on, or the checks stop.</li>
+<li><strong>Documents</strong>, only if you turn on the Git square. It reads repository metadata in the folders you list, and not your files' contents. Without access the Git square fails and says why.</li>
+<li><strong>Desktop, Downloads and network volumes</strong>, after all five tools are installed. One query asks for every app macOS knows about, so an app left in Downloads is not missed. Denying these costs that sweep and nothing else: every square still reaches a verdict.</li>
+</ol>
+<p>Each prompt shows the reason the app gives, so you can read what it reads before you answer. deployment.md's <em>Make the dialogs go away</em> has the detail.</p>
+<h2 id="what-the-first-run-shows">What the first run shows</h2>
+<ul>
+<li><strong>The squares.</strong> Apple's on the left, third-party's on the right. The middle position is empty while the Git square is off, or a triangle while MacAdmins Python or AutoPkg is missing.</li>
+<li><strong>The first verdict takes a while.</strong> Registering the agents starts each check once, and a scheduled check first waits a random interval, up to 10 minutes for the Apple square and 30 for the third-party one, so many Macs do not ask the same servers at the same moment. <em>Run all checks</em> in the menu starts them at once.</li>
+<li><strong>The <em>Setup</em> row.</strong> While a tool is missing, a row marked △ names it, says where Downtimer looked, and says what adding it unlocks. Under it, a bar of five segments follows the five tools above. <em>Open Setup…</em> opens <em>Settings &gt; Setup</em>, which lists every tool and, under <em>Advanced</em>, the switch that turns on the Git square.</li>
+<li><strong>A failing square</strong> has its reasons in the menu, and <em>Resolutions…</em> opens the window with the command for each.</li>
+</ul>
+<h2 id="how-updates-arrive">How updates arrive</h2>
+<p>This build reads the nightly update feed at <code>https://upd8s.downtimer.jp.net/index.xml</code>. The updater is experimental.</p>
+<ol>
+<li>A minute after launch, and then every 24 hours, Downtimer reads the feed.</li>
+<li>A newer build is downloaded beside the app, checked against the release key sealed into this copy, and checked to be notarized and signed by the same developer. Anything that fails a check is discarded.</li>
+<li>A <em>Restart to Update</em> button appears in the title bar of the Resolutions window. Nothing changes until you click it, and you can ignore it or quit the app.</li>
+<li>After the restart, the new build checks itself. If its menu bar or its checks do not come up within a minute, the previous build is put back automatically.</li>
+</ol>
+<p>To turn the updater off:</p>
+<pre><code>defaults write com.github.arubdesu.downtimer UpdatesDisabled -bool true</code></pre>
+<p>To turn it on again:</p>
+<pre><code>defaults delete com.github.arubdesu.downtimer UpdatesDisabled</code></pre>
+<p>auto-update.md draws every part of the updater as charts.</p>
+</main>
+<footer><p>Rendered from <code>docs/getting-started.md</code> in the Downtimer source, which is coming soon. The documents this page names are in that source.</p></footer>
+</body>
+</html>

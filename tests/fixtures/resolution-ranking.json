@@ -1,0 +1,73 @@
+{
+ "categories": {
+  "autopkg-recipes": {
+   "effort": 3,
+   "expert": true,
+   "impact": 1
+  },
+  "cli-tools": {
+   "effort": 2,
+   "expert": true,
+   "impact": 2
+  },
+  "git-repos": {
+   "effort": 1,
+   "expert": true,
+   "impact": 2
+  },
+  "mac-app-store": {
+   "effort": 1,
+   "expert": false,
+   "impact": 3
+  },
+  "pre-commit": {
+   "effort": 1,
+   "expert": true,
+   "impact": 2
+  },
+  "staged-updates": {
+   "effort": 1,
+   "expert": false,
+   "impact": 3
+  },
+  "unused-apps": {
+   "effort": 1,
+   "expert": false,
+   "impact": 2
+  }
+ },
+ "expert_words": [
+  "sudo",
+  "rm -rf"
+ ],
+ "rules": [
+  {
+   "key": "blocking",
+   "text": "A row that clears a failing light outranks every row that does not.",
+   "ticked": true
+  },
+  {
+   "key": "effort",
+   "order": "ascending",
+   "text": "Then lower effort before higher effort.",
+   "ticked": true
+  },
+  {
+   "key": "impact",
+   "order": "descending",
+   "text": "Then higher impact before lower impact.",
+   "ticked": true
+  },
+  {
+   "key": "findings",
+   "text": "Then the row that closes the most findings in one visit.",
+   "ticked": false
+  },
+  {
+   "key": "expert-off",
+   "text": "Never land on an expert row while Expert is off.",
+   "ticked": false
+  }
+ ],
+ "schema": 1
+}

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Apple feeds every 30 minutes: cheap to check, slow to change.
+     StartInterval is the cadence; the splay argument randomizes the start inside a 600s
+     window so repeated runs do not hit the upstream at the same second. ThrottleInterval is
+     launchd's minimum respawn gap, NOT a retry policy: retries and backoff live in the daemon.
+
+     Runs the checks helper, Contents/Helpers/Downtimer Checks.app, a background only app with
+     its own bundle identifier, rather than the main executable: a check process registered under
+     the main identifier was the running Downtimer to Launch Services, and opening the app while
+     one ran failed with error -600. It is the same binary as the app, in check mode.
+
+     Runs the app binary in check mode rather than managed_python3 directly, so TCC attributes
+     the git check's reads of ~/Documents to this signed bundle instead of to the shared
+     interpreter. The app runs no UI in this mode; it execs the daemon and exits with its status.
+
+     Flag names appear in this comment without their leading dashes, and that is deliberate: a
+     double hyphen is illegal inside an XML comment. CoreFoundation accepts one anyway, so
+     plutil lints such a file clean and launchd loads it, but expat rejects it, which made these
+     unreadable to plistlib and to any conforming parser. ProgramArguments below is the authority
+     on the real arguments.
+
+     These ship inside the bundle at Contents/Library/LaunchAgents and are registered by
+     AgentRegistration through SMAppService, not installed to /Library/LaunchAgents. The reason
+     is the Login Items row: a plist under /Library declares no owning app, so Background Task
+     Management parents it to a developer container named from the signing certificate.
+     AssociatedBundleIdentifiers records the association without changing that parent, which was
+     measured before this move; an SMAppService registration is what produces an app owned
+     record without a com.apple.servicemanagement profile.
+
+     BundleProgram is a bundle relative path, which is why nothing here names /Applications any
+     more. ProgramArguments still carries argv, and its first element is argv[0] rather than the
+     executable: launchd takes the program from BundleProgram when both are present.
+
+     Registration does not rewrite these keys, so every launchd behavior below is the same as it
+     was when they lived under /Library. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.github.arubdesu.downtimer.apple</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<string>com.github.arubdesu.downtimer</string>
+	<key>BundleProgram</key>
+	<string>Contents/Helpers/Downtimer Checks.app/Contents/MacOS/DowntimerChecks</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>Downtimer</string>
+		<string>--run-checks</string>
+		<string>--only</string>
+		<string>apple</string>
+		<string>--splay</string>
+		<string>600</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StartInterval</key>
+	<integer>1800</integer>
+	<key>ThrottleInterval</key>
+	<integer>300</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>LowPriorityIO</key>
+	<true/>
+</dict>
+</plist>

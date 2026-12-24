@@ -1,0 +1,415 @@
+import AppKit
+import XCTest
+
+@testable import Downtimer
+
+/// The Resolutions window's title bar: *Hide*, the Expert switch and the update slot, asserted
+/// through the predicates and the window's own data source, never through `NSApp` or a window.
+@MainActor
+final class TitlebarTests: XCTestCase {
+    private func row(
+        _ category: SidebarCategory, title: String = "t", blocking: Bool, command: String = "",
+        itemCommand: String = "", actionable: Bool = true
+    ) -> String {
+        let items = itemCommand.isEmpty ? "[]"
+            : #"[{"name":"one","path":"/tmp/one","command":"\#(itemCommand)"}]"#
+        return """
+        {"category":"\(category.rawValue)","title":"\(title)","detail":"d","count":1,
+         "command":"\(command)","command_note":"","spends_credentials":false,
+         "privileged":false,"tier":2,"light":"\(category.light)","blocks_light":\(blocking),
+         "items":\(items),"actionable":\(actionable)}
+        """
+    }
+
+    private func resolution(
+        _ category: SidebarCategory, title: String = "t", blocking: Bool, command: String = "",
+        itemCommand: String = "", actionable: Bool = true
+    ) throws -> Resolution {
+        let json = row(
+            category, title: title, blocking: blocking, command: command,
+            itemCommand: itemCommand, actionable: actionable
+        )
+        return try JSONDecoder().decode(Resolution.self, from: Data(json.utf8))
+    }
+
+    // MARK: - Expert
+
+    /// The commands the daemon writes today, by the criterion each meets.
+    func testTheExpertCriteriaMatchTheCommandsTheDaemonHandsOver() {
+        let expert = [
+            "sudo rm '/Library/LaunchDaemons/com.example.orphan.plist'",
+            "sudo /usr/sbin/installer -pkg '/tmp/Tool.pkg' -target /",
+            "cd /tmp && sudo /usr/sbin/installer -pkg x.pkg -target /",
+            "autopkg make-override outset.install",
+            "/usr/libexec/PlistBuddy -c 'Set :Input:ARCH arm64' '/o/X.recipe' && autopkg run -v X",
+            "/usr/libexec/PlistBuddy -c 'Add :Input:SPARKLE_FEED_URL string https://e/x' '/o/Y'",
+            "gh repo sync me/thing && git -C /src/thing pull --ff-only",
+            "rm -rf '/Users/me/src/old-clone'",
+            "git -C /src/wt worktree remove /src/wt",
+        ]
+        for command in expert {
+            XCTAssertTrue(ExpertKnowledge.requires(command: command), command)
+        }
+        let plain = [
+            "git -C /src/thing pull --ff-only",
+            "autopkg run -v local.install.Go",
+            "open macappstore://showUpdatesPage",
+            "/usr/libexec/PlistBuddy -c 'Print :Input' '/o/X.recipe'",
+            "ls '/Users/pseudo sudoer/rm -rfx'",
+            "autopkg repo-update all",
+            "",
+        ]
+        for command in plain {
+            XCTAssertFalse(ExpertKnowledge.requires(command: command), command)
+        }
+    }
+
+    func testAnItemsCommandMakesItsFindingExpert() throws {
+        let row = try resolution(
+            .autopkgOverrides, blocking: false, itemCommand: "autopkg make-override X.install"
+        )
+        XCTAssertTrue(ExpertKnowledge.requires(row))
+        let plain = try resolution(.gitRepos, blocking: false, itemCommand: "git pull --ff-only")
+        XCTAssertFalse(ExpertKnowledge.requires(plain))
+    }
+
+    /// The binding exception: a finding that blocks a light stays in the main window whatever
+    /// the switch says, because hiding it leaves a failing square with nothing naming why.
+    func testABlockingFindingIsNeverHiddenByTheExpertSwitch() throws {
+        let blocking = try resolution(.rosetta, blocking: true, command: "sudo rm /x")
+        XCTAssertFalse(ExpertKnowledge.hiddenFromMainWindow(blocking, expert: false))
+        XCTAssertFalse(ExpertKnowledge.hiddenFromMainWindow(blocking, expert: true))
+        let optional = try resolution(.rosetta, blocking: false, command: "sudo rm /x")
+        XCTAssertTrue(ExpertKnowledge.hiddenFromMainWindow(optional, expert: false))
+        XCTAssertFalse(ExpertKnowledge.hiddenFromMainWindow(optional, expert: true))
+        let plain = try resolution(.gitRepos, blocking: false, command: "git pull --ff-only")
+        XCTAssertFalse(ExpertKnowledge.hiddenFromMainWindow(plain, expert: false))
+    }
+
+    // MARK: - Hide
+
+    /// Outlined pills stay; every verdict drawn without an outline goes, except *not checked*,
+    /// which is unknown rather than nothing to do. A check a setting switched off goes.
+    func testHideTakesEveryUnoutlinedVerdictAndLeavesTheOutlinedOnes() {
+        let expected: [(SidebarVerdict, Bool)] = [
+            (.blocking(2), false), (.optional(3), false), (.waiting(4), true),
+            (.confirmed(5), true), (.clean, true), (.notChecked, false),
+            (.switchedOff("GitToolchainRepos"), true),
+        ]
+        for (verdict, hidden) in expected {
+            XCTAssertEqual(SidebarModel.hiddenWhenQuiet(verdict), hidden, verdict.summary)
+        }
+    }
+
+    func testHideDropsQuietPillsAndTheSectionLabelsLeftWithNone() throws {
+        let model = SidebarModel { _, _ in }
+        model.hidesOptional = false
+        let report = [
+            try resolution(.gitRepos, blocking: true),
+            try resolution(.rosetta, blocking: false),
+            try resolution(.macAppStore, blocking: false, actionable: false),
+        ]
+        // Every category examined, so nothing reads as not checked.
+        model.show(
+            resolutions: report, verifications: [],
+            checked: SidebarCategory.allCases.map(\.rawValue), palette: .accessible,
+            showsEmoji: false
+        )
+        XCTAssertEqual(model.visibleSections.map(\.light), model.sections.map(\.light))
+        model.hidesQuiet = true
+        let shown = model.visibleSections.flatMap(\.rows).map(\.category)
+        XCTAssertEqual(shown, [.gitRepos, .rosetta])
+        // Apple's only finding is waiting, and Requirements has nothing: both section labels go.
+        XCTAssertEqual(model.visibleSections.map(\.light), ["git", "thirdparty"])
+        // Every verdict is still computed from the whole report, less the categories that
+        // appear only with rows, which this report has none of.
+        XCTAssertEqual(
+            model.sections.flatMap(\.rows).count,
+            SidebarCategory.allCases.filter { !$0.appearsOnlyWithRows }.count
+        )
+    }
+
+    // MARK: - The window
+
+    private func report(_ rows: [String]) throws -> ResolutionReport {
+        let json = #"{"schema":1,"generated_utc":"2026-12-12T00:00:00Z","resolutions":["#
+            + rows.joined(separator: ",") + #"],"verifications":[],"checked":"#
+            + checkedEverything + "}"
+        return try JSONDecoder().decode(ResolutionReport.self, from: Data(json.utf8))
+    }
+
+    /// Every category examined, so none stays in the column as not checked.
+    private let checkedEverything = "[" + SidebarCategory.allCases.map { "\"\($0.rawValue)\"" }
+        .joined(separator: ",") + "]"
+
+    private func window(_ preferences: LayoutPreferences) -> ResolutionWindow {
+        ResolutionWindow(config: { AppConfig() }, preferences: preferences)
+    }
+
+    /// A window that lists optional work, as after *Show All*.
+    private func showingAll() -> ResolutionWindow {
+        let preferences = LayoutPreferences()
+        preferences.values[AppConfig.hidesOptionalPreferenceKey] = false
+        return window(preferences)
+    }
+
+    private func findings(_ window: ResolutionWindow) -> [String] {
+        window.selectableRows.compactMap {
+            guard case .finding(_, let title) = $0 else { return nil }
+            return title
+        }
+    }
+
+    func testTheWindowHidesExpertFindingsUnlessTheyBlockOrExpertIsOn() throws {
+        let rows = [
+            row(.rosetta, title: "blocking sudo", blocking: true, command: "sudo rm /x"),
+            row(.rosetta, title: "optional sudo", blocking: false, command: "sudo rm /y"),
+            row(.gitRepos, title: "plain", blocking: false, command: "git pull"),
+        ]
+        let shown = showingAll()
+        _ = shown.contentView(showing: try report(rows))
+        XCTAssertEqual(findings(shown), ["plain", "blocking sudo"])
+        shown.display.expert = true
+        XCTAssertEqual(Set(findings(shown)), ["plain", "blocking sudo", "optional sudo"])
+        // Toggling redraws from the report already read; nothing it hid becomes history.
+        shown.display.expert = false
+        let roots = shown.outlineView(NSOutlineView(), numberOfChildrenOfItem: nil)
+        XCTAssertEqual(roots, 2, "two lights and no struck-through rows")
+    }
+
+    func testHideKeepsEveryFindingAndCommand() throws {
+        let rows = [
+            row(.gitRepos, title: "a", blocking: true, command: "git pull"),
+            row(.rosetta, title: "b", blocking: false, itemCommand: "arch -arm64 x"),
+        ]
+        let shown = showingAll()
+        _ = shown.contentView(showing: try report(rows))
+        let before = findings(shown)
+        XCTAssertEqual(before.count, 2)
+        shown.display.hidesQuiet = true
+        XCTAssertEqual(findings(shown), before)
+        XCTAssertTrue(shown.selectableRows.contains {
+            if case .item = $0 { return true } else { return false }
+        })
+        XCTAssertTrue(shown.sidebar.hidesQuiet, "the column follows the same choice")
+    }
+
+    // MARK: - Persistence
+
+    func testBothChoicesPersistInThePreferenceDomain() {
+        let preferences = LayoutPreferences()
+        let first = ResolutionDisplay(preferences: preferences)
+        XCTAssertFalse(first.hidesQuiet)
+        XCTAssertFalse(first.expert)
+        first.hidesQuiet = true
+        first.expert = true
+        XCTAssertEqual(preferences.values[AppConfig.hidesQuietPreferenceKey] as? Bool, true)
+        XCTAssertEqual(preferences.values[AppConfig.expertPreferenceKey] as? Bool, true)
+        // A new window, as after a relaunch, reads them back.
+        let reopened = window(preferences)
+        XCTAssertTrue(reopened.display.hidesQuiet)
+        XCTAssertTrue(reopened.display.expert)
+        XCTAssertTrue(reopened.sidebar.hidesQuiet)
+        // Option is the key as it is now, never a preference.
+        first.optionHeld = true
+        XCTAssertEqual(preferences.values.count, 2)
+    }
+
+    // MARK: - Hide Complete, Hide Optional and the Expert switch
+
+    func testTheButtonTitleFollowsOptionAndWhatIsHidden() {
+        let display = ResolutionDisplay(preferences: LayoutPreferences())
+        let controls = { ResolutionLeadingControls(display: display).hideTitle }
+        // Opened on blocking rows: optional work is hidden, so the button offers Show All.
+        XCTAssertTrue(display.hidesOptional, "the window opens with optional work hidden")
+        XCTAssertEqual(controls(), ResolutionLeadingControls.showTitle)
+        display.toggleHide()
+        XCTAssertFalse(display.hidesQuiet || display.hidesOptional, "Show All clears both")
+        XCTAssertEqual(controls(), ResolutionLeadingControls.hideCompleteTitle)
+        display.optionHeld = true
+        XCTAssertEqual(controls(), ResolutionLeadingControls.hideOptionalTitle)
+        display.toggleHide()
+        XCTAssertTrue(display.hidesQuiet && display.hidesOptional, "Hide Optional hides both")
+        XCTAssertEqual(controls(), ResolutionLeadingControls.showTitle)
+        display.optionHeld = false
+        display.toggleHide()
+        XCTAssertFalse(display.hidesQuiet || display.hidesOptional, "Show All clears both")
+        display.toggleHide()
+        XCTAssertTrue(display.hidesQuiet)
+        XCTAssertFalse(display.hidesOptional, "without Option only complete work is hidden")
+    }
+
+    func testHideOptionalTakesOptionalFindingsAndTheirDashedPills() throws {
+        let rows = [
+            row(.gitRepos, title: "a", blocking: true, command: "git pull"),
+            row(.rosetta, title: "b", blocking: false, itemCommand: "arch -arm64 x"),
+        ]
+        let shown = showingAll()
+        _ = shown.contentView(showing: try report(rows))
+        let before = findings(shown)
+        shown.display.optionHeld = true
+        shown.display.toggleHide()
+        XCTAssertLessThan(findings(shown).count, before.count)
+        let pills = shown.sidebar.visibleSections.flatMap(\.rows).map(\.category)
+        XCTAssertEqual(pills, [.gitRepos], "the optional category leaves the column")
+    }
+
+    /// Opened as it opens, the outline holds only what fails a light, and the header says how
+    /// many optional findings are out of view and where they are.
+    func testTheWindowOpensOnBlockingRowsAndSaysWhereTheRestAre() throws {
+        let rows = [
+            row(.gitRepos, title: "a", blocking: true, command: "git pull"),
+            row(.rosetta, title: "b", blocking: false, itemCommand: "arch -arm64 x"),
+        ]
+        let shown = window(LayoutPreferences())
+        let content = shown.contentView(showing: try report(rows))
+        XCTAssertEqual(findings(shown), ["a"])
+        let header = Self.texts(in: content).first { $0.contains("Scanned") } ?? ""
+        XCTAssertTrue(header.contains("1 optional finding is in Side Quests"), header)
+        shown.display.toggleHide()
+        XCTAssertEqual(findings(shown), ["a", "b"], "Show All lists the optional work here")
+    }
+
+    // MARK: - Light switches (T48)
+
+    /// A switch off takes its light's heading out of the outline and its categories out of the
+    /// column, and the header line still counts that light's blocking rows, naming the lights
+    /// shown. The choice is saved and a new window, as after closing this one, reads it back.
+    func testASwitchOffHidesItsLightButTheHeaderStillCountsIt() throws {
+        let rows = [
+            row(.macAppStore, title: "apple work", blocking: true, command: "open x"),
+            row(.gitRepos, title: "git work", blocking: true, command: "git pull"),
+            row(.rosetta, title: "third-party work", blocking: true, command: "arch x"),
+        ]
+        let preferences = LayoutPreferences()
+        let shown = window(preferences)
+        let content = shown.contentView(showing: try report(rows))
+        XCTAssertEqual(Set(findings(shown)), ["apple work", "git work", "third-party work"])
+        shown.sidebar.setShown("git", false)
+        shown.sidebar.setShown("thirdparty", false)
+        XCTAssertEqual(findings(shown), ["apple work"], "the hidden lights' headings went")
+        XCTAssertEqual(shown.sidebar.hiddenLights, ["git", "thirdparty"])
+        let header = Self.texts(in: content).first { $0.contains("Scanned") } ?? ""
+        XCTAssertTrue(header.hasPrefix("3 categories with something to close."), header)
+        XCTAssertTrue(header.hasSuffix(" (showing Apple only)"), header)
+        XCTAssertEqual(shown.headerText, header)
+        XCTAssertEqual(
+            preferences.values[AppConfig.hiddenLightsPreferenceKey] as? [String],
+            ["git", "thirdparty"]
+        )
+        let reopened = window(preferences)
+        _ = reopened.contentView(showing: try report(rows))
+        XCTAssertEqual(reopened.display.hiddenLights, ["git", "thirdparty"])
+        XCTAssertEqual(findings(reopened), ["apple work"])
+        XCTAssertTrue(reopened.headerText.hasSuffix(" (showing Apple only)"))
+        reopened.sidebar.setShown("git", true)
+        XCTAssertTrue(reopened.headerText.hasSuffix(" (showing Apple and Git only)"))
+        reopened.sidebar.setShown("thirdparty", true)
+        XCTAssertFalse(reopened.headerText.contains("(showing"), reopened.headerText)
+    }
+
+    func testTheFilterNoteNamesTheLightsShownAndIgnoresALightSwitchedOff() {
+        let note = ResolutionWindow.filterNote
+        XCTAssertEqual(note([], []), "")
+        XCTAssertEqual(note(["git"], []), "(showing Apple and Third-party only)")
+        XCTAssertEqual(note(["apple", "git", "thirdparty"], []), "(showing no light)")
+        // A light that is off has no switch, so hiding it filters nothing.
+        XCTAssertEqual(note(["git"], ["git"]), "")
+        XCTAssertEqual(note(["apple"], ["git"]), "(showing Third-party only)")
+    }
+
+    /// A menu row naming a finding under a hidden light turns that light back on, so the
+    /// landing selects it rather than nothing.
+    func testALandingOnAHiddenLightsFindingTurnsItsSwitchOn() throws {
+        let rows = [
+            row(.macAppStore, title: "apple work", blocking: true, command: "open x"),
+            row(.rosetta, title: "third-party work", blocking: true, command: "arch x"),
+        ]
+        let preferences = LayoutPreferences()
+        preferences.values[AppConfig.hiddenLightsPreferenceKey] = ["thirdparty"]
+        let shown = window(preferences)
+        _ = shown.contentView(showing: try report(rows))
+        XCTAssertEqual(findings(shown), ["apple work"])
+        XCTAssertTrue(shown.land(on: .finding(category: "rosetta", title: "third-party work")))
+        XCTAssertEqual(shown.display.hiddenLights, [])
+    }
+
+    private static func texts(in root: NSView) -> [String] {
+        // Depth first: every label's string.
+        [(root as? NSTextField)?.stringValue].compactMap { $0 }
+            + root.subviews.flatMap { texts(in: $0) }
+    }
+
+    func testTheExpertSwitchStaysVisibleWhileExpertIsOn() {
+        let display = ResolutionDisplay(preferences: LayoutPreferences())
+        XCTAssertFalse(display.showsExpertSwitch)
+        display.optionHeld = true
+        XCTAssertTrue(display.showsExpertSwitch)
+        display.expert = true
+        display.optionHeld = false
+        XCTAssertTrue(display.showsExpertSwitch, "on, it stays drawn until it is turned off")
+        display.toggleHide()
+        XCTAssertTrue(display.showsExpertSwitch, "no hide state eclipses it")
+        display.expert = false
+        XCTAssertFalse(display.showsExpertSwitch)
+    }
+
+    // MARK: - The update slot
+
+    /// A host that records accessories, standing in for the window's title bar.
+    private final class FakeTitlebar: TitlebarAccessoryHost {
+        var titlebarAccessoryViewControllers: [NSTitlebarAccessoryViewController] = []
+        func addTitlebarAccessoryViewController(
+            _ childViewController: NSTitlebarAccessoryViewController
+        ) {
+            titlebarAccessoryViewControllers.append(childViewController)
+        }
+        func removeTitlebarAccessoryViewController(at index: Int) {
+            titlebarAccessoryViewControllers.remove(at: index)
+        }
+    }
+
+    /// Absent, not empty: with nothing staged there is no trailing accessory to take title-bar
+    /// width at all, and it goes again when the offer is withdrawn.
+    func testTheTrailingSlotExistsOnlyWhileAnUpdateIsStaged() {
+        let titlebar = FakeTitlebar()
+        let offer = StagedUpdate()
+        var restarts = 0
+        let slot = UpdateSlot(offer: offer, host: titlebar, action: { restarts += 1 })
+        XCTAssertTrue(titlebar.titlebarAccessoryViewControllers.isEmpty, "nothing staged")
+        offer.isStaged = true
+        let trailing = titlebar.titlebarAccessoryViewControllers
+        XCTAssertEqual(trailing.count, 1)
+        XCTAssertEqual(trailing.first?.layoutAttribute, .trailing)
+        XCTAssertGreaterThan(trailing.first?.view.frame.width ?? 0, 40, "sized to the pill")
+        offer.isStaged = true
+        XCTAssertEqual(titlebar.titlebarAccessoryViewControllers.count, 1, "added once")
+        offer.isStaged = false
+        XCTAssertTrue(titlebar.titlebarAccessoryViewControllers.isEmpty, "withdrawn")
+        withExtendedLifetime(slot) {}
+        XCTAssertEqual(restarts, 0, "nothing restarts without a click")
+    }
+
+    /// The one-time hand-over takes the same slot under its own title and only while offered; a
+    /// staged build outranks it, and the slot is resized, not left at the other title's width.
+    func testTheSlotOffersTheHandoverOnlyWhileItIsOffered() {
+        let titlebar = FakeTitlebar()
+        let offer = StagedUpdate()
+        let slot = UpdateSlot(offer: offer, host: titlebar, action: {}, handover: {})
+        XCTAssertTrue(titlebar.titlebarAccessoryViewControllers.isEmpty)
+        offer.handoverOffered = true
+        XCTAssertEqual(offer.slotTitle, RestartToUpdatePill.handoverTitle)
+        XCTAssertEqual(titlebar.titlebarAccessoryViewControllers.count, 1)
+        let handoverWidth = titlebar.titlebarAccessoryViewControllers.first?.view.frame.width ?? 0
+        XCTAssertGreaterThan(handoverWidth, 40)
+        offer.isStaged = true
+        XCTAssertEqual(offer.slotTitle, RestartToUpdatePill.title)
+        XCTAssertEqual(titlebar.titlebarAccessoryViewControllers.count, 1, "one slot")
+        let restartWidth = titlebar.titlebarAccessoryViewControllers.first?.view.frame.width ?? 0
+        XCTAssertNotEqual(restartWidth, handoverWidth, accuracy: 0.5, "resized for its title")
+        offer.isStaged = false
+        offer.handoverOffered = false
+        XCTAssertTrue(titlebar.titlebarAccessoryViewControllers.isEmpty, "withdrawn")
+        withExtendedLifetime(slot) {}
+    }
+}

@@ -1,0 +1,62 @@
+/* The splash page and the pages tools/site_pages.py renders. System fonts only, nothing loaded
+   from elsewhere; every color pair is at least 7:1 (tests/test_site.py measures them). */
+:root {
+  color-scheme: light dark;
+  --background: #ffffff;
+  --text: #1d1d1f;
+  --muted: #4a4a4f;
+  --accent: #1f5f7a;
+  --button-text: #ffffff;
+  --rule: #d2d2d7;
+  --code-background: #f2f2f4;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1c1c1e;
+    --text: #f2f2f7;
+    --muted: #c7c7cc;
+    --accent: #8fd0ea;
+    --button-text: #0b1f28;
+    --rule: #48484a;
+    --code-background: #2c2c2e;
+  }
+}
+body {
+  margin: 0 auto;
+  max-width: 44rem;
+  padding: 2rem 1.25rem 3rem;
+  background: var(--background);
+  color: var(--text);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.55;
+}
+a { color: var(--accent); }
+a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+h1, h2, h3 { line-height: 1.2; }
+h2 { margin-top: 2.25rem; font-size: 1.35rem; }
+.hero { text-align: center; }
+.hero img { display: block; margin: 0 auto; width: 160px; height: 160px; }
+.hero h1 { margin: 0.5rem 0 0.25rem; font-size: 2.5rem; }
+.tagline { margin: 0 auto; max-width: 32rem; color: var(--muted); font-size: 1.2rem; }
+.button {
+  display: inline-block;
+  padding: 0.75rem 1.5rem;
+  border-radius: 0.6rem;
+  background: var(--accent);
+  color: var(--button-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.button:hover { text-decoration: underline; }
+.button:focus-visible { outline-color: var(--text); }
+#download { text-align: center; }
+.facts { display: inline-block; margin: 0; padding: 0; list-style: none; color: var(--muted); }
+code, pre { font-family: ui-monospace, Menlo, monospace; font-size: 0.9em; }
+code { background: var(--code-background); padding: 0.05em 0.3em; border-radius: 0.25em; }
+pre { background: var(--code-background); padding: 0.75rem; overflow-x: auto; border-radius: 0.4rem; }
+pre code { padding: 0; }
+table { border-collapse: collapse; }
+th, td { border: 1px solid var(--rule); padding: 0.3rem 0.6rem; text-align: left; vertical-align: top; }
+footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9rem; }
+.document header nav { font-weight: 600; }

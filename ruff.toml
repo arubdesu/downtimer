@@ -1,0 +1,32 @@
+# The lint gate for run-tests.sh: ruff enforces the 100-column limit and pycodestyle's whitespace
+# rules that flake8 enforced, so one tool and one config cover both. `.flake8` stays for the
+# pre-commit chain, which still runs flake8, and says the same thing.
+line-length = 100
+# The suite and the daemon run under managed_python3 alone, minimum 3.14.5, but the target is
+# py313: at py314 `ruff format` rewrites every parenthesized `except (A, B):` to PEP 758's bare
+# `except A, B:`, which is 42 lines in 22 files of syntax churn for nothing. py313 asks for no
+# syntax the managed interpreter rejects. pyupgrade's UP rules are not selected, so raising the
+# target rewrites no annotation: selecting them would flag about 5,400 existing sites.
+target-version = "py313"
+
+[lint]
+# pycodestyle's E1/E2/E3 whitespace and blank-line rules are preview rules in ruff, so preview
+# is on for them; ruff is pinned in dev-requirements.txt, so their behavior moves only when the
+# pin does. E501 and W are stable.
+preview = true
+# B flake8-bugbear, E and W pycodestyle, F pyflakes, I import order, PLE pylint's error class as
+# ruff ports it. PLE is what replaced the pylint hook: it is the one place a mistake such as too
+# many arguments for a logging format string is caught, which neither mypy nor ty reports. The
+# rest of pylint's error class is inference that mypy and ty already do.
+select = ["B", "E", "W", "F", "I", "PLE"]
+# E203 conflicts with ruff format's slice spacing, and the formatter wins, as `.flake8` says.
+# B905, `zip()` without `strict=`, applies only from a py310 target; the 10 calls it would flag
+# predate it, and some pair unequal lengths on purpose, so each would need its own judgment.
+ignore = ["E203", "B905"]
+
+[lint.per-file-ignores]
+# Captured `autopkg run --check` output, verbatim, as the fixtures the parser is tested against.
+# A `# noqa` cannot be written inside a string literal and rewrapping the lines would change the
+# thing under test. Ruff resolves this pattern against this file's directory, not the working
+# directory, so it holds wherever the gate is run from.
+"tests/test_cli_currency.py" = ["E501"]

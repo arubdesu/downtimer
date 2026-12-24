@@ -1,0 +1,5 @@
+# The built package, and the app staged into the payload by build.sh. Everything else under
+# payload/ is tracked on purpose: the tree is the install layout, which is the whole point of a
+# munki-pkg style project.
+build/
+payload/Applications/

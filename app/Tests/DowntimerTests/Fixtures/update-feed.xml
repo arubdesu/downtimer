@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Downtimer</title>
+    <item>
+      <title>Downtimer 0.2.0</title>
+      <pubDate>Sat, 12 Dec 2026 00:00:00 GMT</pubDate>
+      <sparkle:version>20261212.1200</sparkle:version>
+      <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://updates.example.com/Downtimer-0.2.0.zip" length="714" type="application/octet-stream" sparkle:edSignature="7OAQ/UIh1FB7gr/31C1wJjUwX4WCMrR5UBgaFPTAAFurztkP907f9ca0hua8B1MDlO9+BCckNRiomjFnmjbDCw=="/>
+    </item>
+  </channel>
+</rss>

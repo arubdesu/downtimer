@@ -1,0 +1,3090 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "" : {
+      "shouldTranslate" : false
+    },
+    "%@ checks: blocked by an old agent from a previous install" : {},
+    "%@ checks: is not registered" : {},
+    "%@ checks: needs approval in Login Items" : {},
+    "%@ is missing. Install MacAdmins managed_python3, or set the PythonPath preference in com.github.arubdesu.downtimer." : {},
+    "%@ path" : {},
+    "%lld CLI tools" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld CLI tool"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld CLI tools"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld apps" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld categories with something to close." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld category with something to close."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld categories with something to close."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld findings" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld finding"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld findings"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld findings here need expert knowledge and are hidden while Expert is off; hold Option for the switch." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld finding here needs expert knowledge and is hidden while Expert is off; hold Option for the switch."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld findings here need expert knowledge and are hidden while Expert is off; hold Option for the switch."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld findings needing expert knowledge are hidden; hold Option for the Expert switch." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld finding needing expert knowledge is hidden; hold Option for the Expert switch."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld findings needing expert knowledge are hidden; hold Option for the Expert switch."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld findings, back when each snooze ends" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld finding, back when its snooze ends"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld findings, back when each snooze ends"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld fine" : {},
+    "%lld more CLI tools" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more CLI tool"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more CLI tools"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld more apps" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more app"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more apps"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld more, good to know" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld more, good to know"
+          }
+        }
+      }
+    },
+    "%lld more packages" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more package"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more packages"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld of %lld" : {},
+    "%lld of %lld match" : {},
+    "%lld old agents still installed — copy removal command" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld old agent still installed — copy removal command"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld old agents still installed — copy removal command"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld optional findings are in Side Quests, and Show All lists them here." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld optional finding is in Side Quests, and Show All lists it here."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld optional findings are in Side Quests, and Show All lists them here."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld packages" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld package"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld packages"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld things here are listed with nothing anybody can do about them yet, so they are not work. They are not nothing either: each says below what it waits on." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld thing here is listed with nothing anybody can do about it yet, so it is not work. It is not nothing either: it says below what it waits on."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld things here are listed with nothing anybody can do about them yet, so they are not work. They are not nothing either: each says below what it waits on."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld things here are worth doing and none of them fail a light, so they wait for a spare twenty minutes rather than for attention." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld thing here is worth doing and does not fail a light, so it waits for a spare twenty minutes rather than for attention."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld things here are worth doing and none of them fail a light, so they wait for a spare twenty minutes rather than for attention."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld things here fail this light, and the first is selected below." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld thing here fails this light, and it is selected below."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld things here fail this light, and the first is selected below."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld things on the wheel: work no light waits on, and work that needs expert knowledge. Respin as often as you like." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld thing on the wheel: work no light waits on, or work that needs expert knowledge. Respin as often as you like."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld things on the wheel: work no light waits on, and work that needs expert knowledge. Respin as often as you like."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld things were checked and are fine. Nothing to do, and the evidence is listed below rather than merely asserted." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld thing was checked and is fine. Nothing to do, and the evidence is listed below rather than merely asserted."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld things were checked and are fine. Nothing to do, and the evidence is listed below rather than merely asserted."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld tools to add. Until then the menubar shows a triangle between the two squares, and each light checks only what it can without them. Paths are set on the Dependencies tab." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tool to add. Until then the menubar shows a triangle between the two squares, and each light checks only what it can without it. Its path is set on the Dependencies tab."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tools to add. Until then the menubar shows a triangle between the two squares, and each light checks only what it can without them. Paths are set on the Dependencies tab."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld under a repo or app above" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld under its repo or app above"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld under their repos or apps above"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld waiting" : {},
+    "About Downtimer" : {},
+    "Add AutoPkg to check %@ against their recipes" : {},
+    "Add Location…" : {},
+    "Add osquery to compare macOS with SOFA's release feed and read when %lld apps were last used" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Add osquery to compare macOS with SOFA's release feed and read when %lld app was last used"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Add osquery to compare macOS with SOFA's release feed and read when %lld apps were last used"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Advanced" : {},
+    "Advanced settings" : {},
+    "Beyond the table in this report:" : {},
+    "Built" : {},
+    "Check %@" : {},
+    "Check Git repositories" : {},
+    "Checked %@" : {},
+    "Checked %@ — stale, so this square shows unknown" : {},
+    "Checked — %lld things tracked" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Checked — %lld thing tracked"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Checked — %lld things tracked"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Checking…" : {},
+    "Choose the %@ executable" : {},
+    "Choose…" : {},
+    "Close" : {},
+    "Copied" : {},
+    "Copy" : {},
+    "Copy Command" : {},
+    "Copy Remove Command" : {},
+    "Copy Remove Commands" : {},
+    "Copy Trust Command" : {
+      "comment" : "The Resolutions pane's button that copies a refused override's autopkg update-trust-info, the step after reading its diff"
+    },
+    "Copy Update Command" : {
+      "comment" : "The Resolutions pane's copy button on a row that also offers a remove command"
+    },
+    "Copy Install Early" : {
+      "comment" : "The Resolutions pane's copy button on a cooling update, whose command installs a release before its cooldown ends"
+    },
+    "Copy full report" : {},
+    "Could not locate downtimer.py in the app bundle or %@" : {},
+    "Could not start check" : {},
+    "Cut" : {},
+    "Daemon not found" : {},
+    "Deletes the checkout and everything in it. Ignored files are not checked, so anything git ignores here is not counted in Local work above." : {},
+    "Done" : {},
+    "Done Editing" : {},
+    "Downtimer — Resolutions" : {},
+    "Downtimer — Side Quests" : {},
+    "Edit" : {},
+    "Edit Mirror…" : {},
+    "Edit Paths…" : {},
+    "Edit the nvm mirror" : {},
+    "Every git call through the /usr/bin/git shim pays its lookup as well: 40.5ms against 21.2ms measured. With the Command Line Tools installed, downtimer uses their git at /Library/Developer/CommandLineTools/usr/bin/git on its own. The shim works, so nothing fails while it is used." : {},
+    "Expert" : {},
+    "FAILING" : {},
+    "Filter by name, where or command" : {},
+    "Filter the outline" : {},
+    "Finish editing tool paths" : {},
+    "Fixes %lld settings in place; a value a profile manages is kept." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Fixes %lld setting in place; a value a profile manages is kept."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Fixes %lld settings in place; a value a profile manages is kept."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "From: %@" : {},
+    "Help" : {},
+    "Hide Complete" : {},
+    "Hide Downtimer" : {},
+    "Hide Optional" : {},
+    "Hold Option to reveal in Finder instead" : {},
+    "How to do this" : {},
+    "How to do this, step by step" : {},
+    "How to run git without the shim" : {},
+    "In this report the rules mark nothing the table does not." : {},
+    "Install the Command Line Tools so AutoPkg can add recipe repos" : {},
+    "Interpreter not found" : {},
+    "Less" : {},
+    "Minimize" : {},
+    "More" : {},
+    "Next: AutoPkg, to check %lld more apps" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Next: AutoPkg, to check %lld more app"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Next: AutoPkg, to check %lld more apps"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Next: AutoPkg, to check apps against their recipes" : {},
+    "Next: Command Line Tools, so AutoPkg can add recipe repos" : {},
+    "Next: MacAdmins Python, so checks run" : {},
+    "Next: osquery, to read app usage and munki" : {},
+    "Next: osquery, to read when %lld apps were last used" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Next: osquery, to read when %lld app was last used"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Next: osquery, to read when %lld apps were last used"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Next: the macadmins extension, to compare macOS with SOFA" : {},
+    "No status yet — run a check" : {},
+    "None offered for this repo." : {},
+    "Nothing matches “%@”" : {},
+    "Nothing to fix" : {},
+    "OK" : {},
+    "Open App" : {},
+    "Open Link" : {},
+    "Open Settings on the Repositories tab" : {},
+    "Open Settings on the Repositories tab with this repo selected: whether to ask its upstream, and what is local to it." : {},
+    "Open Settings on the Repositories tab: every repo the git check walked, and whether to ask each one's upstream." : {},
+    "Open Settings…" : {},
+    "Open Setup…" : {},
+    "Open in Resolutions…" : {},
+    "Open in Terminal" : {},
+    "Open the Repositories tab in Settings" : {},
+    "Or remove it:" : {
+      "comment" : "Above a remove command, in the Resolutions pane"
+    },
+    "After reading what changed, trust it again:" : {
+      "comment" : "Above a refused override's autopkg update-trust-info, under the command that shows what changed, in the Resolutions pane"
+    },
+    "Paste" : {},
+    "Path" : {},
+    "Quit Downtimer" : {},
+    "Quit and relaunch Downtimer on the update it has already downloaded" : {},
+    "Re-check This" : {},
+    "Reload" : {},
+    "Remove %@" : {},
+    "Remove command" : {
+      "comment" : "Accessibility label of the Resolutions pane's remove-command well"
+    },
+    "Trust command" : {
+      "comment" : "Accessibility label of the Resolutions pane's well when it holds a refused override's autopkg update-trust-info"
+    },
+    "Remove from disk" : {},
+    "Repositories…" : {},
+    "Reset" : {},
+    "Reset the %@ path" : {},
+    "Reset to Default" : {},
+    "Reveal Reports Folder" : {},
+    "Reveal Settings File" : {},
+    "Reveal in Finder" : {},
+    "Run all checks" : {},
+    "Select All" : {},
+    "Settings" : {},
+    "Settings…" : {},
+    "Setup not checked yet" : {},
+    "Setup progress: %@" : {},
+    "Setup — %lld tools to add" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Setup — %lld tool to add"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Setup — %lld tools to add"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Show All" : {},
+    "Show findings whose commands need expert knowledge: sudo, AutoPkg overrides, rewriting a remote or removing a checkout" : {},
+    "Show less of this finding" : {},
+    "Show more of this finding" : {},
+    "More about this finding" : {
+      "comment" : "Accessibility label of the text the Resolutions pane's More disclosure opens"
+    },
+    "Side Quests…" : {},
+    "Side quests wheel" : {},
+    "Skip" : {},
+    "Snooze everything on this thing for a day; the wheel spins again" : {},
+    "Snooze for a Day" : {},
+    "Source fingerprint" : {},
+    "Sources" : {},
+    "Spin" : {},
+    "Spin Again" : {},
+    "Spin a wheel for one thing no light waits on" : {},
+    "Spin the wheel to pick something to work on." : {},
+    "Spinning…" : {},
+    "The easiest and most worth doing come up most often." : {},
+    "The ranking is not in this build, so every thing is equally likely." : {},
+    "This one needs sudo: it changes the Mac as an administrator. Read the command and its walkthrough before you run it." : {},
+    "To compare it with a checkout, run:" : {},
+    "Tool" : {},
+    "Turn on the Git light" : {},
+    "Unlock tool paths for editing" : {},
+    "Unsafe %@" : {},
+    "Use Essentials settings" : {},
+    "Verify and save the nvm mirror" : {},
+    "Version %@" : {},
+    "Walkthrough" : {},
+    "Where repositories live (GitRoots)" : {},
+    "Window" : {},
+    "at an unknown time" : {},
+    "before source fingerprints (%@)" : {},
+    "collapsed" : {},
+    "expanded" : {},
+    "https://mirror.example.com/nodejs/" : {
+      "shouldTranslate" : false
+    },
+    "managed by profile" : {},
+    "nvm mirror" : {},
+    "optional work hidden" : {},
+    "the rest not checked yet" : {},
+    "unknown; rebuild with build.sh to stamp them" : {},
+    "app-leftovers.data" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld folder or preference file left by a removed app"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld folders and preference files left by a removed app"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "app-leftovers.not-read" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Library folder not read"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Library folders not read"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "app-leftovers.running" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld background job or helper left by a removed app"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld background jobs or helpers left by a removed app"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apple-updates.offered-unlisted" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Apple update offered by Software Update"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Apple updates offered by Software Update"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-cache.clear-duplicates" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld line clear a second copy of a product from AutoPkg's cache"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld lines clear a second copy of a product from AutoPkg's cache"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-cache.duplicate-product" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A product is cached more than once in AutoPkg's cache"
+          }
+        }
+      }
+    },
+    "autopkg-cache.not-measured" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AutoPkg's cache size was not measured"
+          }
+        }
+      }
+    },
+    "autopkg-checks.failed" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recipe check failed"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recipe checks failed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-checks.low-data" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recipe check not checked on a low data connection, keeping the last result"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recipe checks not checked on a low data connection, keeping the last result"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-checks.low-power" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recipe check not checked in Low Power Mode, keeping the last result"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recipe checks not checked in Low Power Mode, keeping the last result"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-checks.not-asked" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld GitHub-backed recipe check not asked this run, keeping the last answer"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld GitHub-backed recipe checks not asked this run, keeping the last answer"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-checks.rate-limited" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recipe check refused by GitHub's rate limit, keeping the last answer"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recipe checks refused by GitHub's rate limit, keeping the last answer"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-overrides.no-override" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app has an .install recipe but no override"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps have an .install recipe but no override"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-overrides.trust-differs" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld override autopkg refuses to run until it is trusted again"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld overrides autopkg refuses to run until they are trusted again"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-overrides.trust-unknown" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld override whose trust was not compared"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld overrides whose trust was not compared"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-recipes.no-recipe-in-org" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app matched no recipe in the org"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps matched no recipe in the org"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-recipes.no-usable-install" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app has recipes but no usable .install"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps have recipes but no usable .install"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-repos.needs-repo" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app needs a recipe repo added first"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps need a recipe repo added first"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-repos.search-path-gone" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recipe repo in the search path, no longer on disk"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recipe repos in the search path, no longer on disk"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-updates.behind-own-build" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app behind a package your own autopkg run already built"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps behind a package your own autopkg run already built"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-updates.behind-recipe" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app behind the version their recipe offers"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps behind the version their recipe offers"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-updates.download-version-unread" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app has a new download whose version was not read"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps have a new download whose version was not read"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-updates.held-cooling" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app with a newer release still cooling"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps with a newer release still cooling"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "autopkg-updates.recipe-download-version-unread" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app whose recipe download's version was not read"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps whose recipe download's version was not read"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "bazel-cache.output-bases" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld line clear Bazel's output bases"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld lines clear Bazel's output bases"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "cli-tools.behind-install-changes-nothing" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld command-line tool behind upstream, but an install would not change what runs"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld command-line tools behind upstream, but an install would not change what runs"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "cli-tools.behind-installable" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld command-line tool behind upstream, with a recipe that installs"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld command-line tools behind upstream, with a recipe that installs"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "cli-tools.behind-no-recipe" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld command-line tool behind upstream, no recipe that installs"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld command-line tools behind upstream, no recipe that installs"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "cli-tools.behind-within-line" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld command-line tool behind within the line their version manager keeps"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld command-line tools behind within the line their version manager keeps"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "cli-tools.duplicates-os-binary" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld command-line tool duplicates a binary the OS provides"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld command-line tools duplicate a binary the OS provides"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "cli-tools.duplicates-os-copy" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld copy of a tool macOS already provides, no newer than Apple's"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld copies of a tool macOS already provides, no newer than Apple's"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "cli-tools.held-cooling" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld command-line tool with a newer release still cooling"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld command-line tools with a newer release still cooling"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "cli-tools.launcher-dangling" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld launcher on your search path points at nothing"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld launchers on your search path point at nothing"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "cli-tools.mirror-not-compared" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld version manager tool whose mirror could not be compared"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld version manager tools whose mirror could not be compared"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "cli-tools.newer-copy-not-run" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tool has a newer copy installed that your shell does not run"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tools have a newer copy installed that your shell does not run"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "cli-tools.newer-line-on-mirror" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld version manager tool with a newer release line on your mirror"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld version manager tools with a newer release line on your mirror"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "cli-tools.search-path-repeated" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld search-path entry listed more than once"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld search-path entries listed more than once"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "cli-tools.superseded-copies" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld superseded copy of updated tools still on disk"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld superseded copies of updated tools still on disk"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "cli-tools.version-manager-differs" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld command-line tool a version manager keeps differs from upstream"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld command-line tools a version manager keeps differ from upstream"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "duplicate-recipe-repos.reproducible" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recipe repo checked out twice, safely reproducible"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recipe repos checked out twice, safely reproducible"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "duplicate-recipe-repos.unpushed-work" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld duplicate recipe repo has work not on any remote"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld duplicate recipe repos have work not on any remote"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "duplicate-recipe-repos.unpushed-work-or-unchecked" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld duplicate recipe repo has work not on any remote, or could not be checked"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld duplicate recipe repos have work not on any remote, or could not be checked"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "git-repos.autopkg-recipe-repo" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld AutoPkg recipe repo has drifted"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld AutoPkg recipe repos have drifted"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "git-repos.behind-purpose-unknown" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repo on the default branch but behind, and why it is checked out is unknown"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repos on the default branch but behind, and why it is checked out is unknown"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "git-repos.behind-upstream" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repo on the default branch but behind"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repos on the default branch but behind"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "git-repos.dirty-tree" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repo has uncommitted changes"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repos have uncommitted changes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "git-repos.fork-behind-project" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld fork behind its upstream project"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld forks behind their upstream project"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "git-repos.other" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repo in another state"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repos in another state"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "git-repos.pushed-topic-branch" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repo checked out somewhere other than the remote's default"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repos checked out somewhere other than the remote's default"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "git-repos.recipe-repos-behind" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld AutoPkg recipe repo behind their remote"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld AutoPkg recipe repos behind their remote"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "git-repos.unmeasured-topic-branch" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repo off default, and whether the work exists elsewhere is unknown"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repos off default, and whether the work exists elsewhere is unknown"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "git-repos.unpushed-commits" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repo has commits that exist nowhere else"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repos have commits that exist nowhere else"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "git-repos.upstream-unknown" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repo whose upstream was not asked"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repos whose upstream was not asked"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "jetbrains-toolbox.behind" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld JetBrains tool behind their Toolbox channel"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld JetBrains tools behind their Toolbox channel"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "jetbrains-toolbox.not-compared" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Toolbox tool could not be compared"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Toolbox tools could not be compared"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "mac-app-store.behind" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld App Store app behind the store"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld App Store apps behind the store"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "mac-app-store.needs-newer-macos" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld App Store update needs a newer macOS than this Mac runs"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld App Store updates need a newer macOS than this Mac runs"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "mac-app-store.not-offered" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Creator Studio app the store lists newer than the App Store offers"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Creator Studio apps the store lists newer than the App Store offers"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "mac-app-store.offer-unconfirmed" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Creator Studio app whose App Store offer could not be confirmed"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Creator Studio apps whose App Store offer could not be confirmed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "mac-app-store.replaced-by-editions" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Apple app no longer on the App Store, replaced by editions you have installed"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Apple apps no longer on the App Store, replaced by editions you have installed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "pkg-receipts.behind-installable" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld package behind upstream, with a recipe that installs"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld packages behind upstream, with a recipe that installs"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "pkg-receipts.behind-no-command" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld package behind upstream that no single command closes"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld packages behind upstream that no single command closes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "pkg-receipts.currency-unknown" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld package whose currency could not be established"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld packages whose currency could not be established"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "pkg-receipts.name-match-only" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld package a recipe may patch, matched by name only"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld packages a recipe may patch, matched by name only"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "pkg-receipts.software-gone" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld receipt for software no longer on disk"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld receipts for software no longer on disk"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "pre-commit.behind" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld hook pin behind upstream"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld hook pins behind upstream"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "pre-commit.gc" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clean pre-commit's hook cache with pre-commit gc"
+          }
+        }
+      }
+    },
+    "pre-commit.hook-cache-sprawl" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hook cache sprawl, and local CLI tools the pin audit does not see"
+          }
+        }
+      }
+    },
+    "pre-commit.hook-tool-behind" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld pre-commit hook tool behind upstream"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld pre-commit hook tools behind upstream"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "pre-commit.hook-tool-interpreter-missing" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld pre-commit hook tool whose interpreter is gone"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld pre-commit hook tools whose interpreter is gone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "reason.apps_unrecipeable" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app has no usable recipe"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps have no usable recipe"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "reason.awaiting_baseline" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld awaiting baseline"
+          }
+        }
+      }
+    },
+    "reason.beta_feed_disabled" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "no release data and beta feed disabled"
+          }
+        }
+      }
+    },
+    "reason.beta_feed_unavailable" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "beta feed unavailable"
+          }
+        }
+      }
+    },
+    "reason.check_errors" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld check error"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld check errors"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "reason.nothing_verified" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nothing verified: no `.install` override on a still-used app"
+          }
+        }
+      }
+    },
+    "reason.provenance_unavailable" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "provenance unavailable, so counts below are overstated"
+          }
+        }
+      }
+    },
+    "reason.softwareupdate_unavailable" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "softwareupdate scan unavailable"
+          }
+        }
+      }
+    },
+    "reason.store_apps_outdated" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld App Store app outdated"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld App Store apps outdated"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "reason.store_apps_unresolved" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld App Store app unresolved"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld App Store apps unresolved"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "reason.store_lookup_unavailable" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac App Store lookup unavailable"
+          }
+        }
+      }
+    },
+    "reason.unpatched_cves" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld unpatched CVE"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld unpatched CVEs"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "reason.xprotect_unavailable" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "XProtect comparison unavailable"
+          }
+        }
+      }
+    },
+    "recipe-feeds.behind-feed" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app behind their own update feed while their recipe check says current"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps behind their own update feed while their recipe check says current"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "recipe-feeds.held-cooling" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app whose update service names a newer release still cooling"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps whose update service names a newer release still cooling"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "reference-clones.larger-than-needed" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld checkout larger than it needs to be: a shallow clone would do"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld checkouts larger than they need to be: a shallow clone would do"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "rosetta.arm64-available" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld install running under Rosetta with an arm64 build to switch to"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld installs running under Rosetta with an arm64 build to switch to"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "rosetta.arm64-only-offered" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld universal install whose recipe offers an arm64-only build"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld universal installs whose recipe offers an arm64-only build"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "rosetta.forced" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app set to Open using Rosetta"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps set to Open using Rosetta"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "rosetta.no-arm64-known" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld install running under Rosetta with no arm64 build known"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld installs running under Rosetta with no arm64 build known"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "self-updating.behind" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app behind their own updater"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps behind their own updater"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "self-updating.feed-unsettled" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld self-updating app whose feed does not settle it"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld self-updating apps whose feed does not settle it"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "self-updating.held-cooling" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld self-updating app with a newer release still cooling"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld self-updating apps with a newer release still cooling"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "staged-updates.applies-on-quit" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app with a staged update that applies when they quit"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps with a staged update that applies when they quit"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "staged-updates.not-compared" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld staged update whose version was not compared"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld staged updates whose version was not compared"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "staged-updates.older-than-installed" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app with a staged update older than the installed copy"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps with a staged update older than the installed copy"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "team-managed.mine-elsewhere" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld package you manage yourself"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld packages you manage yourself"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "team-managed.newer-unreadable" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld package whose newer version could not be read"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld packages whose newer version could not be read"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "team-managed.not-checked" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld package not checked, by your choice"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld packages not checked, by your choice"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "team-managed.snoozed" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld package snoozed until the version after"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld packages snoozed until the version after"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "team-managed.yours-newer" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld package of yours with a newer version"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld packages of yours with a newer version"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "terraform.behind" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld provider pin behind the registry"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld provider pins behind the registry"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "unused-apps.unused" : {
+      "comment" : "Generated from daemon/text_keys.py by tools/text_catalog.py --write; edit the English there.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld app unused long enough to be worth removing"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld apps unused long enough to be worth removing"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

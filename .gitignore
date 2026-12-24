@@ -1,0 +1,35 @@
+# Build output
+build/
+app/.build/
+# The vendored osquery bindings, cached by build.sh per pin set and interpreter so a build needs
+# PyPI only after one of those changes. Outside build/ so clearing build output keeps it.
+build-cache/
+
+# generic Apple stuffs
+.DS_Store
+
+# Tooling caches, created by the checks in run-tests.sh
+.mypy_cache/
+.ruff_cache/
+__pycache__/
+
+# Local scratch: screenshots and anything else pulled into the project folder
+# to diagnose behavior
+diagnostic/
+
+# Measured from one machine, and regenerable on any other: four auto-generated blocks
+# naming real repositories, an internal registry hostname and the shape of one fleet.
+# tools/docs_audit.py returns clean when it is absent, so the suite still passes without it.
+# Rebuild with: managed_python3 daemon/coverage_report.py --generate-coverage --section next
+docs/coverage-gaps.md
+
+# Coding-agent state: session transcripts, worktrees on their own branches, and a tarball of the
+# full git history. None of it is content of this tree, and one `git add -A` would publish it.
+.amp/
+.claude/
+# A person's private instructions for their own agent, imported by it and never shared.
+*.local.md
+# The development venv run-tests.sh uses; build it from dev-requirements.txt, or link one.
+.venv
+# A light's progress file belongs in the support directory; one anywhere in the tree is a test leak.
+progress-*.json

@@ -1,0 +1,95 @@
+{
+  "_comment": [
+    "Lower-precedence layer, provided for people who prefer settings in git.",
+    "The com.github.arubdesu.downtimer preference domain overrides everything here.",
+    "Delete any key to fall back to FALLBACK_DEFAULTS in daemon/dtconfig.py; every value here is that default.",
+    "Two deliberate differences: tool_paths spells out each tool's default_path from daemon/dependencies.py, which FALLBACK_DEFAULTS leaves empty, and indicator_palette is read by the app alone."
+  ],
+  "status_path": "~/Library/Application Support/Downtimer/status.json",
+  "icon_orientation": "horizontal",
+  "indicator_palette": "accessible",
+  "splay_seconds": 0,
+  "tool_paths": {
+    "managed_python3": "/usr/local/bin/managed_python3",
+    "osqueryi": "/usr/local/bin/osqueryi",
+    "macadmins_extension": "/opt/osquery-extensions/macadmins_extension.ext",
+    "autopkg": "/usr/local/bin/autopkg",
+    "git": "/usr/bin/git"
+  },
+  "retry": {
+    "attempts_per_set": 3,
+    "sets": 2,
+    "initial_backoff_seconds": 2.0,
+    "backoff_multiplier": 2.0,
+    "pause_between_sets_seconds": 120.0
+  },
+  "apple": {
+    "sofa_feed_url": "https://sofafeed.macadmins.io/v1/macos_data_feed.json",
+    "scan_softwareupdate": true,
+    "mac_app_store_country": "us",
+    "mac_app_store_unresolved_fails": false,
+    "mac_app_store_grace_days": 1
+  },
+  "autopkg": {
+    "app_dirs": [
+      "/Applications",
+      "~/Applications"
+    ],
+    "app_scan_max_depth": 3,
+    "cli_tools": [
+      "claude",
+      "gh",
+      "glab",
+      "jq",
+      "rg",
+      "yq",
+      "ffmpeg",
+      "munkipkg"
+    ],
+    "cli_search_path": [],
+
+    "override_dirs": [
+      "~/Library/AutoPkg/RecipeOverrides"
+    ],
+    "recipe_map_path": "~/Library/Application Support/Downtimer/autopkg-recipe-map.json",
+    "max_parallel_checks": 6,
+    "store_managed_bundle_ids": [],
+    "in_house_team_ids": [],
+    "usage": {
+      "enabled": true,
+      "db_path": "/Library/Managed Installs/application_usage.sqlite",
+      "unused_after_days": 90,
+      "unmonitored_apps_unused": false,
+      "approaching_days": 14,
+      "exempt_munki_managed": true,
+      "munki_report_path": "/Library/Managed Installs/ManagedInstallReport.plist",
+      "munki_archive_dir": "/Library/Managed Installs/Archives",
+      "munki_archive_max_age_days": 7,
+      "munki_catalog_dir": "/Library/Managed Installs/catalogs",
+      "munki_exempt_lists": [
+        "managed_installs_list",
+        "managed_updates_list",
+        "managed_uninstalls_list"
+      ]
+    },
+    "cli_currency_enabled": true,
+    "toolbox_currency_enabled": true,
+    "receipt_currency_enabled": true
+  },
+  "git": {
+    "roots": [
+      "~/Documents/GitHub",
+      "~/Library/AutoPkg/RecipeRepos"
+    ],
+    "ignore_repos": [],
+    "fetch_first": false,
+    "pin_reports": {
+      "enabled": true,
+      "terraform_report": "~/Library/AutoPkg/Cache/com.github.autopkg.arubdesu-recipes.terraformprovider.audit/terraform-lock-report.json",
+      "precommit_report": "~/Library/AutoPkg/Cache/com.github.autopkg.arubdesu-recipes.precommit.audit/pre-commit-pin-report.json",
+      "max_report_age_hours": 168
+    },
+    "dirty_grace_days": 7,
+    "executed_repos": []
+  }
+}

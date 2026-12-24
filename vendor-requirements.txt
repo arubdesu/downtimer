@@ -1,0 +1,44 @@
+# The osquery Thrift bindings vendored into Downtimer.app by build.sh, pinned by version and by
+# artifact hash. Nothing installs these on a machine: they are copied into the bundle and sealed
+# by its signature, so this file decides what every build of the app carries.
+#
+# Pinned because `pip install osquery` resolves at build time. Two builds of one commit could
+# vendor different code, which makes the CFBundleShortVersionString commit id a lie, and a new
+# release of a transitive dependency lands inside a signed bundle without anyone choosing it.
+#
+# Hashed because a version pin alone trusts whatever PyPI serves for that version. --require-hashes
+# also forces every dependency to be named here, so nothing arrives that this file does not list -
+# that is what `future` and `thrift` are doing below rather than being resolved as osquery's deps.
+#
+# Several hashes on one requirement mean *any of these artifacts is acceptable*. pip filters the
+# candidates it will consider down to the ones listed here rather than erroring on the first
+# mismatch, so the sdist below each set of wheels is a fallback and not a second assertion about
+# the same file: a build on a Python with no listed wheel falls back to it silently. Only when
+# nothing matches does pip refuse - verified by zeroing both osquery hashes, which exits 1 and
+# installs nothing.
+#
+# Adding a hash: `curl -s https://pypi.org/pypi/<name>/<version>/json` carries a sha256 per
+# artifact. Only the artifacts a macOS build can select are listed.
+
+osquery==3.1.1 \
+    --hash=sha256:a334a1ea867a1028b314f54669c13c6825299a6a17a88b3c2af496f8ff3d0345 \
+    --hash=sha256:8dbafbcb19d733b390e94ecf2423967f95610655c927200feef03ea7b265699d
+
+future==1.0.0 \
+    --hash=sha256:929292d34f5872e70396626ef385ec22355a1fae8ad29e1a734c3e43f9fbc216 \
+    --hash=sha256:bd2968309307861edae1458a4f8a4f3598c03be43b97521076aebf5d94c07b05
+
+# thrift ships a per-interpreter, per-architecture wheel for its accelerated protocol, so the
+# macOS wheels for the Pythons this can be built with are listed, plus the sdist for anything else.
+thrift==0.24.0 \
+    --hash=sha256:f40bdfbaf8d2795b1593bb75b4d9c77831bbe96a1ef59da4634ccc125a17dca5 \
+    --hash=sha256:7beb05268c76895f7c3130ce747a8a8cf35558fbc7f464f994e20a0c92181cbd \
+    --hash=sha256:18e7693f1bcef45937ad31a02564add55dec754710d42afc8ee3fc26ecf13028 \
+    --hash=sha256:ebb8b389142d67554d0de814dd6c1d62b962751f68721537efca429c57b09327 \
+    --hash=sha256:8ac42199ea2a6fc6275b0aeec32ae09e7f9edb43890ff9a1af5e34191fb422cc \
+    --hash=sha256:306e0fe3c96b300471c19cec60bd6816064fd93d04713488ef07120aff84653b \
+    --hash=sha256:048d768e5822c436e8920b987d89a6a26e4d438ddf2de4b9d3f81444cd03cd04 \
+    --hash=sha256:873c93d8496cf71589efd3128ddc5af0be350e6c1a0e615475d840eaa54f6124 \
+    --hash=sha256:a2baaec0c5cd7ba3eace54b26d81fdf0f5a85010468687cf4a131871d65abfed \
+    --hash=sha256:efe85c4508adaf6c9e6f7fac2b1c3c9beb4b39b19c375519966335a70b28e64a \
+    --hash=sha256:9ef601c49e988475ff0e741d8e1b45feec23b48514e524341efc274191f1789c

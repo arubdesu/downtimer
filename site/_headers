@@ -1,0 +1,25 @@
+# Cloudflare Pages response headers for downtimer.jp.net. A header set by two rules that match the
+# same path is sent with both values joined, so Cache-Control is set once per path and never in /*.
+# Pages serves index.html at / and getting-started.html at /getting-started, so each page has both.
+/*
+  Content-Security-Policy: default-src 'self'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Strict-Transport-Security: max-age=31536000
+
+/
+  Cache-Control: public, max-age=300, must-revalidate
+/index.html
+  Cache-Control: public, max-age=300, must-revalidate
+/getting-started
+  Cache-Control: public, max-age=300, must-revalidate
+/getting-started.html
+  Cache-Control: public, max-age=300, must-revalidate
+/style.css
+  Cache-Control: public, max-age=3600
+/icon.png
+  Cache-Control: public, max-age=86400

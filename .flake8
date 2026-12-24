@@ -1,0 +1,20 @@
+[flake8]
+max-line-length = 100
+# E203 is a documented conflict with ruff-format/Black slice spacing; the formatter wins.
+extend-ignore = E203
+# Captured `autopkg run --check` output, verbatim, as the fixtures the parser is tested
+# against. A `# noqa` cannot be written inside a string literal and rewrapping the lines would
+# change the thing under test, so the exemption is per file and says which file and why.
+#
+# A bare filename, and the absence of a directory is load-bearing. flake8 normalizes any
+# per-file-ignores pattern *containing a separator* against the current working directory
+# (`utils.normalize_path`), then matches it against the file's basename first and its absolute
+# path second. So `tests/test_cli_currency.py` becomes `<cwd>/tests/test_cli_currency.py` and
+# holds only while flake8 runs from the repository root; `*/tests/…` fares no better, because
+# it has a separator too and ends up `<cwd>/*/tests/…`. A name with no separator is left alone
+# and matches the basename from any directory. This file serves the pre-commit chain, which runs
+# flake8; run-tests.sh enforces the same limit and exemption through ruff.toml. flake8 discovers
+# this file from the working directory, so run from elsewhere without `--config` it enforces
+# pycodestyle's default 79 columns instead.
+per-file-ignores =
+    test_cli_currency.py:E501

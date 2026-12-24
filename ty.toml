@@ -1,0 +1,41 @@
+# ty's own file, read by ty and by nothing else: ruff has ruff.toml, flake8 has .flake8, and mypy
+# takes its flags from run-tests.sh. A `[tool.ty]` table in a new pyproject.toml would hold the
+# same settings, but it is the file every other tool here goes looking for.
+
+[environment]
+# The managed_python3 minimum, the only interpreter the daemon and the suite run under. Without
+# it ty takes the venv's interpreter, which may be newer and accept what 3.14 does not.
+python-version = "3.14"
+# The tests import daemon and tool modules by name; `run-tests.sh` puts these directories on
+# PYTHONPATH, and a checker run on a test file from the repository root needs the same.
+# `test_tool_directories` puts osquery-extensions on sys.path itself to import one extension.
+extra-paths = ["daemon", "sidecar", "tests", "tools", "osquery-extensions"]
+
+[analysis]
+# Each entry below names one import that cannot be resolved on a development machine for a reason
+# outside this repository; anything else ty cannot resolve, including a third name misspelled
+# beside these, is still an error.
+allowed-unresolved-imports = [
+    # pyobjc installs CoreFoundation's module `__getattr__` through `globals()` at import time and
+    # looks each function up on first use, so the module has no members a static checker can
+    # see. Named per function rather than as the whole module: mypy sees the module as Any,
+    # since pyobjc ships no `py.typed`, and the narrower form keeps ty checking every other name
+    # imported from it.
+    "CoreFoundation.CFPreferencesAppValueIsForced",
+    "CoreFoundation.CFPreferencesCopyAppValue",
+    "CoreFoundation.CFPreferencesCopyValue",
+    "CoreFoundation.kCFPreferencesAnyHost",
+    "CoreFoundation.kCFPreferencesCurrentUser",
+    # The osquery Thrift bindings are vendored into the built bundle and are not in the venv;
+    # osquery_client.py imports them at one site for that reason.
+    "osquery.extension_client",
+    # osquery-python, which the extensions under osquery-extensions/ import whole: osqueryi loads
+    # them with the vendored package on their path, and it is not in the venv either.
+    "osquery",
+]
+
+[rules]
+# A name bound on only some paths and read after them: pylint's E0606, which ruff does not
+# report and mypy reports only with `possibly-undefined` enabled. An error rather than ty's
+# default warning, because a warning does not fail the gate.
+possibly-unresolved-reference = "error"

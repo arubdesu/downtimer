@@ -1,0 +1,11 @@
+# The development venv run-tests.sh runs its gates from: the linter and type checkers, at the
+# versions every gate result here was measured with, plus the two third-party modules the daemon
+# and tools import, which the checkers must resolve. Not shipped: the bundle vendors its own
+# packages from vendor-requirements.txt. run-tests.sh fails its first gate when the venv differs.
+#
+#     python3 -m venv .venv && .venv/bin/pip install -r dev-requirements.txt
+ruff==0.16.0
+mypy==2.3.1
+ty==0.0.109
+Markdown==3.10.2
+pyobjc-framework-Cocoa==12.2

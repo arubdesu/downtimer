@@ -1,0 +1,62 @@
+# The commit-time chain. run-tests.sh is the contract and runs every gate over the whole tree;
+# this runs the same checkers, at the same settings, on the files a commit touches. The `rev`s
+# are kept at the same releases across the maintainer's repositories, so one
+# ~/.cache/pre-commit serves them all.
+default_language_version:
+  # markdownlint-cli2 runs on the node already installed rather than one pre-commit downloads.
+  node: system
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: check-yaml
+  - repo: https://github.com/pycqa/flake8
+    rev: 7.3.0
+    hooks:
+      - id: flake8
+        name: flake8+bugbear
+        # Without this the hook env has plain flake8 and no B### check runs. bugbear's B014 is
+        # broader than ruff's, which is why flake8 stays beside ruff. Settings are in .flake8.
+        additional_dependencies: [flake8-bugbear]
+  - repo: https://github.com/DavidAnson/markdownlint-cli2
+    rev: v0.23.2
+    hooks:
+      - id: markdownlint-cli2
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    # The same release dev-requirements.txt pins, so the hook and the gate agree.
+    rev: v0.16.0
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+  # mypy and ty run from the venv run-tests.sh uses (DOWNTIMER_VENV, else .venv), not from an
+  # environment pre-commit builds: those are the versions dev-requirements.txt pins, and they
+  # resolve pyobjc and Markdown. A missing venv fails the hook with the path it looked for.
+  - repo: local
+    hooks:
+      - id: mypy-strict
+        name: mypy --strict (daemon, tools)
+        language: system
+        files: ^(daemon|tools)/.*\.py$
+        require_serial: true
+        entry: >-
+          bash -c 'MYPYPATH=daemon:tools exec "${DOWNTIMER_VENV:-.venv}/bin/mypy"
+          --strict --python-version 3.14 --ignore-missing-imports
+          --enable-error-code possibly-undefined "$@"' mypy
+      - id: mypy-tests
+        name: mypy (tests, no --strict)
+        language: system
+        files: ^tests/.*\.py$
+        require_serial: true
+        entry: >-
+          bash -c 'MYPYPATH=daemon:tests:tools exec "${DOWNTIMER_VENV:-.venv}/bin/mypy"
+          --python-version 3.14 --ignore-missing-imports --scripts-are-modules
+          --enable-error-code possibly-undefined "$@"' mypy
+      - id: ty
+        name: ty (daemon, tests, tools)
+        language: system
+        files: ^(daemon|tests|tools)/.*\.py$
+        require_serial: true
+        entry: >-
+          bash -c 'venv="${DOWNTIMER_VENV:-.venv}"; exec "${venv}/bin/ty" check
+          --project . --python "${venv}" "$@"' ty

@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Downtimer is a macOS menu bar app that says whether your Mac is current and hands you the command that closes each gap.">
+<title>Downtimer: is this Mac current?</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="hero">
+<img src="icon.png" width="160" height="160" alt="The Downtimer app icon">
+<h1>Downtimer</h1>
+<p class="tagline">Is this Mac current? Three lights in the menu bar answer, and hand you the command that closes each gap.</p>
+</header>
+<main>
+<section id="download" aria-labelledby="download-heading">
+<h2 id="download-heading">Download</h2>
+<p><a class="button" href="https://upd8s.downtimer.jp.net/Downtimer.dmg">Download Downtimer.dmg</a></p>
+<ul class="facts">
+<li>Requires a Mac with Apple silicon and macOS 13 or later.</li>
+<li>Nightly channel: each download is the newest nightly build, signed and notarized by Apple.</li>
+<li>Updates arrive inside the app (see <a href="#updates">Updates</a>).</li>
+</ul>
+</section>
+<section id="what-it-does" aria-labelledby="what-it-does-heading">
+<h2 id="what-it-does-heading">What it does</h2>
+<p>Downtimer checks, on a schedule, the places a Mac gets software from, and shows one light for each in the menu bar:</p>
+<ul>
+<li><strong>Apple:</strong> macOS, the updates Software Update offers, XProtect, and apps from the App Store.</li>
+<li><strong>Git:</strong> the folders of code you choose, checked for being on the remote's default branch, up to date and clean. Off until you turn it on.</li>
+<li><strong>Third-party:</strong> apps and command-line tools from everyone other than Apple, compared against AutoPkg's recipes.</li>
+</ul>
+<p>Each light answers yes or no, and fails only for something you can act on. Its Resolutions window gives the command that closes each gap. Downtimer hands that command over and never runs it: you copy it, read it, and run it yourself.</p>
+</section>
+<section id="never" aria-labelledby="never-heading">
+<h2 id="never-heading">What it never does</h2>
+<ul>
+<li>It never installs, updates or removes software on your Mac, and never runs a command it suggests.</li>
+<li>It never fails a light for something you can only wait for.</li>
+<li>It never suggests replacing software that an employer or school manages on that Mac.</li>
+<li>It never updates itself without your click: a new build waits for <em>Restart to Update</em>.</li>
+</ul>
+</section>
+<section id="before-you-install" aria-labelledby="before-heading">
+<h2 id="before-heading">Before you install</h2>
+<p>The checks use MacAdmins Python 3.15, osquery, the macadmins osquery extension, AutoPkg and git from the Command Line Tools; <a href="getting-started.html">Getting started</a> installs each in order, then Downtimer into your own Applications folder.</p>
+</section>
+<section id="updates" aria-labelledby="updates-heading">
+<h2 id="updates-heading">Updates</h2>
+<p>This is the nightly channel. A minute after launch, and then every 24 hours, Downtimer reads the nightly feed, downloads a newer build beside itself, and checks its signature and notarization. A <em>Restart to Update</em> button then appears in the Resolutions window, and nothing changes until you click it. If the new build does not come up, the previous one is put back. The updater is experimental, and one <code>defaults write</code> turns it off, as <a href="getting-started.html#how-updates-arrive">How updates arrive</a> shows.</p>
+</section>
+<section id="source" aria-labelledby="source-heading">
+<h2 id="source-heading">Source code</h2>
+<p>The source code is coming soon.</p>
+</section>
+</main>
+<footer>
+<p>Downtimer is released under the MIT license. This page loads nothing from anywhere else and has no scripts or trackers.</p>
+</footer>
+</body>
+</html>
