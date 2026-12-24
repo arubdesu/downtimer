@@ -11,6 +11,7 @@ Downtimer never runs that command. It hands the command to you, and you decide w
 | install it on your own Mac | [docs/getting-started.md](docs/getting-started.md) |
 | deploy it to managed Macs and stop the consent prompts | [docs/deployment.md](docs/deployment.md) |
 | understand how updates are published and installed | [docs/auto-update.md](docs/auto-update.md) |
+| publish a release or change the splash page | [docs/releasing.md](docs/releasing.md) |
 
 The rest of this README is the reference: the control flow of each light, and the reasoning behind what the code does now. You do not need it to install or use the app.
 
@@ -35,6 +36,7 @@ Each document answers one question, so start from the one that matches what you 
 | [docs/getting-started.md](docs/getting-started.md) | how one person installs it on their own Mac: the five tools, the disk image, the prompts and the first run | you are installing it for yourself, not for a fleet |
 | [docs/deployment.md](docs/deployment.md) | how to install it, load the agents, and stop the consent prompts | you are setting it up on a Mac |
 | [docs/auto-update.md](docs/auto-update.md) | every part of the updater and the release, drawn as charts | you are publishing a release or tracing an update |
+| [docs/releasing.md](docs/releasing.md) | the operator's steps: publish a nightly build, change and deploy the splash page, attach `downtimer.jp.net`, remove old deploys and builds | you are publishing a release or changing the splash page |
 | [site/index.html](site/index.html) | what a visitor to `downtimer.jp.net` reads, and the download it links | you are changing the splash page or deploying it ([*The splash page*](#publishing-an-update-experimental)) |
 | [docs/decisions.md](docs/decisions.md) | why it is built this way | a design looks arbitrary and you want the constraint behind it |
 | [docs/control-flow.md](docs/control-flow.md) | what runs in what order | you are tracing a light or adding a stage |
@@ -215,6 +217,7 @@ docs/work-mac.md          on a managed Mac: what is left alone, what to set
 docs/getting-started.md   one person, one Mac: the five tools, the disk image, the first run
 docs/deployment.md        install, load the agents, silence the consent prompts
 docs/auto-update.md       charts of the updater and the release, from the code
+docs/releasing.md         the operator's steps for a release and for the splash page
 docs/design-complexity.md settings and states counted against the purpose; an easier mode sketched
 docs/ux-guided-flow.md    why the work exists, the categories by kind, and the side-quests plan
 docs/resolution-ranking.md the operator's expert, effort and impact table the wheel and Expert switch read
@@ -3241,7 +3244,7 @@ It launches nothing itself. It finds the menubar copy with `pgrep -x Downtimer`,
 
 ### Publishing an update (experimental)
 
-`tools/release.sh` is the whole release, run by the operator from inside this checkout and never by a check, an agent or the suite. Decision *A release is one script the operator runs by hand, which prints each upload and waits for Return* has the reasoning, [docs/auto-update.md](docs/auto-update.md) draws it, and `tools/release.sh --help` lists its settings.
+[docs/releasing.md](docs/releasing.md) has the steps to follow, in order. `tools/release.sh` is the whole release, run by the operator from inside this checkout and never by a check, an agent or the suite. Decision *A release is one script the operator runs by hand, which prints each upload and waits for Return* has the reasoning, [docs/auto-update.md](docs/auto-update.md) draws it, and `tools/release.sh --help` lists its settings.
 
 ```bash
 tools/release_feed.py --key /path/to/ed25519-key --public-key
