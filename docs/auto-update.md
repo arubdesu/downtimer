@@ -31,7 +31,7 @@ flowchart LR
             installer["UpdateInstaller"]
             health["UpdateHealth"]
         end
-        folder[(".Downtimer-update.noindex<br/>beside the app")]
+        folder[(".&lt;bundle name&gt;-update.noindex<br/>beside the app")]
         watcher["rollback watcher agent<br/>previous/Downtimer.app --rollback"]
     end
     release --> build
@@ -69,42 +69,42 @@ sequenceDiagram
     participant W as wrangler
     participant R2 as R2 downtimer-uwotm8s
     Op->>R: tools/release.sh [--dry-run] [--no-dmg]
-    Note over R: refusals before anything is built:<br/>outside the checkout 1, wrangler config 2,<br/>dirty tree 3, setting missing 4, no wrangler 5, key 6
+    Note over R: refusals before anything is built:<br/>outside the checkout 1, wrangler config 2,<br/>dirty tree 3, setting missing 4, no wrangler 5,<br/>build/release.lock held 6, key 7
     R->>B: SIGNING_IDENTITY, UPDATE_PUBLIC_KEY,<br/>UPDATE_FEED_URL, INSTALL_DIR=""
-    B-->>R: build/Downtimer.app (build.sh failed 7)
-    Note over R: read back version, build, feed URL, key (8)
-    R->>R: ditto -c -k --keepParent (9)
+    B-->>R: build/Downtimer.app (build.sh failed 8)
+    Note over R: read back version, build, feed URL, key (9)
+    R->>R: ditto -c -k --keepParent (10)
     alt not --dry-run
-        R->>N: notarytool submit --wait (10), status Accepted (11)
-        R->>N: stapler staple (12), stapler validate (13)
-        R->>R: spctl --assess --type execute (14)
+        R->>N: notarytool submit --wait (11), status Accepted (12)
+        R->>N: stapler staple (13), stapler validate (14)
+        R->>R: spctl --assess --type execute (15)
     end
-    R->>R: ditto -c -k --keepParent, Downtimer-version-build.zip (15)
+    R->>R: ditto -c -k --keepParent, Downtimer-version-build.zip (16)
     opt unless --no-dmg
-        R->>H: hdiutil create -fs APFS -format ULFO (16)
-        R->>H: hdiutil verify (17)
+        R->>H: hdiutil create -fs APFS -format ULFO (17)
+        R->>H: hdiutil verify (18)
         alt --dry-run
-            R->>H: codesign --sign - (18)
+            R->>H: codesign --sign - (19)
         else signed
-            R->>H: codesign --sign identity --timestamp (18)
-            R->>N: notarytool submit --wait (19), status Accepted (20)
-            R->>N: stapler staple (21), stapler validate (22)
-            R->>R: spctl --assess --type open (23)
+            R->>H: codesign --sign identity --timestamp (19)
+            R->>N: notarytool submit --wait (20), status Accepted (21)
+            R->>N: stapler staple (22), stapler validate (23)
+            R->>R: spctl --assess --type open (24)
         end
     end
-    R->>R2: curl https://upd8s.downtimer.jp.net/index.xml?release=stamp
-    R2-->>R: 200 kept, 403 or 404 empty, else stop (24)
-    R->>F: --key --archive zip --url https://domain/releases/version/build/zip --feed index.xml (25)
-    R->>R: printf build/release/latest.json, dmg null under --no-dmg (26)
+    R->>R2: curl https://upd8s.downtimer.jp.net/index.xml?release=stamp (25 if curl fails)
+    R2-->>R: 200 kept, 404 empty (26 if its body cannot be removed), anything else, 403 included, stop (27)
+    R->>F: --key --archive zip --url https://domain/releases/version/build/zip --feed index.xml (28, a live feed that is not an appcast included)
+    R->>R: printf build/release/latest.json, dmg null under --no-dmg (29)
     loop releases/version/build/ zip and dmg, the dmg again as Downtimer.dmg, releases/latest.json, then index.xml
         R->>Op: print the wrangler command in full
         Op->>R: Return
         R->>W: r2 object put bucket/key --remote
-        W->>R2: upload (27, 28, 29, 30, 31 on failure)
+        W->>R2: upload (30, 31, 32, 33, 34 on failure)
     end
 ```
 
-The numbers in parentheses are the script's exit codes, each stopping the run at that step. Nothing is built until the script knows it runs inside the checkout, with no wrangler config in or above the working directory, from a clean tree (or `ALLOW_DIRTY=1`), with its settings and wrangler present and the key readable. The build is never installed. The app is zipped for submission, notarized, stapled and assessed, then zipped again so the stapled ticket is inside the archive the updater downloads. Unless `--no-dmg`, the stapled app and a link to `/Applications` become a compressed APFS disk image, which is verified, signed, notarized, stapled and assessed on its own. A dry run signs the image ad hoc and skips every notarization step. The live feed is fetched with a cache-busting query so earlier entries are kept, and `release_feed.py` signs the zip into it with the zip's versioned URL, leaving every earlier item's URL as it was. The pointer `latest.json` names this release's zip and disk image, or `null` for the disk image under `--no-dmg`. Each upload is printed and waits for Return. Archives go up first, under `releases/<version>/<build>/`, so nothing names an archive that is not there; the pointer goes before the feed. With a disk image, the same file is uploaded a second time as `Downtimer.dmg` with `max-age=300`, the stable name the splash page at `https://downtimer.jp.net` links, so a release never redeploys the page. A dry run prints the five commands, or three with `--no-dmg`, and runs none.
+The numbers in parentheses are the script's exit codes, each stopping the run at that step. Nothing is built until the script knows it runs inside the checkout, with no wrangler config in or above the working directory, from a clean tree (or `ALLOW_DIRTY=1`), with its settings and wrangler present, no other release holding `build/release.lock`, and the key readable. The build is never installed. The app is zipped for submission, notarized, stapled and assessed, then zipped again so the stapled ticket is inside the archive the updater downloads. Unless `--no-dmg`, the stapled app and a link to `/Applications` become a compressed APFS disk image, which is verified, signed, notarized, stapled and assessed on its own. A dry run signs the image ad hoc and skips every notarization step. The live feed is fetched with a cache-busting query so earlier entries are kept; only a 404 starts an empty feed, since a 403 is a refusal and a feed written from nothing would drop every earlier entry, and `release_feed.py` signs the zip into it with the zip's versioned URL, leaving every earlier item's URL as it was. The pointer `latest.json` names this release's zip and disk image, or `null` for the disk image under `--no-dmg`. Each upload is printed and waits for Return. Archives go up first, under `releases/<version>/<build>/`, so nothing names an archive that is not there; the pointer goes before the feed. With a disk image, the same file is uploaded a second time as `Downtimer.dmg` with `max-age=300`, the stable name the splash page at `https://downtimer.jp.net` links, so a release never redeploys the page. A dry run prints the five commands, or three with `--no-dmg`, and runs none.
 
 ## The latest redirect
 
@@ -132,7 +132,9 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    start(["UpdateOffer.check(), a minute after launch, then every 24 hours"]) --> disabled{"UpdatesDisabled true<br/>in any layer?"}
+    start(["UpdateOffer.check(), a minute after launch, then every 24 hours"]) --> recover{"recoverInterruptedInstall()<br/>install.json finished or absent?"}
+    recover -- "still there" --> stopped["stop: staged/ may hold the installed version"]
+    recover -- yes --> disabled{"UpdatesDisabled true<br/>in any layer?"}
     disabled -- yes --> discard["discardStagedBuildIfDisabled()<br/>updater idle: turned off"]
     disabled -- no --> feed_pref{"UpdateFeedURL from the<br/>preference domain?"}
     feed_pref -- "profile's forced value,<br/>else the user's" --> have_feed["feedURL"]
@@ -147,24 +149,35 @@ flowchart TD
     https -- no --> refused_https["refused: the feed URL is not https"]
     https -- yes --> writable{"the app's folder<br/>writable?"}
     writable -- no --> refused_folder["refused: not writable by this user"]
-    writable -- yes --> fetch["transport.fetch(feedURL)<br/>UpdateFeed.parse"]
-    fetch --> select{"UpdateFeed.select<br/>newer, macOS allows,<br/>not in refused.json"}
+    writable -- yes --> inflight{"any build's health check<br/>in flight? (health-pending.json within<br/>watcherLifetime of awake time in its boot,<br/>or a verdict not yet written)"}
+    inflight -- yes --> failed_inflight["failed: the health check is in flight;<br/>nothing is staged or installed"]
+    inflight -- no --> sweep["sweepLeftovers, when update.lock is free<br/>incoming/ and previous-aside- older than 2 h"]
+    sweep --> fetch["transport.fetch(feedURL)<br/>cancelled past 1 MiB<br/>UpdateFeed.parse"]
+    fetch --> withdraw["recordListingAndWithdraw, under update.lock, waiting up to 2 s<br/>feed-listing.json: what this feed URL lists,<br/>unless a later fetch is recorded: then nothing changes<br/>staged build not listed: delete staged/ and staged.json,<br/>kept in withdrawn.json until that worked<br/>lock still busy: nothing written"]
+    withdraw --> floor{"floorRefusal<br/>newest build number at least<br/>this feed URL's verified floor?"}
+    floor -- "older" --> refused_floor["refused: the feed's newest build is older<br/>than one whose archive verified from it"]
+    floor -- yes --> select{"UpdateFeed.select<br/>newer than running and installed,<br/>macOS allows, not in refused.json"}
     select -- none --> current["current: why"]
-    select -- newer item --> already{"already in staged/?"}
+    select -- newer item --> below{"at least this feed URL's floor?"}
+    below -- no --> current_floor["current: the newest build this Mac can take<br/>is below the floor; nothing is downloaded"]
+    below -- yes --> already{"already in staged/?"}
     already -- yes --> staged
-    already -- no --> size{"length within 512 MB,<br/>download size equals length?"}
+    already -- no --> size{"length within 512 MB,<br/>download cancelled past length,<br/>download size equals length?"}
     size -- no --> refused_size["refused: size"]
     size -- yes --> ed{"ArchiveSignature.verify<br/>Ed25519 against the sealed key"}
     ed -- no --> refused_sig["refused: signature does not verify"]
-    ed -- yes --> unpack["UpdateStager.dittoUnpack<br/>ditto -x -k into incoming/"]
+    ed -- yes --> unpack["UpdateStager.dittoUnpack<br/>ditto -x -k into incoming/uuid/"]
     unpack --> one{"exactly one Downtimer.app?"}
     one -- no --> refused_contents["refused: archive contents"]
     one -- yes --> bundle{"UpdateVerification.verifyBundle<br/>identifier, build, checks app,<br/>running copy's team, notarized"}
     bundle -- no --> refused_bundle["refused: why"]
-    bundle -- yes --> staged(["staged/Downtimer.app and staged.json<br/>UpdateOffer.isStaged"])
+    bundle -- yes --> relock{"update.lock taken,<br/>install.json still absent,<br/>no health check in flight,<br/>not refused, not older than<br/>the floor or the staged build,<br/>still in feed-listing.json?"}
+    relock -- no --> failed_relock["failed, refused or current:<br/>nothing in staged/ is replaced"]
+    relock -- yes --> raise["floor raised to the bundle's own CFBundleVersion,<br/>feed-floor.json read again before writing"]
+    raise --> staged(["staged/Downtimer.app and staged.json<br/>UpdateOffer.isStaged"])
 ```
 
-`UpdatesDisabled` is asked first and wins from any layer, and with it a build already staged is deleted. The feed URL comes from `UpdatePreferences.read(_:sealedFeedURL:)`: a profile's forced `UpdateFeedURL`, else the user's, else the `DowntimerUpdateFeedURL` the build sealed. With none, the updater is idle and makes no request. Before anything is fetched, `ownershipRefusal` requires a copy this user owns, because a copy that cannot be swapped must have nothing staged beside it. `UpdateStager.stage` then requires a sealed public key, an `https` feed and a writable app folder, fetches and parses the feed, and selects the newest build newer than the running one that this macOS can run and that has not failed its health check here. The download must match the feed's length, verify against the sealed Ed25519 key, unpack to exactly one `Downtimer.app`, and pass `UpdateVerification.verifyBundle`: the bundle identifier, the build the feed named, the nested checks app, and a signature from the running copy's team that meets a notarized Developer ID requirement. `incoming/` is removed whatever happened.
+An install that `install.json` says was interrupted is finished first (*The restart, the swap and the rollback*, below), and while it is not, the look stops there. `UpdatesDisabled` is asked next and wins from any layer, and with it a build already staged is deleted. The feed URL comes from `UpdatePreferences.read(_:sealedFeedURL:)`: a profile's forced `UpdateFeedURL`, else the user's, else the `DowntimerUpdateFeedURL` the build sealed. With none, the updater is idle and makes no request. Before anything is fetched, `ownershipRefusal` requires a copy this user owns, because a copy that cannot be swapped must have nothing staged beside it. `UpdateStager.stage` then requires a sealed public key, an `https` feed and a writable app folder, fetches the feed, cancelling it past 1 MiB, and parses it. Nothing is fetched while any build's health check is in flight: `health-pending.json` was armed less than `UpdateHealth.watcherLifetime` ago, and not more than five minutes ahead of now, in this copy's update folder or, for a renamed copy's first update, in the shared one when its record names this copy's path. The install that staging leads to would empty `previous/`, which that check's watcher rolls back to. Whatever happens next, the look takes `update.lock`, waiting up to 2 seconds, and records what the feed lists in `feed-listing.json` (a response older than the recorded listing changes nothing, and a listing dated more than five minutes ahead is written over), and a staged build the feed no longer lists is deleted, kept in `withdrawn.json`, neither offered nor installed, until the deletion worked or the feed lists it again. Both files are written only under the lock; a lock still busy after the wait changes nothing until the next look. A feed whose newest build number is older than this feed URL's floor in `feed-floor.json`, the newest build from it whose archive verified, is refused, since the feed is unsigned and an older copy of it could offer an older signed build; the floor rises only under `update.lock`, after `verifyBundle` accepted a bundle, and only to the build that bundle states itself, so neither an item the feed merely lists nor a signed archive listed under a misstated number can raise it. After the download, staging takes `update.lock` and reads `install.json`, `health-pending.json`, `refused.json`, the floor and `staged.json` again before it replaces `staged/`, so a slower look never puts an older build over a newer one, and stages nothing the latest listing for its feed no longer names. Then it selects the newest build newer than the running one, and than the installed one when that is newer, that this macOS can run and that has not failed its health check here. The download is cancelled once it passes the feed's length, and must match it, verify against the sealed Ed25519 key, unpack to exactly one `Downtimer.app`, and pass `UpdateVerification.verifyBundle`: the bundle identifier, the build the feed named, the nested checks app, and a signature from the running copy's team that meets a notarized Developer ID requirement. Each attempt downloads into its own `incoming/<uuid>/`, which is removed whatever happened, and `incoming/` goes with `rmdir` once empty. Both transfers ask for `Accept-Encoding: identity`, refuse a response with any other `Content-Encoding` before its body, and give up after an hour. Cancelling the task that awaits a transfer cancels the transfer.
 
 ## The restart, the swap and the rollback
 
@@ -184,40 +197,60 @@ sequenceDiagram
     else UpdateAutoRestart, nothing busy
         Old->>Old: attemptAutoRestart()
     end
-    Old->>I: install(signing:), verifyBundle again
-    I->>L: takeAll: apple, git, thirdparty (flock, no wait)
+    Old->>I: install(signing:arm:), verifyBundle again
+    I->>L: update.lock, then apple, git, thirdparty (flock, no wait)
     alt a light is running
         L-->>Old: deferred, restart waits, offer stays up
-    else all three taken
+    else all three taken, held to the end
+        I->>I: read install.json and staged.json again; staged build newer than the installed one on disk?
+        I->>I: clear an expired pending record; empty previous/, write install.json (from, to, installed path); F_FULLFSYNC it and the folder, stop if that fails
         I->>I: BundleSwap.exchange (RENAME_SWAP)
-        I->>I: keepAsPrevious: old bundle to previous/
+        I->>I: move the old bundle from staged/ to previous/
+        alt the move failed
+            I->>I: exchange back, commit, restart failed
+        end
+        I->>H: arm from the on-disk build: health-pending.json (uptime, boot session), rollback-agent.plist
+        H->>LD: bootstrapAgent: bootout of this path's label only, launchctl bootstrap gui/uid
+        alt arming failed
+            I->>I: putBack: previous back, new restaged, commit
+        else armed
+            I->>I: staged.json removed; commit: F_FULLFSYNC the records and folders, then install.json removed, kept if a flush fails
+        end
         I->>L: release
     end
-    Old->>H: arm: health-pending.json, rollback-agent.plist
-    H->>LD: bootstrapAgent: launchctl bootstrap gui/uid
-    alt arming failed
-        Old->>I: undoInstall: previous back, new restaged
+    alt failed or put back
+        I-->>Old: restart failed, offer stays up
     else armed
         LD->>W: previous/Downtimer.app --rollback installed path
-        Old->>LD: exit 75 under launchd, or open -n and quit
+        Old->>LD: exit 75 under launchd; by hand, kickstart -k the menubar job if its pid's executable, read with proc_pidpath before the swap, is inside the installed bundle, else or on failure open -n, 5 s each, one stopped at its limit counting as started; quit only once one exited 0, else undo the install with no verdict, journaled
         LD->>New: KeepAlive starts the swapped bundle
-        New->>H: reportHealthIfPending: health.json menubarUTC
-        New->>H: probe: daemon imports, Downtimer Checks --run-checks --help
+        New->>LD: ensureWatcherIfPending: no watcher running: arm again from now unless the report is final, then bootstrap
+        New->>H: reportHealthIfPending: health.json menubarUTC, menubarUptime and bootSession; a menubar-only report resumes its probes; a final one is left
+        New->>H: probe: daemon imports, Downtimer Checks --run-checks --help, the second even after the first was stopped
         loop every second
             W->>H: judge(pending, report, now)
         end
         alt menubar within 30 s and both probes true
-            W->>W: healthy: remove health-pending.json and the agent plist, exit 0
-        else no menubar by 30 s, a probe false, or probes unfinished at 60 s
-            W->>I: rollBack, retried every 5 s for up to 15 minutes
-            I->>I: exchange previous/ back, build added to refused.json, previous/ removed
+            W->>W: healthy: under update.lock, remove health-pending.json and the agent plist, exit 0
+        else the pending record is not this attempt any more
+            W->>W: exit, nothing swapped
+        else a probe false, even beside one that was stopped
+            W->>I: rollBack(cause: .failed), retried every 5 s for up to 15 minutes
+            I->>I: only for this attempt with previous/ at fromBuild: build added to refused.json, exchange previous/ back, previous/ removed
+        else no menubar by 30 s, a probe stopped at 30 s, or probes unfinished 90 s after the menubar
+            W->>I: rollBack(cause: .timedOut), retried the same way
+            I->>I: the same checks: attempt added to timed-out.json, refused.json at the second attempt,<br/>exchange previous/ back, previous/ removed
+        end
+        opt rolled back
             W->>New: forceTerminate copies at the installed path
             W->>LD: wait 12 s for KeepAlive, else open the restored copy
         end
     end
 ```
 
-A restart is chosen, by the *Restart to Update* button or by `UpdateAutoRestart` while no menu, window or check is busy. `UpdateInstaller.install` verifies the staged bundle again and takes all three run locks without waiting, so a running light defers the swap and the offer stays. With the locks, `BundleSwap.exchange` swaps the two bundles in one rename, and the old one becomes `previous/Downtimer.app`. `UpdateHealth.arm` writes `health-pending.json` and the rollback agent and bootstraps it. If arming fails, `undoInstall` puts everything back and nothing restarts. Otherwise the menubar copy exits 75 for `KeepAlive` (or a hand-opened copy opens the new bundle and quits). The new copy writes `health.json` when its menubar is up, then runs the two probes. The watcher judges every second: healthy is the menubar within 30 seconds and both probes true, and unhealthy is no menubar by 30 seconds, a failed probe, or probes unfinished at 60 seconds. Unhealthy rolls back under the same three locks, records the failed build in `refused.json` so it is never staged again, and restarts the restored copy.
+A restart is chosen, by the *Restart to Update* button or by `UpdateAutoRestart` while no menu, window or check is busy. `UpdateInstaller.install` verifies the staged bundle again and takes all three run locks without waiting, so a running light defers the swap and the offer stays. It holds them until the install is armed or undone, so the swap and the arming are one transaction. It refuses a staged build that is not newer than the installed one read on disk, empties `previous/`, and writes `install.json` with the builds it moves from and to and the installed path before it swaps, so a crash between the steps leaves a record. `install.json` and the update folder are flushed with `fcntl(F_FULLFSYNC)` before the swap, and one commit step, shared with recovery and the undo, flushes the records and folders before the journal is removed, keeping it when a flush fails; a journal that cannot be flushed before the swap stops the install. `BundleSwap.exchange` swaps the two bundles in one rename, and the old one moves to `previous/Downtimer.app`; if that move fails, the swap is exchanged back and nothing restarts, so no build is ever installed with no previous version kept. `UpdateHealth.arm` writes `health-pending.json`, with the on-disk build as `fromBuild` and the uptime and boot session, and the rollback agent, labeled for this installed path, and bootstraps it. If arming fails, `putBack` swaps the old version back and restages the new one under the same locks, and nothing restarts. Otherwise `staged.json` and `install.json` are removed, and the menubar copy exits 75 for `KeepAlive` (or a hand-opened copy opens the new bundle and quits). The new copy writes `health.json` when its menubar is up, then runs the two probes, each stopped at 30 seconds. The watcher judges every second: healthy is the menubar within 30 seconds of arming and both probes true. A probe that answered false is a failure. No menubar by 30 seconds, a probe stopped at its limit, or probes unfinished 90 seconds after the menubar came up is a timeout. Either rolls back under the same three locks and restarts the restored copy; a failure records the build in `refused.json` so it is never staged again, and a timeout records the attempt in `timed-out.json`, so the build is offered once more, and refuses it at a second attempt. A watcher swaps nothing unless the pending record is still its attempt and `previous/` holds the attempt's old build.
+
+At launch, before the health report is written, and at the start of every look, `recoverInterruptedInstall` finishes a leftover `install.json` under `update.lock` and the three run locks, and the look stops while it is not finished. The new build installed means the swap happened: the old one is moved to `previous/` if it is still in `staged/`, and a move that fails keeps `install.json` and `staged.json` for the next look. The health check is then armed, unless `health-pending.json` already names the new build, which means an attempt is in flight whose time and report are kept. A record is not proof of a watcher, so a watcher is started when `launchctl print` does not show one running, with the attempt armed again from now unless its report is final, and `install.json` stays until one runs. Either way the old build, if it is the running copy, relaunches into the new one unless that already reported in full. At launch the same watcher start is done for a record that names the running build. When the old build is installed and the new one is in `previous/`, the journal is finished only once the new one is back in `staged/`. A recovery that arms makes the build it armed for report: this copy reports at once if it is that build, and relaunches into it if not. The old build installed means it never swapped or was put back: the new one is moved back to `staged/` if it is in `previous/`, and stays offered. Neither means a build installed by hand: a pending check for the new build is disarmed, so no watcher swaps over it, and updates go on. The watcher, too, reads the installed build under the locks and swaps nothing over a build it was not judging. A copy opened by hand relaunches through launchd's menubar job, with `launchctl kickstart -k`, when the job's process, its pid from `launchctl print` and its executable from `proc_pidpath` read before the swap, runs the installed bundle, since a new copy beside it would hand the icon to the old code and quit before its probes finished. A kickstart that fails falls back to `open -n`, and the copy quits only once one of them exited 0; when neither did, the install is put back with no verdict, journaled like the install, and a recovery's relaunch is put back the same way. Each command has 5 seconds. Recovery finishes only a journal that names this copy's installed path, and each bundle name has its own update folder; a renamed copy's first update is judged in the shared `.Downtimer-update.noindex` by a watcher under the shared label, which is never booted out and counts as running. While this build's check is in flight, nothing is staged or installed, the offer is hidden, and the launch hand-off waits rather than quitting. With no interpreter, the probes do not run, and the report's `unprobed` is judged on the menubar alone when the watcher finds no interpreter either. The deadlines, the in-flight age and the watcher's wait for the locks count awake time, from the system uptime and boot session recorded at arming and at the menubar. A rollback writes its verdict before the swap, keeps the failed build and marks the pending record when the verdict could not be written, which holds updates until a look writes it, and removes the attempt's records under the locks, before it relaunches, only while the pending record is still its own.
 
 ## The one-time hand-over for a root-owned copy
 
@@ -244,36 +277,43 @@ flowchart TD
 
 The hand-over exists for a copy that root owns, which a package, munki, Jamf or an AutoPkg `.install` leaves in `/Applications`. A copy dragged into `~/Applications` from the disk image is the user's and never reaches this chart. A root-owned copy is offered once, and only when the user can write the folder above it (an administrator), no earlier answer is recorded, and every management signal says the Mac is not managed. A forced profile key, munki, Jamf or MDM enrollment means managed, and an unanswered or unreadable `profiles` means unknown, and both leave the updater idle with no button. Accepted, one administrator password runs `chown -R <user>:staff` on the bundle, the answer is recorded, and the feed is read at once. A declined or failed offer is recorded and never made again.
 
-## The files in `.Downtimer-update.noindex`
+## The files in `.<bundle name>-update.noindex`
 
 ```mermaid
 stateDiagram-v2
     [*] --> Empty
-    Empty --> Incoming: download begins, incoming/ created
-    Incoming --> Empty: any refusal or failure, incoming/ removed
+    Empty --> Incoming: download begins, incoming/uuid/ created
+    Incoming --> Empty: any refusal or failure, incoming/uuid/ removed
     Incoming --> Staged: verifyBundle accepted, staged/Downtimer.app and staged.json
     Staged --> Empty: UpdatesDisabled true, staged/ and staged.json deleted
     Staged --> Staged: a newer build replaces the staged one
-    Staged --> Swapped: install, staged.json removed, old bundle in previous/
-    Swapped --> Armed: arm, health-pending.json and rollback-agent.plist
-    Swapped --> Staged: arming failed, undoInstall restages
+    Staged --> Empty: the feed no longer lists it, staged/ and staged.json deleted
+    Staged --> Staged: the feed no longer lists it and its deletion failed, build kept in withdrawn.json
+    Staged --> Installing: install, previous/ emptied, install.json written and flushed
+    Installing --> Staged: the swap, the move to previous/ or the arming failed, all put back
+    Installing --> Armed: swapped, old bundle in previous/, armed, staged.json and install.json removed
+    Installing --> Installing: a crash; the next launch finishes from install.json
     Armed --> Reported: new copy writes health.json
     Reported --> Kept: healthy, health-pending.json and the agent plist removed
-    Armed --> RolledBack: unhealthy
-    Reported --> RolledBack: unhealthy
-    RolledBack --> Empty: previous/ swapped back and removed, build in refused.json, records removed
+    Armed --> RolledBack: failed or timed out
+    Reported --> RolledBack: failed or timed out
+    RolledBack --> Empty: previous/ swapped back and removed, build in refused.json or its attempt in timed-out.json, records removed
+    RolledBack --> Held: the verdict could not be written, failed build kept in previous/, record marked unrecordedVerdict
+    Held --> Empty: a look writes the verdict, previous/ and the records removed
+    Armed --> Staged: the relaunch started nothing, put back with no verdict
     Kept --> Incoming: the next newer build
 ```
 
 | State | Files present |
 | --- | --- |
-| Empty | nothing, or only `refused.json` |
-| Incoming | `incoming/archive.zip`, `incoming/unpacked/` |
-| Staged | `staged/Downtimer.app`, `staged.json`, and `previous/` from an earlier update |
-| Swapped | `previous/Downtimer.app`, the version that was installed |
-| Armed | `previous/`, `health-pending.json`, `rollback-agent.plist` |
+| Empty | nothing, or only `refused.json`, `timed-out.json`, `feed-floor.json`, `feed-listing.json` and `update.lock` |
+| Incoming | `incoming/<uuid>/archive.zip`, `incoming/<uuid>/unpacked/`, one folder per attempt |
+| Staged | `staged/Downtimer.app`, `staged.json`, `previous/` from an earlier update, and `withdrawn.json` while a deletion has not worked |
+| Installing | `install.json` (builds, time, installed path), and the two bundles at whichever step the transaction reached |
+| Armed | `previous/Downtimer.app` (the version that was installed), `health-pending.json` (builds, armed time, uptime, boot session), `rollback-agent.plist` |
 | Reported | the same, and `health.json` |
 | Kept | `previous/Downtimer.app` (exactly one previous version), and `health.json` from the last update |
-| RolledBack | `refused.json` naming the failed build |
+| RolledBack | `refused.json` naming a failed build, or `timed-out.json` naming a build with the attempt it timed out in |
+| Held | `previous/Downtimer.app` (the failed build) and `health-pending.json` marked `unrecordedVerdict` |
 
-`incoming/` exists only during one download and unpack and is removed when the attempt ends. A verified bundle moves to `staged/` with `staged.json`. Turning updates off deletes a staged build, but never `previous/`. The swap leaves the old version in `previous/`, replacing any earlier one. Arming adds the pending record and the agent plist, and the new copy's report adds `health.json`. A healthy update removes the pending record and the plist and keeps `previous/` for the next rollback. An unhealthy one swaps `previous/` back, records the build in `refused.json`, and removes `previous/`, the pending record, the report and the plist.
+Each `incoming/<uuid>/` exists only during one download and unpack and is removed when the attempt ends. A verified bundle moves to `staged/` with `staged.json`. Turning updates off deletes a staged build, and so does a look at a feed that no longer lists it, but neither touches `previous/`, nor anything while `install.json` exists. `feed-floor.json` keeps, per feed URL, the newest build whose archive verified. An install empties `previous/` and writes `install.json` before it swaps, and ends armed, with the old version in `previous/`, or put back, with the new one staged again; a crash in between is finished at the next launch. Arming adds the pending record and the agent plist, and the new copy's report adds `health.json`. A healthy update removes the pending record and the plist and keeps `previous/` for the next rollback. An unhealthy one swaps `previous/` back, records the build in `refused.json`, or in `timed-out.json` for a first timeout, and removes `previous/`, the pending record, the report and the plist.

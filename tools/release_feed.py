@@ -126,7 +126,7 @@ def main(argv: List[str]) -> int:
     }
     try:
         existing = read_feed_items(args.feed)
-    except (OSError, ElementTree.ParseError) as feed_error:
+    except (OSError, ElementTree.ParseError, ValueError) as feed_error:
         print("FATAL: feed {}: {}".format(args.feed, feed_error), file=sys.stderr)
         return EXIT_FEED_UNREADABLE
     # Newest first, and one item per build: re-signing a build replaces its item.
@@ -279,10 +279,17 @@ def decompress(encoded: bytes) -> Optional[Point]:
 
 
 def read_feed_items(path: str) -> List[Dict[str, str]]:
-    """The items of a feed this tool wrote before, newest first; none when the file is absent."""
+    """The items of a feed this tool wrote before, newest first; none when the file is absent.
+    ValueError for a file that parses and is not an appcast, an `<rss>` root with a `<channel>`:
+    a front end's page answered with 200 is not the live feed, and a feed written from it would
+    drop every earlier item."""
     if not os.path.exists(path):
         return []
     tree = ElementTree.parse(path)
+    root = tree.getroot()
+    if root.tag != "rss" or root.find("channel") is None:
+        message = "not an appcast: the root is <{}>, not <rss> with a <channel>"
+        raise ValueError(message.format(root.tag))
     items: List[Dict[str, str]] = []
     for element in tree.getroot().iter("item"):
         item: Dict[str, str] = {}

@@ -146,20 +146,28 @@ enum BuildNumber {
 
 /// Collects each `<item>`'s fields as flat keys: `title`, `version`, `enclosure.url` and so on.
 /// A class because `XMLParserDelegate` is an Objective-C protocol.
+///
+/// Only an `enclosure` that is a direct child of its `item` is read. Sparkle's `generate_appcast`
+/// writes delta archives as further enclosures inside `<sparkle:deltas>`, after the full one, and
+/// reading every enclosure into the same fields let the last delta replace the full archive.
 private final class FeedReader: NSObject, XMLParserDelegate {
     var items: [[String: String]] = []
     var sawChannel = false
     private var current: [String: String]?
     private var text = ""
+    /// The open elements, innermost last, so an enclosure's parent is known.
+    private var open: [String] = []
 
     func parser(
         _ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
         qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]
     ) {
         text = ""
+        let parent = open.last
+        open.append(elementName)
         if elementName == "channel" { sawChannel = true }
         if elementName == "item" { current = [:] }
-        guard current != nil, elementName == "enclosure" else { return }
+        guard current != nil, elementName == "enclosure", parent == "item" else { return }
         // With namespace processing on, attributes keep their prefix, whatever the feed called it.
         for (name, value) in attributeDict {
             let local = name.split(separator: ":").last.map(String.init) ?? name
@@ -175,6 +183,7 @@ private final class FeedReader: NSObject, XMLParserDelegate {
         _ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?,
         qualifiedName qName: String?
     ) {
+        if !open.isEmpty { open.removeLast() }
         if elementName == "item", let finished = current {
             items.append(finished)
             current = nil

@@ -123,7 +123,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             isBusy: { [weak self] in self?.updaterMayNotRestart ?? true },
             log: { [weak self] line in self?.logAgentLine(line) }
         )
-        offer.reportHealthIfPending(python: DaemonLocator.resolvePython())
+        // Before the report: finishing an interrupted install may arm the health check, and the
+        // report must answer that arming, not precede it.
+        offer.recoverInterruptedInstall()
+        offer.ensureWatcherIfPending()
+        offer.reportHealthIfPending()
         offer.start()
         updateOffer = offer
         // `$isStaged` publishes on willSet with the new value, and once now with the current one.
@@ -211,7 +215,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let inUse = AgentRegistration.InUse(
             menu: rootMenuOpen,
             window: NSApp.activationPolicy() == .regular,
-            checks: !runningChecks.isEmpty
+            checks: !runningChecks.isEmpty,
+            updateCheck: updateOffer?.healthCheckInFlight ?? false
         )
         let decision = AgentRegistration.handOff(
             runningAs: runningAs, menubarStatus: menubarStatus, copies: copies,

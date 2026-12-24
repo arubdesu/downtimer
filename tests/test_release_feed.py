@@ -187,6 +187,19 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(status, release_feed.EXIT_ARCHIVE_INFO_INCOMPLETE)
         self.assertIn("CFBundleVersion", errors)
 
+    def test_an_existing_file_that_is_not_an_appcast_is_refused(self) -> None:
+        # A 200 from a front end (an HTML page, a JSON error) parses as XML or not at all; either
+        # way it is not the live feed, and a feed written from it would drop every earlier item.
+        self.write_archive(fixture_info())
+        for body in ("<html><body>Just a moment...</body></html>", '<rss version="2.0"/>'):
+            with open(self.feed, "w") as handle:
+                handle.write(body)
+            status, errors = self.run_tool()
+            self.assertEqual(status, release_feed.EXIT_FEED_UNREADABLE, body)
+            self.assertIn("not an appcast", errors)
+            with open(self.feed) as handle:
+                self.assertEqual(handle.read(), body, "nothing is written over it")
+
     def test_a_new_build_is_prepended_and_a_resigned_build_replaced(self) -> None:
         self.write_archive(fixture_info())
         self.assertEqual(self.run_tool()[0], 0)

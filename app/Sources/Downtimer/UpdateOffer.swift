@@ -73,6 +73,9 @@ final class UpdateOffer: ObservableObject {
     /// A menubar copy started by launchd exits with this to be restarted from the swapped bundle:
     /// its `KeepAlive` restarts a job only after an unsuccessful exit. sysexits' EX_TEMPFAIL.
     static let restartStatus: Int32 = 75
+    /// How long the kickstart and the `open` may each take, so both together leave the new
+    /// copy most of `UpdateHealth.menubarDeadline` to bring its menubar up.
+    nonisolated static let relaunchLimit: TimeInterval = 5
 
     struct Environment {
         var defaults: PreferenceStore
@@ -90,7 +93,9 @@ final class UpdateOffer: ObservableObject {
         /// A menu open, a window on screen, or a check running: an auto-restart waits for none.
         var isBusy: () -> Bool
         var arm: (_ layout: UpdateLayout, _ from: String, _ to: String) -> String?
-        var relaunch: (_ installed: URL) -> Void
+        /// Starts the installed build; nil when something is starting it, else why nothing is.
+        /// `launchdExecutable` is the menubar job's executable, read before the swap.
+        var relaunch: (_ installed: URL, _ launchdExecutable: String?) -> String?
         var log: (String) -> Void
         /// The logged-in user, who runs this process and would receive a root-owned copy.
         var userName: String
@@ -101,10 +106,123 @@ final class UpdateOffer: ObservableObject {
         var management: () -> UpdateManagement.Verdict
         /// Runs the hand-over's AppleScript, which raises the administrator password prompt.
         var elevate: @MainActor (String) -> UpdateHandover.Elevation
+        /// The interpreter the health probes import the daemon with.
+        var python: () -> String? = { nil }
+        /// Starts a watcher for a pending record when none runs; nil when one runs or started.
+        var ensureWatcher: (UpdateLayout) -> String? = { _ in nil }
+        /// The executable of the process launchd runs for the menubar job, nil when none runs.
+        var launchdExecutable: () -> String? = { nil }
+    }
+
+    /// How a copy that has just installed a build gets the new bundle running.
+    enum RelaunchPlan: Equatable {
+        /// launchd's copy exits unsuccessfully, and `KeepAlive` starts the swapped bundle.
+        case exitForKeepAlive
+        /// A copy opened by hand while launchd's menubar job runs the installed bundle: the job,
+        /// still the old code, is restarted with `launchctl kickstart -k`, and this one quits.
+        /// Opening a new copy instead would hand the icon to launchd's old copy and quit before
+        /// its probes finish, and the watcher would roll a good build back.
+        case kickstartLaunchdCopy
+        /// A copy opened by hand with no launchd job for the installed bundle: open it and quit.
+        case openNewCopy
+    }
+
+    /// Kickstart only when launchd's menubar job runs the installed bundle's own executable,
+    /// read before the swap (`liveLaunchdExecutable`): `kickstart -k` restarts the job launchd
+    /// registered, so one running another copy would start that copy and the new build would
+    /// never run. No job running, or an executable that does not read, opens the installed
+    /// bundle instead. An SMAppService job's `launchctl print` names no path: its
+    /// `program identifier` is relative to the bundle and its `arguments` hold the bare name
+    /// (measured by the round-4 review), so the running process's own executable decides.
+    nonisolated static func relaunchPlan(
+        serviceName: String?, launchdExecutable: String?, installed: URL
+    ) -> RelaunchPlan {
+        if serviceName == AgentRegistration.menubarLabel { return .exitForKeepAlive }
+        guard let launchdExecutable, launchdExecutable.hasPrefix("/") else { return .openNewCopy }
+        let program = URL(fileURLWithPath: launchdExecutable).resolvingSymlinksInPath().standardizedFileURL.path
+        let macOS = installed.resolvingSymlinksInPath().standardizedFileURL.path + "/Contents/MacOS/"
+        return program.hasPrefix(macOS) ? .kickstartLaunchdCopy : .openNewCopy
+    }
+
+    /// The `pid = N` line of a `launchctl print gui/<uid>/<label>` output; nil when the job runs
+    /// no process, or for the 113 a label that is not loaded exits with, which is never parsed.
+    nonisolated static func launchdPid(fromPrint output: String) -> pid_t? {
+        for line in output.components(separatedBy: "\n") {
+            let field = line.trimmingCharacters(in: .whitespaces)
+            if field.hasPrefix("pid = "), let pid = pid_t(field.dropFirst("pid = ".count)), pid > 0 {
+                return pid
+            }
+        }
+        return nil
+    }
+
+    /// A process's executable path, from `proc_pidpath`. Read before the swap: after it, the old
+    /// executable's path is the one it was renamed to.
+    nonisolated static func executable(ofPid pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))  // PROC_PIDPATHINFO_MAXSIZE
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(cString: buffer)
+    }
+
+    /// `launchctl print gui/<uid>/<menubar label>`, its `pid = ` line, then `proc_pidpath`; nil
+    /// unless each answers.
+    nonisolated static func liveLaunchdExecutable() -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = ["print", "gui/\(getuid())/\(AgentRegistration.menubarLabel)"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0,
+            let pid = launchdPid(fromPrint: String(decoding: data, as: UTF8.self))
+        else { return nil }
+        return executable(ofPid: pid)
+    }
+
+    /// Carries a plan out. This copy quits only once something else is starting the new build:
+    /// a kickstart that fails falls back to `open -n` on the installed bundle, and an `open` that
+    /// fails leaves this copy running, with the reason returned for the log.
+    nonisolated static func carryOut(
+        _ plan: RelaunchPlan, installed: URL, run: (_ executable: String, _ arguments: [String]) -> Int32,
+        terminate: () -> Void, exitForKeepAlive: () -> Void
+    ) -> String? {
+        var tried: [String] = []
+        if plan == .exitForKeepAlive {
+            exitForKeepAlive()
+            return nil
+        }
+        if plan == .kickstartLaunchdCopy {
+            let status = run("/bin/launchctl", [
+                "kickstart", "-k", "gui/\(getuid())/\(AgentRegistration.menubarLabel)",
+            ])
+            // Stopped at its limit: started, with the outcome unknown. Opening a second copy, or
+            // undoing under a build that may be starting, would be worse than letting the
+            // watcher judge.
+            if status == 0 || status == UpdateHealth.stoppedAtLimit {
+                terminate()
+                return nil
+            }
+            tried.append("launchctl kickstart exited \(status)")
+        }
+        let status = run("/usr/bin/open", ["-n", installed.path])
+        if status == 0 || status == UpdateHealth.stoppedAtLimit {
+            terminate()
+            return nil
+        }
+        tried.append("open -n exited \(status)")
+        return "the new build was not started, so this copy keeps running: " + tried.joined(separator: "; ")
     }
 
     private let environment: Environment
+    /// Set once this process has reported on its own build, so a recovery that arms and the
+    /// launch path do not both write the report and run the probes.
+    private var reportedHealth = false
     private var timer: Timer?
+    /// True while the daily look is scheduled.
+    var dailyLookIsScheduled: Bool { timer?.isValid == true }
     private var retryTimer: Timer?
 
     init(environment: Environment) {
@@ -124,12 +242,42 @@ final class UpdateOffer: ObservableObject {
         layout.map { UpdateInstaller(layout: $0, lockDirectory: environment.lockDirectory) }
     }
 
-    /// Re-reads the preferences and what is staged; publishes `isStaged`.
+    /// True while a health check for this build is in flight: nothing stages or installs, and
+    /// a copy opened by hand does not hand the icon over and quit before its probes finish.
+    var healthCheckInFlight: Bool {
+        guard let layout = healthLayout else { return false }
+        return UpdateHealth.inFlight(layout: layout, build: environment.runningBuild, now: Date()) != nil
+    }
+
+    /// Where this copy's own health check is recorded: its update folder, or, for a renamed
+    /// copy's first update, the folder every copy shared before, where the build before this one
+    /// armed it and its watcher judges it, when the record there names this copy's path.
+    private var healthLayout: UpdateLayout? {
+        guard let layout else { return nil }
+        if UpdateHealth.pending(in: layout) != nil { return layout }
+        return UpdateHealth.sharedLayout(naming: layout) ?? layout
+    }
+
+    /// The newer of this process's build and the installed one on disk: a process started before
+    /// another copy installed a newer build neither stages nor offers what is already installed.
+    private var newestBuild: String? {
+        guard let running = environment.runningBuild else { return nil }
+        guard let installed = layout.flatMap({ UpdateInstaller.build(at: $0.installedApp) }),
+            BuildNumber.compare(installed, running) == .orderedDescending
+        else { return running }
+        return installed
+    }
+
+    /// Re-reads the preferences and what is staged; publishes `isStaged`. A withdrawn build, or
+    /// one waiting behind a health check in flight, is not offered.
     func refresh() {
-        guard preferences.refusal == nil, let installer, let running = environment.runningBuild,
+        guard preferences.refusal == nil, let installer, let running = newestBuild,
             let record = installer.stagedRecord(),
             FileManager.default.fileExists(atPath: installer.layout.stagedApp.path),
-            BuildNumber.compare(record.build, running) == .orderedDescending
+            BuildNumber.compare(record.build, running) == .orderedDescending,
+            !installer.withdrawnBuilds().contains(record.build),
+            !installer.refusedBuilds().contains(record.build),
+            UpdateHealth.anyInFlight(layout: installer.layout, now: Date()) == nil
         else {
             isStaged = false
             stagedVersion = nil
@@ -142,6 +290,8 @@ final class UpdateOffer: ObservableObject {
     /// The first look a minute after launch, then daily. Nothing is scheduled when the preferences
     /// refuse, so an unconfigured or disabled updater makes no request at all.
     func start() {
+        // Before any discard: `staged/` may hold the installed version after a crash.
+        recoverInterruptedInstall()
         guard preferences.refusal == nil else {
             discardStagedBuildIfDisabled()
             record("updater idle: \(preferences.refusal ?? "")")
@@ -150,12 +300,27 @@ final class UpdateOffer: ObservableObject {
         Timer.scheduledTimer(withTimeInterval: 60, repeats: false) { _ in
             Task { @MainActor in await self.check() }
         }
+        scheduleDailyLook()
+    }
+
+    private func scheduleDailyLook() {
+        timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: Self.checkInterval, repeats: true) { _ in
             Task { @MainActor in await self.check() }
         }
     }
 
     func check() async {
+        // Nothing is staged, withdrawn or deleted while an interrupted install is unfinished:
+        // `staged/` may hold the installed version, the only copy a rollback has.
+        guard recoverInterruptedInstall() else {
+            refresh()
+            return
+        }
+        // A rollback whose verdict could not be written holds updates off until it is.
+        if let installer, let failure = installer.retryUnrecordedVerdict() {
+            record("a rollback's verdict is still not recorded: \(failure)")
+        }
         let preferences = self.preferences
         if let refusal = preferences.refusal {
             handoverOffered = false
@@ -164,7 +329,7 @@ final class UpdateOffer: ObservableObject {
             refresh()
             return
         }
-        guard let layout, let feedURL = preferences.feedURL, let running = environment.runningBuild
+        guard let layout, let feedURL = preferences.feedURL, let running = newestBuild
         else {
             record("updater idle: not running from an app bundle")
             return
@@ -236,6 +401,19 @@ final class UpdateOffer: ObservableObject {
     /// and a look at the feed straight away when the copy is the user's now.
     func handOver() async {
         guard handoverOffered, let layout else { return }
+        // Asked again just before the prompt: a profile that turned updates off, or management
+        // that arrived, after the offer appeared stops it here, not after an administrator chown.
+        if let refusal = preferences.refusal {
+            handoverOffered = false
+            record("updater idle: \(refusal)")
+            return
+        }
+        let idle = ownershipRefusal(layout)
+        guard handoverOffered else {
+            // Nil is a copy this user owns already, which needs no prompt: look at the feed.
+            if let idle { record("updater idle: \(idle)") } else { await check() }
+            return
+        }
         handoverOffered = false
         let user = environment.userName
         let app = layout.installedApp
@@ -267,11 +445,24 @@ final class UpdateOffer: ObservableObject {
     }
 
     /// With `UpdatesDisabled` true, deletes a build staged before updates were turned off, so a
-    /// copy nobody may install does not sit beside the app. Only a build `staged.json` names: a
-    /// `staged/` without it is what a swap leaves when keeping the previous version failed, which
-    /// is the copy a rollback needs. `previous/` is never touched.
+    /// copy nobody may install does not sit beside the app. Only a build `staged.json` names, and
+    /// never while `install.json` records an interrupted install, when `staged/` may hold the
+    /// version that was installed, which the rollback needs. `previous/` is never touched.
     private func discardStagedBuildIfDisabled() {
-        guard preferences.disabled, let installer, let record = installer.stagedRecord() else { return }
+        guard preferences.disabled, let installer, installer.interruptedInstall() == nil,
+            let record = installer.stagedRecord()
+        else { return }
+        // Under `update.lock`, read again: another process may be installing or recovering.
+        let handle: Int32
+        switch UpdateDirectoryLock.take(installer.layout) {
+        case .failure(let busy):
+            self.record("build \(record.build), staged before updates were turned off, is not deleted "
+                + "yet: \(busy.text)")
+            return
+        case .success(let taken): handle = taken
+        }
+        defer { close(handle) }
+        guard installer.interruptedInstall() == nil, installer.stagedRecord() == record else { return }
         let files = FileManager.default
         do {
             let folder = installer.layout.stagedApp.deletingLastPathComponent()
@@ -298,14 +489,21 @@ final class UpdateOffer: ObservableObject {
         restart()
     }
 
-    /// What the *Restart to Update* button does: swap while no light runs, arm the health check, relaunch. A light that
-    /// is running defers the swap and leaves the offer up; nothing is lost by asking again.
+    /// What the *Restart to Update* button does: swap and arm the health check as one transaction
+    /// while no light runs, then relaunch. A light that is running defers the swap and leaves the
+    /// offer up; nothing is lost by asking again. An arming failure puts the install back.
     func restart() {
         refresh()
-        guard isStaged, let installer, let running = environment.runningBuild,
+        guard isStaged, let installer, environment.runningBuild != nil,
             let staged = installer.stagedRecord()
         else { return }
-        switch installer.install(signing: environment.signing) {
+        let arm = environment.arm
+        // Before the swap: afterwards the old executable's path is the one it was renamed to.
+        let launchdExecutable = environment.launchdExecutable()
+        // From the build on disk, read under the swap locks, not this process's own.
+        switch installer.install(signing: environment.signing, arm: { from, to in
+            arm(installer.layout, from, to)
+        }) {
         case .deferred(let why):
             record("restart waits: \(why)")
             return
@@ -316,38 +514,157 @@ final class UpdateOffer: ObservableObject {
         case .swapped(let swapNote):
             if let swapNote { record(swapNote) }
         }
-        if let armFailure = environment.arm(installer.layout, running, staged.build) {
-            let undo = installer.undoInstall(staged)
-            record("restart undone, the health check could not be armed: \(armFailure)"
-                + (undo.map { "; undoing it failed too: \($0)" } ?? ""))
-            refresh()
-            return
-        }
         record("build \(staged.build) installed; restarting")
         retryTimer?.invalidate()
         timer?.invalidate()
-        environment.relaunch(installer.layout.installedApp)
+        // Nothing started: this copy keeps running, so its looks go on.
+        if !relaunchOrPutBack(installer, build: staged.build, launchdExecutable: launchdExecutable) {
+            retryTimer = nil
+            scheduleDailyLook()
+        }
+    }
+
+    /// Starts the installed build. When nothing started it, it never ran, so the install is put
+    /// back without a verdict (`undoAfterFailedRelaunch`) rather than left for its watcher to time
+    /// out; the same for a restart and for a recovery's relaunch.
+    /// True when something is starting the new build.
+    @discardableResult
+    private func relaunchOrPutBack(_ installer: UpdateInstaller, build: String, launchdExecutable: String?) -> Bool {
+        guard let failure = environment.relaunch(installer.layout.installedApp, launchdExecutable) else {
+            return true
+        }
+        record(failure)
+        guard let attempt = UpdateHealth.pending(in: installer.layout), attempt.toBuild == build else { return false }
+        if let undo = installer.undoAfterFailedRelaunch(attempt: attempt) {
+            record("the install of build \(build) could not be put back: \(undo)")
+        } else {
+            record("the install of build \(build) was put back, since nothing started it")
+        }
+        refresh()
+        return false
+    }
+
+    /// After a swap, launchd's job still runs the old build, whose executable now lies in
+    /// `previous/`, or still in `staged/` before the move: that job is this installed path's, so
+    /// its executable is read as the installed bundle's.
+    nonisolated static func asInstalled(_ executable: String?, layout: UpdateLayout) -> String? {
+        guard let executable else { return nil }
+        let path = URL(fileURLWithPath: executable).resolvingSymlinksInPath().standardizedFileURL.path
+        for bundle in [layout.previousApp, layout.stagedApp] {
+            let prefix = bundle.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+            if path.hasPrefix(prefix) { return layout.installedApp.path + "/" + path.dropFirst(prefix.count) }
+        }
+        return executable
+    }
+
+    /// At launch: a pending record naming this build needs a watcher, which a logout, a restart or
+    /// a crash during arming leaves it without. Started if none runs, keeping the record's time
+    /// and any report; past the deadlines it judges from the report on disk.
+    func ensureWatcherIfPending() {
+        // A recovery at launch that armed has reported already: its watcher was just started,
+        // and arming again would delete that report.
+        guard !reportedHealth, let layout = healthLayout, let running = environment.runningBuild,
+            UpdateHealth.pending(in: layout)?.toBuild == running
+        else { return }
+        // Under `update.lock`, read again, so an attempt armed meanwhile is not armed over;
+        // held by another step, this waits for the next launch or look.
+        guard case .success(let handle) = UpdateDirectoryLock.take(layout, waiting: UpdateStager.listingLockWait) else {
+            record("build \(running)'s watcher check waits: another update step holds update.lock")
+            return
+        }
+        defer { close(handle) }
+        guard UpdateHealth.pending(in: layout)?.toBuild == running else { return }
+        if let failure = environment.ensureWatcher(layout) {
+            record("build \(running)'s health check has no watcher, and one could not be started: \(failure)")
+        }
+    }
+
+    /// Finishes an install that `install.json` says was interrupted, before anything reads or
+    /// reports on the update directory: at launch, ahead of `reportHealthIfPending`, and at the
+    /// start of every look. When it arms the health check, the build it armed for must report:
+    /// this copy reports now if it is that build, and relaunches into it otherwise. True when no
+    /// install is left interrupted.
+    @discardableResult
+    func recoverInterruptedInstall() -> Bool {
+        guard let installer else { return true }
+        let arm = environment.arm
+        let ensureWatcher = environment.ensureWatcher
+        if let outcome = installer.recover(
+            arm: { from, to in arm(installer.layout, from, to) },
+            ensureWatcher: { ensureWatcher(installer.layout) }
+        ) {
+            record(outcome.note)
+            // Arming removed any report this process wrote, so it reports again.
+            if outcome.armed { reportedHealth = false }
+            // The new build is installed with a check waiting on it, whether this recovery armed
+            // it or found it armed: it reports now if it is this copy, and otherwise this copy,
+            // the old build, relaunches into it unless it already reported in full.
+            if outcome.awaitsReport {
+                if environment.runningBuild == outcome.toBuild {
+                    reportHealthIfPending()
+                } else if UpdateHealth.report(in: installer.layout).map({
+                    $0.build == outcome.toBuild && $0.isFinal
+                }) != true {
+                    relaunchOrPutBack(installer, build: outcome.toBuild, launchdExecutable: Self.asInstalled(
+                        environment.launchdExecutable(), layout: installer.layout
+                    ))
+                }
+            }
+        }
+        return installer.interruptedInstall() == nil
     }
 
     /// Called by the new copy once its menubar is up: records that, then the two probes, for the
     /// watcher the previous copy left running. Does nothing unless an update is waiting on this build.
-    func reportHealthIfPending(python: String?) {
-        guard let layout, let running = environment.runningBuild,
+    func reportHealthIfPending() {
+        guard !reportedHealth, let layout = healthLayout, let running = environment.runningBuild,
             let pending = UpdateHealth.pending(in: layout), pending.toBuild == running
         else { return }
-        let report = HealthReport(
-            build: running, menubarUTC: ISO8601DateFormatter().string(from: Date()),
-            daemonImports: nil, checksDryRun: nil, failures: []
-        )
-        UpdateHealth.write(report, in: layout)
+        reportedHealth = true
+        // A report already written for this build belongs to this attempt, since arming removes
+        // the last one. A final one is left for the watcher. One with only the menubar's time is
+        // from a copy that quit before its probes finished: the time stays, the attempt's own,
+        // and the probes run again while the deadline still allows them.
+        let report: HealthReport
+        if let earlier = UpdateHealth.report(in: layout), earlier.build == running {
+            if earlier.isFinal { return }
+            // Awake time within the boot the menubar came up in, as the judgment counts it.
+            let uptime = ProcessInfo.processInfo.systemUptime
+            let sinceMenubar: TimeInterval
+            if let up = earlier.menubarUptime, earlier.bootSession != nil,
+                earlier.bootSession == UpdateHealth.currentBootSession(), uptime >= up {
+                sinceMenubar = uptime - up
+            } else if let up = ISO8601DateFormatter().date(from: earlier.menubarUTC) {
+                sinceMenubar = Date().timeIntervalSince(up)
+            } else {
+                return
+            }
+            guard sinceMenubar < UpdateHealth.probeDeadline else { return }
+            report = earlier
+        } else {
+            report = HealthReport(
+                build: running, menubarUTC: ISO8601DateFormatter().string(from: Date()),
+                daemonImports: nil, checksDryRun: nil, failures: [],
+                menubarUptime: ProcessInfo.processInfo.systemUptime,
+                bootSession: UpdateHealth.currentBootSession()
+            )
+            UpdateHealth.write(report, in: layout)
+        }
+        let python = environment.python()
         let app = layout.installedApp
         // Off the main thread: the probes start an interpreter and the checks app, and wait.
         Task.detached(priority: .utility) { [report] in
-            let result = UpdateHealth.probe(app: app, python: python) { UpdateHealth.run($0, $1) }
+            let result = UpdateHealth.probe(app: app, python: python) {
+                UpdateHealth.run($0, $1, limit: UpdateHealth.probeLimit)
+            }
             var finished = report
             finished.daemonImports = result.daemonImports
             finished.checksDryRun = result.checksDryRun
             finished.failures = result.failures
+            finished.timedOut = result.timedOut
+            finished.probedUTC = ISO8601DateFormatter().string(from: Date())
+            finished.probedUptime = ProcessInfo.processInfo.systemUptime
+            if python == nil { finished.unprobed = true }
             UpdateHealth.write(finished, in: layout)
         }
     }
@@ -381,20 +698,32 @@ extension UpdateOffer {
                     launch: UpdateHealth.bootstrapAgent
                 )
             },
-            relaunch: { installed in
-                // launchd's copy exits unsuccessfully so KeepAlive starts the swapped bundle; a copy
-                // opened by hand opens a new instance of it and quits.
-                let service = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"]
-                if service == AgentRegistration.menubarLabel { exit(UpdateOffer.restartStatus) }
-                _ = UpdateHealth.run("/usr/bin/open", ["-n", installed.path])
-                NSApp.terminate(nil)
+            relaunch: { installed, launchdExecutable in
+                let plan = UpdateOffer.relaunchPlan(
+                    serviceName: ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"],
+                    launchdExecutable: launchdExecutable, installed: installed
+                )
+                return UpdateOffer.carryOut(
+                    plan, installed: installed, run: { UpdateHealth.run($0, $1, limit: UpdateOffer.relaunchLimit) },
+                    terminate: { NSApp.terminate(nil) },
+                    exitForKeepAlive: { exit(UpdateOffer.restartStatus) }
+                )
             },
             log: log,
             userName: NSUserName(),
             userID: getuid(),
             owner: UpdateHandover.owner(of:),
             management: UpdateManagement.live,
-            elevate: { UpdateHandover.elevate($0) }
+            elevate: { UpdateHandover.elevate($0) },
+            python: { DaemonLocator.resolvePython() },
+            ensureWatcher: { layout in
+                UpdateHealth.ensureWatcher(
+                    layout: layout,
+                    isRunning: { UpdateHealth.watcherIsRunning(labels: UpdateHealth.watcherLabels(for: layout)) },
+                    launch: UpdateHealth.bootstrapAgent
+                )
+            },
+            launchdExecutable: { UpdateOffer.liveLaunchdExecutable() }
         ))
     }
 }

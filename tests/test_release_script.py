@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
@@ -75,6 +75,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "${output}" ] || exit 97
 [ -z "${FAKE_FEED:-}" ] || cp "${FAKE_FEED}" "${output}"
+[ -z "${FAKE_FEED_AS_FOLDER:-}" ] || mkdir -p "${output}/kept"
 printf '%s' "${FAKE_HTTP_STATUS:-404}"
 """,
     "hdiutil": """case "$1" in
@@ -254,16 +255,16 @@ class Refusals(ReleaseFixture):
         status, output = self.run_release(
             "--dry-run", UPDATE_KEY_FILE=self.key, UPDATE_PUBLIC_KEY="bm90IHRoaXMga2V5"
         )
-        self.assertEqual(status, 6, output)
+        self.assertEqual(status, 7, output)
 
     def test_a_failed_build_stops_the_release(self) -> None:
         status, output = self.run_release("--dry-run", FAKE_BUILD_EXIT="12")
-        self.assertEqual(status, 7, output)
+        self.assertEqual(status, 8, output)
         self.assertIn("build.sh exited 12", output)
 
     def test_a_bundle_that_does_not_seal_the_feed_is_refused(self) -> None:
         status, output = self.run_release("--dry-run", FAKE_SEALED_FEED="")
-        self.assertEqual(status, 8, output)
+        self.assertEqual(status, 9, output)
         self.assertIn("DowntimerUpdateFeedURL", output)
 
     def test_a_version_that_would_nest_a_folder_or_break_the_pointer_is_refused(self) -> None:
@@ -271,7 +272,7 @@ class Refusals(ReleaseFixture):
         for version in ("0.1/0", '0.1"0', "0.1\\0"):
             with self.subTest(version=version):
                 status, output = self.run_release("--dry-run", FAKE_SHORT_VERSION=version)
-                self.assertEqual(status, 8, output)
+                self.assertEqual(status, 9, output)
                 self.assertIn("is not letters, digits", output)
                 self.assertFalse(os.path.exists(self.release_path("latest.json")))
 
@@ -335,7 +336,7 @@ class DryRun(ReleaseFixture):
 
     def test_a_dmg_that_does_not_verify_stops_the_release(self) -> None:
         status, output = self.run_release("--dry-run", FAKE_VERIFY_EXIT="1")
-        self.assertEqual(status, 17, output)
+        self.assertEqual(status, 18, output)
         self.assertEqual(self.calls("codesign"), [])
 
     def test_no_dmg_skips_every_disk_image_step(self) -> None:
@@ -394,12 +395,82 @@ class DryRun(ReleaseFixture):
         self.assertIn("--proto =https", fetched)
         self.assertIn("https://{}/index.xml?release=".format(DOMAIN), fetched)
         status, output = self.run_release("--dry-run", FAKE_HTTP_STATUS="500")
-        self.assertEqual(status, 24, output)
+        self.assertEqual(status, 27, output)
 
-    def test_a_403_is_an_empty_feed_too(self) -> None:
-        status, output = self.run_release("--dry-run", FAKE_HTTP_STATUS="403")
+    def test_a_200_that_is_not_an_appcast_stops_before_the_feed_is_written(self) -> None:
+        live = os.path.join(self.directory, "live.html")
+        with open(live, "w") as handle:
+            handle.write("<html><body>Just a moment...</body></html>")
+        status, output = self.run_release("--dry-run", FAKE_FEED=live, FAKE_HTTP_STATUS="200")
+        self.assertEqual(status, 28, output)
+        self.assertIn("not an appcast", output)
+
+    def test_only_a_404_is_an_empty_feed(self) -> None:
+        status, output = self.run_release("--dry-run", FAKE_HTTP_STATUS="404")
         self.assertEqual(status, 0, output)
         self.assertEqual(len(release_feed.read_feed_items(self.release_path("index.xml"))), 1)
+        # A 403 refuses the request; it does not say the feed is absent, and a feed written
+        # from nothing would drop every earlier item.
+        status, output = self.run_release("--dry-run", FAKE_HTTP_STATUS="403")
+        self.assertEqual(status, 27, output)
+        self.assertIn("answered 403; only 404 is an empty feed", output)
+        self.assertFalse(os.path.exists(self.release_path("latest.json")))
+        self.assertFalse(
+            os.path.exists(os.path.join(self.root, "build", "release.lock")),
+            "a run that stops removes its lock",
+        )
+
+    def test_a_404_body_that_cannot_be_removed_stops_with_its_own_code(self) -> None:
+        # A 404's body is not a feed; when it cannot be removed, the run stops rather than
+        # building the feed on top of it.
+        status, output = self.run_release(
+            "--dry-run", FAKE_HTTP_STATUS="404", FAKE_FEED_AS_FOLDER="1"
+        )
+        self.assertEqual(status, 26, output)
+        self.assertIn("could not remove the 404 answer's body", output)
+        self.assertFalse(os.path.exists(self.release_path("latest.json")))
+
+    def test_a_second_release_while_one_holds_the_lock_changes_nothing(self) -> None:
+        lock = os.path.join(self.root, "build", "release.lock")
+        os.makedirs(lock)
+        sentinel = self.release_path("index.xml")
+        os.makedirs(os.path.dirname(sentinel))
+        with open(sentinel, "w") as handle:
+            handle.write("the first run's feed")
+        status, output = self.run_release("--dry-run")
+        self.assertEqual(status, 6, output)
+        self.assertIn("another release holds", output)
+        with open(sentinel) as handle:
+            self.assertEqual(handle.read(), "the first run's feed")
+        self.assertTrue(os.path.isdir(lock), "the holder's lock is not removed by the refused run")
+        os.rmdir(lock)
+        shutil.rmtree(os.path.join(self.root, "build"))
+        with open(os.path.join(self.root, "build"), "w") as handle:
+            handle.write("a file where the folder goes")
+        status, output = self.run_release("--dry-run")
+        self.assertEqual(status, 6, output)
+        self.assertIn("could not create", output)
+        self.assertNotIn("another release holds", output)
+        os.remove(os.path.join(self.root, "build"))
+        # A build/release that cannot be emptied: it holds a read-only folder with a file in it.
+        stuck = self.release_path("stuck")
+        os.makedirs(stuck)
+        with open(os.path.join(stuck, "kept"), "w") as handle:
+            handle.write("a file rm cannot remove")
+        os.chmod(stuck, 0o555)
+        try:
+            status, output = self.run_release("--dry-run")
+        finally:
+            os.chmod(stuck, 0o755)
+        self.assertEqual(status, 6, output)
+        self.assertIn("could not empty and recreate", output)
+        self.assertFalse(os.path.exists(lock), "a run refused at setup removes its lock")
+        shutil.rmtree(self.release_path(""))
+        os.makedirs(lock)
+        os.rmdir(lock)
+        status, output = self.run_release("--dry-run")
+        self.assertEqual(status, 0, output)
+        self.assertFalse(os.path.exists(lock), "a finished run removes its lock")
 
 
 class SignedRelease(ReleaseFixture):
@@ -491,25 +562,25 @@ class SignedRelease(ReleaseFixture):
         status, output = self.run_release(
             stdin="\n\n\n\n\n", FAKE_NOTARY_STATUS="Invalid", **self.signed_settings()
         )
-        self.assertEqual(status, 11, output)
+        self.assertEqual(status, 12, output)
         self.assertIn("fixture log", output)
         self.assertEqual(self.calls("wrangler"), [])
 
     def test_no_return_means_no_upload(self) -> None:
         status, output = self.run_release(stdin="", **self.signed_settings())
-        self.assertEqual(status, 27, output)
+        self.assertEqual(status, 30, output)
         self.assertEqual(self.calls("wrangler"), [])
 
     def test_the_stable_dmg_waits_for_its_own_return_and_the_feed_waits_behind_it(self) -> None:
         status, output = self.run_release(stdin="\n\n", **self.signed_settings())
-        self.assertEqual(status, 29, output)
+        self.assertEqual(status, 32, output)
         self.assertIn("no confirmation for Downtimer.dmg", output)
         uploaded = [line.split(" ")[4] for line in self.calls("wrangler")]
         self.assertEqual(uploaded, [BUCKET + "/" + ZIP_OBJECT, BUCKET + "/" + DMG_OBJECT])
 
     def test_the_feed_waits_behind_the_pointer(self) -> None:
         status, output = self.run_release(stdin="\n\n\n", **self.signed_settings())
-        self.assertEqual(status, 30, output)
+        self.assertEqual(status, 33, output)
         self.assertIn("no confirmation for releases/latest.json", output)
         uploaded = [line.split(" ")[4] for line in self.calls("wrangler")]
         self.assertNotIn(BUCKET + "/index.xml", uploaded)
@@ -544,6 +615,22 @@ class TheExitCodesClimb(unittest.TestCase):
         assert table is not None
         documented = [int(row) for row in re.findall(r"^\| (\d+) \|", table.group(1), re.M)]
         self.assertEqual(documented, codes)
+        # The release steps cite no code by number: the table above is the one place they are,
+        # so a renumbering cannot leave a step naming the old code.
+        steps = readme[readme.index("1. **Arguments.**") : table.start()]
+        self.assertEqual(re.findall(r"stops? (?:the run|it) at \d+", steps), [])
+        # The pipeline chart's numbers are the ladder: each code once, and every code there is.
+        with open(os.path.join(REPO_ROOT, "docs", "auto-update.md")) as handle:
+            guide = handle.read()
+        chart = guide[guide.index("## The release pipeline") :]
+        chart = chart[: chart.index("```", chart.index("```mermaid") + 3)]
+        cited: Set[int] = set()
+        for group in re.findall(r"\(([^()]*)\)", chart):
+            cited.update(int(number) for number in re.findall(r"\b(\d+)\b", group))
+        refusals = re.search(r"refusals before anything is built:(.*)", chart)
+        assert refusals is not None
+        cited.update(int(number) for number in re.findall(r"\b(\d+)\b", refusals.group(1)))
+        self.assertEqual(sorted(cited), codes)
 
 
 class TheThriftNoticesShip(unittest.TestCase):

@@ -53,32 +53,35 @@ EXIT_WRANGLER_CONFIG=2
 EXIT_DIRTY_TREE=3
 EXIT_SETTING_MISSING=4
 EXIT_NO_WRANGLER=5
-EXIT_KEY=6
-EXIT_BUILD=7
-EXIT_BUILT_APP=8
-EXIT_ZIP=9
-EXIT_APP_SUBMIT=10
-EXIT_APP_NOT_ACCEPTED=11
-EXIT_APP_STAPLE=12
-EXIT_APP_VALIDATE=13
-EXIT_APP_GATEKEEPER=14
-EXIT_RELEASE_ZIP=15
-EXIT_DMG_CREATE=16
-EXIT_DMG_VERIFY=17
-EXIT_DMG_SIGN=18
-EXIT_DMG_SUBMIT=19
-EXIT_DMG_NOT_ACCEPTED=20
-EXIT_DMG_STAPLE=21
-EXIT_DMG_VALIDATE=22
-EXIT_DMG_GATEKEEPER=23
-EXIT_FEED_FETCH=24
-EXIT_FEED_WRITE=25
-EXIT_POINTER_WRITE=26
-EXIT_UPLOAD_ZIP=27
-EXIT_UPLOAD_DMG=28
-EXIT_UPLOAD_DMG_ALIAS=29
-EXIT_UPLOAD_POINTER=30
-EXIT_UPLOAD_FEED=31
+EXIT_RELEASE_SETUP=6
+EXIT_KEY=7
+EXIT_BUILD=8
+EXIT_BUILT_APP=9
+EXIT_ZIP=10
+EXIT_APP_SUBMIT=11
+EXIT_APP_NOT_ACCEPTED=12
+EXIT_APP_STAPLE=13
+EXIT_APP_VALIDATE=14
+EXIT_APP_GATEKEEPER=15
+EXIT_RELEASE_ZIP=16
+EXIT_DMG_CREATE=17
+EXIT_DMG_VERIFY=18
+EXIT_DMG_SIGN=19
+EXIT_DMG_SUBMIT=20
+EXIT_DMG_NOT_ACCEPTED=21
+EXIT_DMG_STAPLE=22
+EXIT_DMG_VALIDATE=23
+EXIT_DMG_GATEKEEPER=24
+EXIT_FEED_FETCH=25
+EXIT_FEED_EMPTY=26
+EXIT_FEED_STATUS=27
+EXIT_FEED_WRITE=28
+EXIT_POINTER_WRITE=29
+EXIT_UPLOAD_ZIP=30
+EXIT_UPLOAD_DMG=31
+EXIT_UPLOAD_DMG_ALIAS=32
+EXIT_UPLOAD_POINTER=33
+EXIT_UPLOAD_FEED=34
 EXIT_USAGE=64
 
 DRY_RUN=0
@@ -173,9 +176,20 @@ if [ "${DRY_RUN}" != 1 ]; then
     [ -x "${WRANGLER}" ] || fatal "${EXIT_NO_WRANGLER}" "no wrangler at ${WRANGLER}; set WRANGLER"
 fi
 
+# One release at a time, from the first write to the last upload. A second run, a dry run
+# included, empties build/release and rebuilds build/Downtimer.app, so while the first waits at
+# an upload prompt it would upload the second's files under its own names. mkdir is atomic, and
+# the lock is removed on every exit; one left by a run that was killed is removed by hand.
+RELEASE_LOCK="${REPO_ROOT}/build/release.lock"
+mkdir -p "${REPO_ROOT}/build" \
+    || fatal "${EXIT_RELEASE_SETUP}" "could not create ${REPO_ROOT}/build to take ${RELEASE_LOCK}"
+mkdir "${RELEASE_LOCK}" 2>/dev/null \
+    || fatal "${EXIT_RELEASE_SETUP}" "another release holds ${RELEASE_LOCK}; if none is running, rmdir it"
+trap 'rmdir "${RELEASE_LOCK}" 2>/dev/null || true' EXIT
+
 echo "$(stamp) release to ${RELEASE_BUCKET} at ${FEED_URL}$([ "${DRY_RUN}" = 1 ] && echo ', dry run')"
-rm -rf "${RELEASE_DIR}"
-mkdir -p "${RELEASE_DIR}"
+{ rm -rf "${RELEASE_DIR}" && mkdir -p "${RELEASE_DIR}"; } \
+    || fatal "${EXIT_RELEASE_SETUP}" "could not empty and recreate ${RELEASE_DIR}"
 # A dry run without a key signs with a throwaway one, kept in build/release and never uploaded.
 if [ -z "${UPDATE_KEY_FILE}" ]; then
     UPDATE_KEY_FILE="${RELEASE_DIR}/dry-run-ed25519"
@@ -301,9 +315,10 @@ if [ "${DMG}" = 1 ]; then
     echo "$(stamp) ${RELEASE_DMG}"
 fi
 
-# 7. The live feed, so earlier entries are kept. 404 or 403 is a bucket with no feed yet (R2
-# answers 404 for a missing object, and some front ends 403), so the feed starts empty. Anything
-# else stops the run, since writing a feed without the live entries would drop them. The query
+# 7. The live feed, so earlier entries are kept. Only 404 is a bucket with no feed yet, R2's
+# answer for a missing object, so the feed starts empty. A 403 is a refusal, not an absence: a
+# front end denying the request to a feed that exists would have this run publish a feed with the
+# new item alone and drop every earlier one. So 403 and every other status stop the run. The query
 # string is a cache key Cloudflare has not seen, so the copy read is the bucket's and not one
 # cached for up to max-age.
 FEED="${RELEASE_DIR}/${FEED_NAME}"
@@ -312,8 +327,10 @@ FEED_STATUS="$(curl --silent --show-error --proto '=https' --max-time 60 --outpu
     || fatal "${EXIT_FEED_FETCH}" "could not fetch ${FEED_URL}"
 case "${FEED_STATUS}" in
     200) echo "$(stamp) fetched the live ${FEED_URL}" ;;
-    403 | 404) rm -f "${FEED}"; echo "$(stamp) ${FEED_URL} answered ${FEED_STATUS}: starting an empty feed" ;;
-    *) fatal "${EXIT_FEED_FETCH}" "${FEED_URL} answered ${FEED_STATUS}" ;;
+    404)
+        rm -f "${FEED}" || fatal "${EXIT_FEED_EMPTY}" "could not remove the 404 answer's body at ${FEED}"
+        echo "$(stamp) ${FEED_URL} answered 404: starting an empty feed" ;;
+    *) fatal "${EXIT_FEED_STATUS}" "${FEED_URL} answered ${FEED_STATUS}; only 404 is an empty feed" ;;
 esac
 "${PYTHON}" "${REPO_ROOT}/tools/release_feed.py" --key "${UPDATE_KEY_FILE}" --archive "${RELEASE_ZIP}" \
     --url "https://${RELEASE_DOMAIN}/${ZIP_OBJECT}" --feed "${FEED}" \

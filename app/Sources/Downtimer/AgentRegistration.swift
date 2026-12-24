@@ -396,8 +396,12 @@ enum AgentRegistration {
         var menu = false
         var window = false
         var checks = false
+        /// An update's health check for this copy's build is in flight, and quitting would cut
+        /// its probes short, so the watcher would roll back a build that works.
+        var updateCheck = false
 
         var reason: String? {
+            if updateCheck { return "an update's health check for this build is in flight" }
             if window { return "a window is open" }
             if menu { return "its menu is open" }
             if checks { return "a check it started is still running" }

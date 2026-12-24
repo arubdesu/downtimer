@@ -10,7 +10,7 @@ WRANGLER=~/Documents/GitHub/7bridge/web/node_modules/.bin/wrangler
 
 ## Publish a nightly build
 
-1. Merge everything that goes into the build, and make sure `main` has no uncommitted changes. `tools/release.sh` refuses a dirty tree, because `build.sh` marks such a build `-mod`.
+1. Merge everything that goes into the build, and make sure `main` has no uncommitted changes. `tools/release.sh` refuses a dirty tree, because `build.sh` marks such a build `-mod`. Release from one checkout on one Mac at a time: the run's lock is per checkout, and two runs at once each upload a feed written from the live one they read, so the later upload drops the earlier build's item.
 2. Confirm that the notary profile and the Cloudflare login still work:
 
 ```
