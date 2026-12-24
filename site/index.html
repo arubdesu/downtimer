@@ -6,25 +6,25 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="description" content="Downtimer is a macOS menu bar app that says whether your Mac is current and hands you the command that closes each gap.">
-<title>Downtimer: Is this Mac current?</title>
+<title>Downtimer: Does your Mac need updates?</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="hero">
 <img src="icon.png" width="160" height="160" alt="The Downtimer app icon">
 <h1>Downtimer</h1>
-<p class="tagline">Is this Mac current? Three lights in the menu bar answer, and hand you the command that closes each gap.</p>
+<p class="tagline">Does your Mac need updates? Three lights in the menu bar answer, and hand you the command(s) that closes each gap.</p>
 </header>
 <main>
 <aside class="disclosure" role="note" aria-labelledby="disclosure-heading">
-<p><strong id="disclosure-heading">Written by AI.</strong> The app, its code, most of its documentation and this page were written by AI, a large language model that was instructed on how to write sensibly. The exceptions are the app icon and every design and QA decision, which a person made: Allister Banks (<a href="https://github.com/arubdesu">@arubdesu</a>), with the help of many.</p>
+<p><strong id="disclosure-heading">WARNING: Coded by AI.</strong> This app, its code, and most of its documentation so far (after being instructed to write sensibly) have been done and reviewed by clankers. You're justified in being ethically or sensibly opposed to this, so just letting you know up front. The exceptions are the app icon and every design and QA decision, which a person made: Allister Banks (<a href="https://github.com/arubdesu">@arubdesu</a>), with the help of other meat proxies.</p>
 </aside>
 <section id="download" aria-labelledby="download-heading">
 <h2 id="download-heading">Download</h2>
 <p><a class="button" href="https://upd8s.downtimer.jp.net/Downtimer.dmg">Download Downtimer.dmg</a></p>
 <ul class="facts">
 <li>Requires a Mac with Apple silicon and macOS 13 or later.</li>
-<li>Nightly channel: each download is the newest nightly build, signed and notarized by Apple.</li>
+<li>Nightly channel: each download is the newest nightly build, signed and notarized.</li>
 <li>Updates arrive inside the app (see <a href="#updates">Updates</a>).</li>
 </ul>
 </section>
@@ -49,11 +49,11 @@
 </section>
 <section id="before-you-install" aria-labelledby="before-heading">
 <h2 id="before-heading">Before you install</h2>
-<p>Downtimer assumes you want a Mac admin's view of your Mac, because you trust sysadmins. In the Unix spirit of doing one thing well, it relies on other tools: with all of them set up, it checks your whole software supply chain, and without them it confirms the things that are easy to detect. The background checks need MacAdmins Python 3.15. The Apple light also needs osquery and the macadmins osquery extension, the Third-party light needs AutoPkg, and the Git light needs git from the Command Line Tools. <a href="getting-started.html">Getting started</a> installs each in order, so you are fully set up right away, then puts Downtimer in the Applications folder in your home folder, <code>~/Applications</code>.</p>
+<p>Downtimer assumes you want a Mac admin's view of maintaining and writing software on your Mac, under the assumption you trust sysadmins to know how. In the Unix spirit of doing one thing well, it relies on other tools: with all of them set up, it checks your whole software supply chain, and without them it confirms the things that are easy to detect. The background checks need MacAdmins Python 3.15, other advanced checks needs osquery and the macadmins/osquery-extension, the Third-party relies heavily on AutoPkg, and the Git light needs git from the Command Line Tools (which is best installed a particular documented way). <a href="getting-started.html">Getting started</a> covers each of these in order, so you can get fully set up right away, then expects Downtimer in the <code>~/Applications</code> folder (under your home folder).</p>
 </section>
 <section id="updates" aria-labelledby="updates-heading">
 <h2 id="updates-heading">Updates</h2>
-<p>Until 1.0, updates come from the nightly, or unstable, channel. After launch, and then every 24 hours, Downtimer reads the feed it is set to, downloads a newer build beside itself, and checks its signature and notarization. A <em>Restart to Update</em> button then appears in the Resolutions window, and nothing changes until you click it. If the new build does not pass health checks, the previous one is put back. The updater is experimental, and one <code>defaults write</code> turns it off, as <a href="getting-started.html#how-updates-arrive">How updates arrive</a> shows.</p>
+<p>For now/until we hit 1.0, updates come from the nightly, or unstable, channel. After launch, and then every 24 hours, Downtimer reads the feed it is set to, downloads a newer build beside itself, and checks its signature and notarization. A <em>Restart to Update</em> button then appears in the Resolutions window, and nothing changes until you click it. If the new build does not pass health checks, the previous one is put back. The updater is experimental, and one <code>defaults write</code> turns it off, as <a href="getting-started.html#how-updates-arrive">How updates arrive</a> shows.</p>
 </section>
 <section id="source" aria-labelledby="source-heading">
 <h2 id="source-heading">Source code</h2>
