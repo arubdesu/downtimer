@@ -1,12 +1,12 @@
 #!/usr/bin/env managed_python3
 """Render the documents the splash page links into site/, as pages the site serves itself.
 
-The source repository is not public yet, so a link from site/index.html to a document on GitHub
-would reach nothing. Each document in SITE_PAGES is rendered into site/ instead, with the Help
-book's renderer (tools/help_book.py): it is standard library only, so tests/test_site.py can
-regenerate every page under managed_python3 and fail when one differs from its source, and it
-keeps a fenced command inside a numbered step inside that step, which Python-Markdown does not.
-A relative link to a document the site does not serve renders as its text.
+The site serves its own copy of each document it links, so a visitor reads it without leaving
+the page or depending on GitHub's rendering. Each document in SITE_PAGES is rendered into site/
+with the Help book's renderer (tools/help_book.py): it is standard library only, so
+tests/test_site.py can regenerate every page under managed_python3 and fail when one differs
+from its source, and it keeps a fenced command inside a numbered step inside that step, which
+Python-Markdown does not. A relative link to a document the site does not serve renders as its text.
 
     tools/site_pages.py            # write every page
     tools/site_pages.py --check    # exit 1, naming the page, if any differs from its source
@@ -94,8 +94,9 @@ def page_html(title: str, body: str, document: str) -> str:
         '<link rel="stylesheet" href="{style}">\n</head>\n<body class="document">\n'
         '<header><nav aria-label="Site"><a href="{home}">Downtimer</a></nav></header>\n'
         "<main>\n{body}\n</main>\n"
-        "<footer><p>Rendered from <code>{document}</code> in the Downtimer source, which is coming "
-        "soon. The documents this page names are in that source.</p></footer>\n"
+        "<footer><p>Rendered from <code>{document}</code> in the "
+        '<a href="https://github.com/arubdesu/downtimer">Downtimer source</a>. '
+        "The documents this page names are in that source.</p></footer>\n"
         "</body>\n</html>\n"
     ).format(
         policy=CONTENT_SECURITY_POLICY,

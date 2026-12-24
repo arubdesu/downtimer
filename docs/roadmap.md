@@ -13,7 +13,7 @@ Status as of 2026-11-24:
 | The three lights, the Resolutions window, Settings, re-check | built; 2208 Python tests under managed_python3 and 616 Swift tests pass, with ruff, ty, `mypy --strict` and the docs audit |
 | Open items in `design-blockage-and-todos.md` | 34 numbered items; each one's **Status** line says whether it is open, built with edges left, or waiting on a condition |
 | Signing and notarizing | `build.sh` signs with `SIGNING_IDENTITY`, `notarize.sh` submits and staples a package, and `tools/release.sh` notarizes and staples the app, its zip and its disk image and publishes them to the nightly feed. It has run only as `--dry-run`. No notarized build has been verified on a computer that never had a development build |
-| De-identification | the tracked tree is scrubbed (2026-12-24); the existing history is not, so this repository is squashed to one commit in place before it is made public (item 1) |
+| De-identification | done: the tree was scrubbed on 2026-12-24, and the repository was recreated with one commit and made public, so no earlier history exists on GitHub |
 | License | MIT, in `LICENSE`, and copied into the bundle by `build.sh`, with Thrift's Apache-2.0 LICENSE and NOTICE from `third-party/thrift/` in `Contents/Resources/third-party/thrift/` (done 2026-12-24) |
 | Setup for someone new | [getting-started.md](getting-started.md) covers one person on one personal Mac: the five tools, the disk image, the prompts and the first run. `docs/deployment.md` covers a managed deployment |
 
@@ -21,24 +21,11 @@ Status as of 2026-11-24:
 
 These are blockers. Each one, left undone, either exposes something that should not be public or leaves a new user with a failing light and no way to make sense of it.
 
-### 1. De-identify the source and the history
-
-**The tree is scrubbed (2026-12-24).** The tracked tree names nothing internal: `in_house_team_ids` defaults to empty, the pre-commit tool checker is the `GitPreCommitCheckerPath` preference with no default, and the fixtures and documents use generic placeholders. `rg -i` over the tracked files for the employer's name, its Team ID, its host names, the operator's account name and home paths, and the Cloudflare account and zone IDs returns nothing; the untracked `docs/coverage-gaps.md` and `notes/` are not published. Anecdotes measured on one managed Mac name the software generically, such as `<vendor>_turbo` for a management agent's munki item. Kept on purpose: the operator's public developer identity (`arubdesu` and Team ID `4H5SXJ6NRT`), the operator's public forks on GitHub, and the public R2 bucket `downtimer-uwotm8s`. The version is 0.1.0 in `build.sh` and `packaging/build-info.plist`. What downtimer does on a managed Mac is described generically in [work-mac.md](work-mac.md).
-
-**The step left is the repository's history,** which names the employer. Decided 2026-12-24 (operator): there is no fresh repository. This repository, `arubdesu/downtimer`, is squashed in place, in this order:
-
-1. The scrubbed tree becomes one commit on `main`.
-2. Force-push it.
-3. Ask GitHub Support to purge the cached old commits, which stay reachable by hash until then.
-4. Make the repository public.
-
-Every local branch or worktree based on the old history must be rebased onto the new commit or recreated, because it shares no history with it. GitHub's state, read on 2026-12-24: only `main`, no pull requests, issues, tags, releases or Actions runs, the wiki off and no forks, so nothing else on GitHub keeps an old commit. The operator runs these steps by hand; nothing in this repository runs them.
-
-### 2. Produce and verify one notarized release
+### 1. Produce and verify one notarized release
 
 Run `tools/release.sh` signed, which notarizes and staples the app and its disk image, or build with `SIGNING_IDENTITY`, run `munkipkg packaging` and notarize the package with `notarize.sh`; then install on a clean macOS VM that never had a development build. Verify with `docs/deployment.md` step 4. This is the only test of Gatekeeper's answer, the PPPC requirements and agent registration on a first install, because every computer that has run a development build has stale Login Items and TCC records that hide first-install failures.
 
-### 3. A setup path for someone who is not a Mac admin
+### 2. A setup path for someone who is not a Mac admin
 
 The lights need five tools, and a personal Mac usually has one of them. A missing tool fails its light closed, as rule 1 requires. The app side of a first run is built: a fresh install draws two squares and a setup triangle rather than three failing squares, the Git light is opt-in, and Settings opens on a Setup tab that says what each missing tool would unlock (decision *A setup state may take a shape other than a square*). The daemon's half, each light answering with less when a tool is missing rather than failing outright, is T1's degraded checks.
 
@@ -76,4 +63,4 @@ Ordered by what a user would notice first. Each item is already in `design-block
 
 ## How to use this document
 
-Work through *Before release* in order: de-identification comes first because everything after it is published. Remove an item from this document when it is done, and move anything that turns into a design decision into `design-blockage-and-todos.md`.
+Work through *Before release* in order. Remove an item from this document when it is done, and move anything that turns into a design decision into `design-blockage-and-todos.md`.

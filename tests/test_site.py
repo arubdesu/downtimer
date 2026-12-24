@@ -83,11 +83,16 @@ class TheDownloadIsWhatTheReleaseUploads(test_release_script.ReleaseFixture):
         self.assertEqual(buttons, newest)
 
 
+# The page's only other links: the public source and its author. Links, never loads.
+SOURCE_LINKS = {"https://github.com/arubdesu/downtimer", "https://github.com/arubdesu"}
+
+
 class ThePagesLoadNothingFromElsewhere(unittest.TestCase):
-    def test_the_splash_page_names_no_origin_but_the_download(self) -> None:
+    def test_the_splash_page_links_out_only_to_the_download_and_the_source(self) -> None:
         page = Page(os.path.join(SITE, "index.html"))
         external = [url for tag, name, url in page.urls if EXTERNAL.match(url)]
-        self.assertEqual(external, [DOWNLOAD_URL])
+        self.assertIn(DOWNLOAD_URL, external)
+        self.assertEqual(sorted(set(external) - {DOWNLOAD_URL}), sorted(SOURCE_LINKS))
 
     def test_no_page_loads_anything_from_another_origin(self) -> None:
         # A rendered guide may link out, as its source does, but loads only its own files.
