@@ -4,6 +4,9 @@ app/.build/
 # The vendored osquery bindings, cached by build.sh per pin set and interpreter so a build needs
 # PyPI only after one of those changes. Outside build/ so clearing build output keeps it.
 build-cache/
+# wrangler's cache and temporary files, written wherever it runs: the release and the page deploy
+# run from the checkout's root.
+.wrangler/
 
 # generic Apple stuffs
 .DS_Store
