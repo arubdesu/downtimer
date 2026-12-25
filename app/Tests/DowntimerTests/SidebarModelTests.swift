@@ -216,7 +216,7 @@ final class SidebarModelTests: XCTestCase {
         let reportURL = directory.appendingPathComponent("resolutions.json")
         func write(blocking: Bool) throws {
             let json = """
-            {"schema":1,"generated_utc":"2026-11-24T00:00:00Z","checked":["git-repos"],
+            {"schema":2,"generated_utc":"2026-11-24T00:00:00Z","checked":["git-repos"],
              "resolutions":[{"category":"git-repos","title":"t","detail":"","count":1,
              "command":"","command_note":"","spends_credentials":false,"privileged":false,
              "tier":1,"light":"git","blocks_light":\(blocking),"items":[]}]}

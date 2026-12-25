@@ -18,6 +18,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 import time
 import unittest
 import unittest.mock
@@ -172,6 +173,7 @@ class GitWalkConcurrency(unittest.TestCase):
         executed=False,
         remote_tip="",
         *rest,
+        **keywords,
     ):
         # `*rest` rather than naming every argument: this fake exists to time the fan-out, and
         # restating `inspect_repo`'s whole signature makes it fail whenever that grows.
@@ -210,6 +212,45 @@ class GitWalkConcurrency(unittest.TestCase):
                 light, output = silently(lambda: checks_git.check_git(config))
                 elapsed = time.perf_counter() - started
         return light, output, elapsed
+
+    def test_every_inspection_shares_one_walk_budget(self):
+        # Each walk had its own 60 seconds, so a light run with several checkouts to walk had
+        # no limit at all.
+        budgets = []
+        fake = self.fake_inspect
+
+        def inspect(*arguments, **keywords):
+            budgets.append(keywords.get("walk_budget"))
+            return fake(*arguments)
+
+        self.fake_inspect = inspect  # type: ignore[method-assign]
+        self.run_check()
+        self.assertEqual(len(budgets), len(self.NAMES))
+        self.assertIsInstance(budgets[0], checks_git.WalkBudget)
+        self.assertTrue(all(budget is budgets[0] for budget in budgets))
+
+    def test_the_shared_budget_counts_launches_across_threads(self):
+        budget = checks_git.WalkBudget(launches=1000, seconds=60.0)
+        ran = []
+
+        def fake_git(repo_path, arguments, git_path, timeout=30):
+            del repo_path, arguments, git_path, timeout
+            ran.append(1)
+            return 0, "", ""
+
+        with unittest.mock.patch.object(checks_git, "git", fake_git):
+            threads = [
+                threading.Thread(
+                    target=lambda: [budget.git("/r", ["status"], "/git") for _ in range(300)]
+                )
+                for _ in range(8)
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(len(ran), 1000)
+        self.assertTrue(budget.spent)
 
     def test_the_fakes_really_do_finish_in_the_opposite_order(self):
         # Guards the guard: if the delays stopped inverting completion order, every ordering

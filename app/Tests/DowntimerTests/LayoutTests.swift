@@ -1450,7 +1450,7 @@ enum LayoutFixtures {
                    "command":"autopkg clear-cache local.download.Slack"}]}
         """
         let json = """
-        {"schema":1,"generated_utc":"2026-12-16T00:00:00Z","resolutions":[\(row)],
+        {"schema":2,"generated_utc":"2026-12-16T00:00:00Z","resolutions":[\(row)],
          "verifications":[],"checked":[]}
         """
         // A fixture that does not decode is a broken test, not a case to handle.
@@ -1487,7 +1487,7 @@ enum LayoutFixtures {
                 items: #"{"name":"Old Intel App","path":"/Applications/Old.app","command":""}"#),
         ]
         let json = """
-        {"schema":1,"generated_utc":"2026-12-17T00:00:00Z","resolutions":[\(rows
+        {"schema":2,"generated_utc":"2026-12-17T00:00:00Z","resolutions":[\(rows
             .joined(separator: ","))],
          "verifications":[{"category":"git-repos","title":"53 repos on their default branch, \
         clean and level","count":2,"detail":"","items":[{"name":"one","path":"/r/one",\
@@ -1585,7 +1585,7 @@ enum LayoutFixtures {
         "period":"evidence","until_utc":"","state":"active"}]
         """
         let json = """
-        {"schema":1,"generated_utc":"2026-11-20T00:00:00Z","resolutions":[\((rows)
+        {"schema":2,"generated_utc":"2026-11-20T00:00:00Z","resolutions":[\((rows)
             .joined(separator: ","))],"verifications":[],"checked":[],\
         "not_compared":\(notCompared),"snoozes":\(snoozes)}
         """
@@ -1727,7 +1727,7 @@ enum LayoutFixtures {
              "removal_command":"rm -rf \(longPath)/repo-\(index)"}
             """
         }
-        return "{\"schema\":1,\"generated_utc\":\"2026-11-20T00:00:00Z\",\"repos\":["
+        return "{\"schema\":2,\"generated_utc\":\"2026-11-20T00:00:00Z\",\"repos\":["
             + repos.joined(separator: ",") + "]}"
     }()
 }

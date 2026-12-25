@@ -17,7 +17,7 @@ final class RemovalHintTests: XCTestCase {
 
     private static func report() -> ResolutionReport {
         let json = """
-        {"schema":1,"generated_utc":"2026-12-14T00:00:00Z","checked":[],"verifications":[],
+        {"schema":2,"generated_utc":"2026-12-14T00:00:00Z","checked":[],"verifications":[],
          "resolutions":[
           {"category":"cli-tools","title":"\(packerTitle)","detail":"","count":1,"command":"",
            "command_note":"","spends_credentials":false,"privileged":false,"tier":2,

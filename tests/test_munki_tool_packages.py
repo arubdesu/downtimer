@@ -9,6 +9,7 @@ and munki's index. `pkgutil` is answered by a runner that refuses anything it wa
 """
 
 import contextlib
+import copy
 import os
 import plistlib
 import shutil
@@ -157,15 +158,82 @@ class AToolMunkisPackageInstalledIsMunkis(Fixture):
         commands = [entry.get("command", "") for row in self.rows([tool]) for entry in row["items"]]
         self.assertIn("autopkg make-override Turbo.install", commands)
 
+    def test_an_owner_from_a_catalog_that_read_survives_one_that_did_not(self) -> None:
+        # `production` lists turbo's package and `testing` did not read: what production says
+        # is still known, so turbo stays munki's rather than going down the recipe path.
+        (tool,) = self.inventory(self.index({TURBO_PACKAGE}, receipt_ids_read=False))
+        self.assertEqual(tool["owner"], cli_tools.OWNER_MUNKI)
+        self.assertEqual(tool["recipe"], "")
+
     def test_an_unreadable_munki_source_changes_nothing(self) -> None:
-        for managed in (
-            self.index({TURBO_PACKAGE}, available=False),
-            self.index(set(), receipt_ids_read=False),
-            None,
-        ):
+        for managed in (self.index({TURBO_PACKAGE}, available=False), None):
             (tool,) = self.inventory(managed)
             self.assertEqual((tool["owner"], tool["recipe"]), ("", "Turbo"))
         self.assertEqual(self.spawned, [], "nothing is listed when munki's packages are unknown")
+
+    def test_an_unread_catalog_offers_no_recipe(self) -> None:
+        # munki manages items here and a catalog did not read: turbo may be one it enforces,
+        # and a recipe would hand over `autopkg make-override` and fail light 3 over it.
+        (tool,) = self.inventory(self.index(set(), receipt_ids_read=False))
+        self.assertEqual((tool["owner"], tool["recipe"], tool["installable_types"]), ("", "", []))
+        self.assertEqual(tool["recipe_note"], munki_managed.UNREAD_CATALOG_NOTE)
+        self.assertEqual(self.spawned, [], "nothing is listed when munki's packages are unknown")
+        rows = self.rows([tool])
+        self.assertNotIn("autopkg make-override", repr(rows))
+        self.assertFalse(any(row.get("blocks_light") for row in rows), rows)
+
+    def test_a_report_that_did_not_read_offers_no_recipe(self) -> None:
+        # osqueryi unusable or the report query failed: munki's index is unavailable and which
+        # packages it enforces unknown, so turbo may be munki's as much as with a catalog unread.
+        (tool,) = self.inventory(self.index(set(), available=False, receipt_ids_read=False))
+        self.assertEqual((tool["owner"], tool["recipe"]), ("", ""))
+        self.assertTrue(tool["recipe_note"].startswith("munki's report was not read ("))
+        self.assertTrue(munki_managed.withheld_for_munki(tool["recipe_note"]))
+
+    def test_a_receipt_family_does_not_restore_a_withheld_recipe(self) -> None:
+        # The receipt's package is exactly what the unread catalog would have named.
+        (tool,) = self.inventory(self.index(set(), receipt_ids_read=False))
+        tool["receipt_package"] = TURBO_PACKAGE
+        turbo = option("Turbo")
+        family: cli_tools.ReceiptFamily = {
+            "types": {"download": [turbo], "install": [turbo], "pkg": [turbo]},
+            "key": "turbo",
+            "evidence": "Turbo.download.recipe",
+        }
+        cli_tools.prefer_receipt_families([tool], {TURBO_PACKAGE: family})
+        self.assertEqual((tool["recipe"], tool["installable_types"]), ("", []))
+        self.assertEqual(tool["recipe_note"], munki_managed.UNREAD_CATALOG_NOTE)
+
+    def test_an_unread_report_is_named_by_its_reason(self) -> None:
+        managed = self.index(set(), available=False, receipt_ids_read=False)
+        managed["reason"] = "osqueryi is unusable"
+        (tool,) = self.inventory(managed)
+        self.assertIn("munki's report was not read (osqueryi is unusable)", tool["recipe_note"])
+        self.assertNotIn("catalog", tool["recipe_note"])
+        # The receipt family step recognizes this note as it does the catalog's.
+        tool["receipt_package"] = TURBO_PACKAGE
+        turbo = option("Turbo")
+        family: cli_tools.ReceiptFamily = {
+            "types": {"download": [turbo], "install": [turbo], "pkg": [turbo]},
+            "key": "turbo",
+            "evidence": "Turbo.download.recipe",
+        }
+        cli_tools.prefer_receipt_families([tool], {TURBO_PACKAGE: family})
+        self.assertEqual(tool["recipe"], "", "a receipt family restored a withheld recipe")
+
+    def test_an_alias_does_not_carry_a_recipe_onto_a_withheld_tool(self) -> None:
+        (tool,) = self.inventory(self.index(set(), receipt_ids_read=False))
+        tool["path_precedence"] = 0
+        alias = copy.deepcopy(tool)
+        alias["name"], alias["path"], alias["path_precedence"] = "turbo-two", "/x/turbo-two", 1
+        alias["recipe"], alias["recipe_note"] = "Turbo", ""
+        real = os.path.realpath(tool["path"])
+        with unittest.mock.patch.object(
+            cli_tools.os.path, "realpath", lambda path: real if "turbo" in path else path
+        ):
+            (survivor,) = cli_tools.collapse_aliases([tool, alias])
+        self.assertEqual(survivor["name"], "turbo")
+        self.assertEqual(survivor["recipe"], "", "an alias restored a withheld recipe")
 
     def test_a_tool_inside_a_bundle_munkis_catalog_declares_is_munkis(self) -> None:
         # swiftDialog's shape: the catalog declares the bundle, the tool's link is elsewhere.

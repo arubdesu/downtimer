@@ -323,14 +323,35 @@ def run_pulls(
         since = finished_at.get(item["host"])
         if since is not None and clock() - since < pause:
             sleep(pause - (clock() - since))
-        argv, environment = checks_git.hardened_command(item["pull"], git_path)
+        # `fetch.all` off and no submodule fetched: the output is cleaned against the one remote
+        # the pull asks, and another remote's or a submodule's URL may hold a token. The flag
+        # outranks `submodule.recurse=true` in the operator's config too, so a checkout set to
+        # update its submodules on every pull has them left at their old commits: run
+        # `git submodule update` there after the batch.
+        pull = item["pull"]
+        argv, environment = checks_git.hardened_command(
+            ["-c", "fetch.all=false", *pull[:1], "--no-recurse-submodules", *pull[1:]], git_path
+        )
         code, stdout, stderr = runner(
             argv, timeout=PULL_TIMEOUT_SECONDS, cwd=item["path"], extra_env=environment
         )
         finished_at[item["host"]] = clock()
         item["exit_code"] = code
-        item["output"] = (stdout + stderr).strip()[-OUTPUT_KEPT_CHARACTERS:]
-        refusal = refusal_line(stdout + "\n" + stderr) if code != 0 else ""
+        # A pull names its URL, failed or not ("From <url>"), and the URL can contain a token:
+        # neither the stored output nor the logged refusal may. The URL git used is the one an
+        # `insteadOf` rule rewrote, which can hold a token in its path, so it is replaced by the
+        # configured one first.
+        configured, effective = pull_urls(item, git_path, runner)
+        item["output"] = checks_git.without_rewritten_url(stdout + stderr, configured, effective)[
+            -OUTPUT_KEPT_CHARACTERS:
+        ]
+        refusal = (
+            checks_git.without_rewritten_url(
+                refusal_line(stdout + "\n" + stderr), configured, effective
+            )
+            if code != 0
+            else ""
+        )
         item["verdict"] = PULLED if code == 0 else REFUSED if refusal else FAILED
         dtcommon.log("batch: {}: {} (exit {})".format(item["verdict"], item["path"], code))
         if refusal:
@@ -339,6 +360,37 @@ def run_pulls(
                 left["verdict"] = LEFT
             return refusal
     return ""
+
+
+def pull_urls(item: Item, git_path: str, runner: Runner) -> Tuple[str, str]:
+    """(the configured URL, the URL git used) of the remote `item`'s pull asked, read without
+    asking it; "" for either that does not read.
+
+    The pull's own remote when it names one, else the current branch's `branch.<name>.remote`,
+    else origin, which is the remote a bare `git pull` asks.
+    """
+
+    def read(arguments: List[str]) -> str:
+        argv, environment = checks_git.hardened_command(arguments, git_path)
+        code, stdout, _ = runner(
+            argv, timeout=REMOTE_URL_TIMEOUT_SECONDS, cwd=item["path"], extra_env=environment
+        )
+        return stdout if code == 0 else ""
+
+    remote = item["pull"][2] if len(item["pull"]) > 2 else ""
+    if not remote:
+        branch = read(["symbolic-ref", "--quiet", "--short", "HEAD"]).strip()
+        if branch:
+            remote = read(["config", "--get", "branch.{}.remote".format(branch)]).strip()
+        remote = remote or "origin"
+    if remote.startswith("-"):
+        # A name from the checkout's config that reads as an option is asked nothing.
+        return "", ""
+    effective = read(["ls-remote", "--get-url", remote]).strip()
+    configured = checks_git.first_line(
+        read(["config", "--get-all", "remote.{}.url".format(remote)])
+    )
+    return configured, effective
 
 
 def refusal_line(output: str) -> str:

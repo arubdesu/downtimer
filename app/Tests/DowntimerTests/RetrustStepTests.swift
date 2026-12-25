@@ -17,7 +17,7 @@ final class RetrustStepTests: XCTestCase {
     private static func report(retrust: String? = "autopkg update-trust-info local.install.AppleGit") -> ResolutionReport {
         let extra = retrust.map { #","retrust_command":"\#($0)""# } ?? ""
         let json = """
-        {"schema":1,"generated_utc":"2026-12-22T00:00:00Z","checked":[],"verifications":[],
+        {"schema":2,"generated_utc":"2026-12-22T00:00:00Z","checked":[],"verifications":[],
          "resolutions":[
           {"category":"autopkg-overrides","title":"\(title)","detail":"","count":1,
            "command":"","command_note":"","spends_credentials":false,"privileged":false,

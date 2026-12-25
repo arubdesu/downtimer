@@ -581,9 +581,7 @@ def receipts_from_boms(
         # `/var` is really `/private/var`, and a receipt installing anywhere similar would have
         # claimed nothing while looking like it worked.
         owned = {
-            os.path.realpath(os.path.join(prefix, line.strip()))
-            for line in stdout.splitlines()
-            if line.strip()
+            os.path.realpath(os.path.join(prefix, line)) for line in stdout.splitlines() if line
         }
         for real in sorted(outstanding & owned):
             outstanding.discard(real)

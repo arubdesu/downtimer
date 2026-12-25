@@ -47,8 +47,22 @@ enum InventoryReader {
             return []
         }
         var items: [CatalogItem] = []
-        for name in names.sorted() {
+        // Finder's `.DS_Store` and other dot files are not catalogs, and munki writes none; read
+        // as one, each would be an error, which makes the daemon fall back to plistlib. Anything
+        // that is not a regular file, such as a stray folder, is skipped the same way, as
+        // `munki_managed.load_catalogs` skips it.
+        for name in names.sorted() where !name.hasPrefix(".") {
             let path = (directory as NSString).appendingPathComponent(name)
+            // `stat`, which follows a link: absent (a dangling link) is skipped, any other
+            // failed lookup, such as a link into a folder this user cannot enter, is an error,
+            // since it is not known to be a non-file; anything but a regular file is skipped.
+            var status = stat()
+            if stat(path, &status) != 0 {
+                if errno == ENOENT || errno == ENOTDIR { continue }
+                errors.append("catalog unreadable: \(name)")
+                continue
+            }
+            guard status.st_mode & S_IFMT == S_IFREG else { continue }
             guard let data = manager.contents(atPath: path) else {
                 errors.append("catalog unreadable: \(name)")
                 continue
@@ -65,12 +79,19 @@ enum InventoryReader {
                 continue
             }
             for entry in entries {
+                let item = entry["name"] as? String ?? ""
+                let (ids, malformed) = receiptIDs(in: entry)
+                if malformed > 0 {
+                    // Its valid ids are kept; the error makes the daemon read the catalogs
+                    // again, and a read with a receipt it cannot use is not complete.
+                    errors.append("catalog \(name): \(item) has \(malformed) malformed receipts")
+                }
                 items.append(
                     CatalogItem(
-                        name: entry["name"] as? String ?? "",
+                        name: item,
                         displayName: entry["display_name"] as? String ?? "",
                         declaredPaths: declaredPaths(in: entry),
-                        receiptIDs: receiptIDs(in: entry)
+                        receiptIDs: ids
                     )
                 )
             }
@@ -78,14 +99,25 @@ enum InventoryReader {
         return items
     }
 
-    /// Every non-empty `packageid` in the pkginfo's `receipts` list.
-    private static func receiptIDs(in entry: [String: Any]) -> [String] {
-        (entry["receipts"] as? [[String: Any]] ?? []).compactMap { receipt in
-            guard let packageID = receipt["packageid"] as? String, !packageID.isEmpty else {
-                return nil
+    /// Every non-empty `packageid` in the pkginfo's `receipts` list, and how many entries were
+    /// malformed: not a dictionary, or without a non-empty string `packageid`, or a `receipts`
+    /// that is not a list. Read one by one, because a cast of the whole list fails on one stray
+    /// entry and would drop every valid id beside it with no error.
+    static func receiptIDs(in entry: [String: Any]) -> (ids: [String], malformed: Int) {
+        guard let listed = entry["receipts"] else { return ([], 0) }
+        guard let receipts = listed as? [Any] else { return ([], 1) }
+        var ids: [String] = []
+        var malformed = 0
+        for receipt in receipts {
+            if let fields = receipt as? [String: Any],
+                let packageID = fields["packageid"] as? String, !packageID.isEmpty
+            {
+                ids.append(packageID)
+            } else {
+                malformed += 1
             }
-            return packageID
         }
+        return (ids, malformed)
     }
 
     /// Both delivery mechanisms a pkginfo can use to say where something lands.

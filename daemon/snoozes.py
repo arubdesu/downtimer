@@ -46,7 +46,7 @@ SNOOZES_SCHEMA = 1
 # The two documents a snooze is applied to, by the schemas their own writers stamp.
 STATUS_SCHEMA = 1
 RESOLUTIONS_FILENAME = "resolutions.json"
-RESOLUTIONS_SCHEMA = 1
+RESOLUTIONS_SCHEMA = 2
 # The periods the window offers, in hours; "evidence" has no clock and ends only when the
 # finding's evidence changes. A day is the default, the shortest choice, so a snooze taken
 # without reading the menu costs the least.

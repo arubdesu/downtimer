@@ -19,7 +19,7 @@ private enum Repos {
         let parkedKey = parked.map { list in
             ",\"parked\":[" + list.map { "{\($0)}" }.joined(separator: ",") + "]"
         } ?? ""
-        let json = "{\"schema\":1,\"generated_utc\":\"\(generated)\",\"repos\":[\(body)]"
+        let json = "{\"schema\":2,\"generated_utc\":\"\(generated)\",\"repos\":[\(body)]"
             + parkedKey + "}"
         guard case .loaded(let report) = GitRepoReport.decode(Data(json.utf8)) else {
             fatalError("fixture did not load: \(json)")
@@ -106,13 +106,18 @@ final class GitRepoDecodingTests: XCTestCase {
         XCTAssertEqual(rows.first?.state, "brand_new")
     }
 
-    func testOnlySchemaOneIsRead() {
-        let two = GitRepoReport.decode(Data("{\"schema\":2,\"repos\":[]}".utf8))
-        XCTAssertEqual(two, .unsupportedSchema(2))
+    /// Schema 1 records were written by a build whose saved `removal_command` could lose work
+    /// in a submodule or a retired git dir, so they are refused rather than offered to copy.
+    func testOnlySchemaTwoIsRead() {
+        let three = GitRepoReport.decode(Data("{\"schema\":3,\"repos\":[]}".utf8))
+        XCTAssertEqual(three, .unsupportedSchema(3))
         let none = GitRepoReport.decode(Data("{\"repos\":[]}".utf8))
         XCTAssertEqual(none, .unsupportedSchema(nil))
-        let one = GitRepoReport.decode(Data("{\"schema\":1,\"repos\":[]}".utf8))
-        guard case .loaded(let report) = one else { return XCTFail("schema 1 must load") }
+        let older = "{\"schema\":1,\"repos\":[{\"name\":\"n\",\"path\":\"/x/n\","
+            + "\"removal_command\":\"rm -rf /x/n\"}]}"
+        XCTAssertEqual(GitRepoReport.decode(Data(older.utf8)), .unsupportedSchema(1))
+        let two = GitRepoReport.decode(Data("{\"schema\":2,\"repos\":[]}".utf8))
+        guard case .loaded(let report) = two else { return XCTFail("schema 2 must load") }
         XCTAssertEqual(report.repos, [])
     }
 
@@ -120,7 +125,7 @@ final class GitRepoDecodingTests: XCTestCase {
         let cases: [GitRepoLoad] = [
             .missing, .unsupportedSchema(2), .unsupportedSchema(nil),
             GitRepoReport.decode(Data("{ not json".utf8)),
-            GitRepoReport.decode(Data("{\"schema\":1}".utf8)),
+            GitRepoReport.decode(Data("{\"schema\":2}".utf8)),
         ]
         for load in cases {
             guard let message = load.message else { return XCTFail("\(load) has no message") }
@@ -1211,7 +1216,7 @@ final class ParkRecheckTests: XCTestCase {
             """
         }
         let json = """
-        {"schema":1,"generated_utc":"2026-11-20T00:00:00Z","resolutions":[\(entries
+        {"schema":2,"generated_utc":"2026-11-20T00:00:00Z","resolutions":[\(entries
             .joined(separator: ","))]}
         """
         return try! JSONDecoder().decode(ResolutionReport.self, from: Data(json.utf8))

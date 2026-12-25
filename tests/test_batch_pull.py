@@ -9,9 +9,12 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from typing import Any, Dict, List, Optional, Tuple
@@ -20,6 +23,7 @@ import artifacts
 import batch_handover
 import dtcommon
 import dtconfig
+import recheck_scenes
 import resolution_model
 import resolutions
 
@@ -63,6 +67,8 @@ class Machine:
         # path -> what the re-check answers: a command (still open), "cleared", "unknown", "refiled"
         self.fresh: Dict[str, str] = {}
         self.urls: Dict[str, str] = {}
+        # path -> `remote.<name>.url` as configured, when an `insteadOf` rule rewrites it
+        self.configured: Dict[str, str] = {}
         # path -> (exit code, stdout, stderr) of its pull
         self.pull_answers: Dict[str, Tuple[int, str, str]] = {}
         self.events: List[Tuple[str, str]] = []
@@ -111,6 +117,14 @@ class Machine:
             raise AssertionError("ran something other than the configured git: {}".format(argv))
         if "ls-remote" in argv:
             return 0, self.urls.get(path, "https://github.com/x/y.git") + "\n", ""
+        # `pull_urls`' reads: the branch, its remote (none set: origin), the configured URL.
+        if "symbolic-ref" in argv:
+            return 0, "main\n", ""
+        if "--get" in argv:
+            return 1, "", ""
+        if "--get-all" in argv:
+            url = self.configured.get(path) or self.urls.get(path, "https://github.com/x/y.git")
+            return 0, url + "\n", ""
         if "pull" in argv:
             self.events.append(("pull", path))
             self.pull_starts.append((self.now, path))
@@ -202,8 +216,15 @@ class TheBatchTool(unittest.TestCase):
         self.machine.run = watching  # type: ignore[method-assign]
         code, output = self.machine.main(*self.paths())
         self.assertEqual(code, 0, output)
-        argv, keywords = seen[-1]
-        self.assertEqual(argv[-4:], ["pull", "--ff-only", "upstream", "HEAD"])
+        (argv, keywords), *_ = [(each, kept) for each, kept in seen if "pull" in each]
+        # The item's arguments, with no other remote and no submodule fetched.
+        self.assertEqual(
+            argv[-6:],
+            ["fetch.all=false", "pull", "--no-recurse-submodules", "--ff-only", "upstream", "HEAD"],
+        )
+        self.assertEqual(argv[argv.index("fetch.all=false") - 1], "-c")
+        # The URLs its output is cleaned against are the remote the pull named.
+        self.assertEqual(seen[-1][0][-3:], ["config", "--get-all", "remote.upstream.url"])
         self.assertEqual(keywords["cwd"], fork)
         self.assertEqual(keywords["extra_env"]["GIT_TERMINAL_PROMPT"], "0")
         self.assertIn("protocol.allow=never", argv)
@@ -307,6 +328,50 @@ class TheBatchTool(unittest.TestCase):
         self.assertEqual(code, batch_pull.EXIT_PULL_FAILED, output)
         self.assertEqual(self.machine.pulled(), [diverged, after])
 
+    def test_a_credential_in_git_output_is_never_stored_or_logged(self) -> None:
+        failed = self.select("/src/failed", pull("/src/failed"))
+        refused = self.select("/src/refused", pull("/src/refused"))
+        self.machine.pull_answers[failed] = (
+            128,
+            "",
+            "fatal: unable to access 'https://user:ghp_secret@example.invalid/x.git/': gone\n",
+        )
+        self.machine.pull_answers[refused] = (
+            128,
+            "",
+            "fatal: unable to access 'https://ghp_other@example.invalid/y.git/': "
+            "The requested URL returned error: 429\n",
+        )
+        code, output = self.machine.main(*self.paths())
+        self.assertEqual(code, batch_pull.EXIT_RATE_LIMITED, output)
+        record = json.dumps(self.machine.record())
+        for secret in ("ghp_secret", "ghp_other"):
+            self.assertNotIn(secret, record, "batch-pull.json")
+            self.assertNotIn(secret, output, "the log")
+        self.assertIn("example.invalid/x.git", record, "the output is kept, without the token")
+
+    def test_a_token_an_insteadof_rule_put_in_the_path_is_never_stored_or_logged(self) -> None:
+        # git names the URL it used, which `url.<base>.insteadOf` rewrote with a token in its
+        # path; the stored output and the refusal name the configured one instead.
+        rewritten = "https://example.invalid/oauth2/ghp_secret/o/r.git"
+        for answer in (
+            (128, "", "fatal: unable to access '{}/': gone\n".format(rewritten)),
+            (128, "", "fatal: unable to access '{}/': error: 429\n".format(rewritten)),
+            (0, "From {}\n * branch main -> FETCH_HEAD\n".format(rewritten), ""),
+        ):
+            with self.subTest(answer=answer):
+                self.machine.report.clear()
+                self.machine.fresh.clear()
+                path = self.select("/src/rewritten", pull("/src/rewritten"))
+                self.machine.urls[path] = rewritten
+                self.machine.configured[path] = "https://example.invalid/o/r.git"
+                self.machine.pull_answers[path] = answer
+                _, output = self.machine.main(*self.paths())
+                record = json.dumps(self.machine.record())
+                self.assertNotIn("ghp_secret", record, "batch-pull.json")
+                self.assertNotIn("ghp_secret", output, "the log")
+                self.assertIn("https://example.invalid/o/r.git", record)
+
     def test_each_fatal_exit_is_its_own_code_in_the_order_it_is_met(self) -> None:
         self.select("/src/one", pull("/src/one"))
         self.machine.config_error = "not JSON"
@@ -385,6 +450,93 @@ class TheBatchCommandOnAFinding(unittest.TestCase):
     def test_the_entry_point_is_the_sidecar_beside_the_daemon(self) -> None:
         self.assertEqual(batch_handover.SIDECAR_ENTRY_POINT, os.path.join(SIDECAR, "batch_pull.py"))
         self.assertTrue(os.path.isfile(batch_handover.SIDECAR_ENTRY_POINT))
+
+
+class ARealPullStoresNoRewrittenToken(unittest.TestCase):
+    """A real `git pull` through `run_pulls`: git's `From` line names the URL an `insteadOf`
+    rule rewrote, without userinfo, a trailing `/` or `.git`, so matching the URL as configured
+    or as `ls-remote --get-url` prints it misses it."""
+
+    def test_the_from_line_is_cleaned(self) -> None:
+        item = self.pulled(fetch_all=False)
+        self.assertEqual(item["exit_code"], 0, item["output"])
+        self.assertIn("From ", item["output"], "the state this test is about")
+        self.assertNotIn("ghp_secret", item["output"])
+        self.assertIn("https://example.invalid/o/r", item["output"])
+
+    def test_fetch_all_fetches_no_other_remote(self) -> None:
+        # With `fetch.all` set, the pull fetched every remote, and the output was cleaned
+        # against the pulled one's URL only: another remote's rewritten token stayed.
+        item = self.pulled(fetch_all=True)
+        self.assertNotIn("ghp_other", item["output"], item["output"])
+        self.assertEqual(item["exit_code"], 0, item["output"])
+
+    def pulled(self, fetch_all: bool) -> batch_pull.Item:
+        root = os.path.realpath(tempfile.mkdtemp(prefix="downtimer-from-line-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        git = recheck_scenes.GIT
+        environment = dict(
+            os.environ,
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_AUTHOR_NAME="F",
+            GIT_AUTHOR_EMAIL="f@example.invalid",
+            GIT_COMMITTER_NAME="F",
+            GIT_COMMITTER_EMAIL="f@example.invalid",
+        )
+
+        def run(cwd: str, *arguments: str) -> None:
+            subprocess.run(
+                [git, "-c", "commit.gpgsign=false", *arguments],
+                cwd=cwd,
+                env=environment,
+                check=True,
+                capture_output=True,
+            )
+
+        hidden = os.path.join(root, "oauth2", "ghp_secret")
+        origin = os.path.join(hidden, "o", "r.git")
+        run(root, "init", "--quiet", "--bare", "--initial-branch=main", origin)
+        seed = os.path.join(root, "seed")
+        run(root, "clone", "--quiet", origin, seed)
+        with open(os.path.join(seed, "README"), "w") as handle:
+            handle.write("one\n")
+        run(seed, "add", "README")
+        run(seed, "commit", "--quiet", "-m", "one")
+        run(seed, "push", "--quiet", "origin", "HEAD:main")
+        work = os.path.join(root, "work")
+        run(root, "clone", "--quiet", origin, work)
+        run(work, "remote", "set-url", "origin", "https://example.invalid/o/r.git")
+        run(work, "config", "url.{}/.insteadOf".format(hidden), "https://example.invalid/")
+        if fetch_all:
+            run(work, "remote", "add", "mirror", "review:o/r")
+            run(work, "config", "url.oauth2/ghp_other/.insteadOf", "review:")
+            run(work, "config", "fetch.all", "true")
+        with open(os.path.join(seed, "README"), "a") as handle:
+            handle.write("two\n")
+        run(seed, "commit", "--quiet", "-am", "two")
+        run(seed, "push", "--quiet", "origin", "HEAD:main")
+        item: batch_pull.Item = {
+            "path": work,
+            "category": "git-repos",
+            "command": pull(work),
+            "verdict": batch_pull.PLANNED,
+            "note": "",
+            "host": "example.invalid",
+            "pull": ["pull", "--ff-only"],
+            "exit_code": -1,
+            "output": "",
+        }
+        with (
+            unittest.mock.patch.dict(os.environ, environment),
+            unittest.mock.patch.object(
+                batch_pull.checks_git, "ALLOWED_PROTOCOLS", ("https", "ssh", "file")
+            ),
+        ):
+            batch_pull.run_pulls(
+                [item], git, 0.0, dtcommon.run, lambda seconds: None, time.monotonic
+            )
+        return item
 
 
 if __name__ == "__main__":

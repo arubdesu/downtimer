@@ -488,7 +488,7 @@ final class ResolutionDecodingTests: XCTestCase {
     /// set from its side, so a field renamed on one side fails on both rather than silently
     /// emptying the window — `ResolutionReport.load` swallows decode errors with `try?`.
     private let fullRow = """
-    {"schema":1,"generated_utc":"2026-08-28T00:00:00Z","resolutions":[
+    {"schema":2,"generated_utc":"2026-08-28T00:00:00Z","resolutions":[
       {"category":"unused-apps","title":"6 apps","detail":"d","count":6,
        "command":"","command_note":"n","spends_credentials":false,"privileged":false,
        "tier":3,"light":"thirdparty","items":[]}
@@ -531,7 +531,7 @@ final class ResolutionDecodingTests: XCTestCase {
     func testLoadOrdersCheapestWorkFirst() throws {
         // The window renders the array as given, so this order is the affordance.
         let json = """
-        {"schema":1,"generated_utc":"2026-08-28T00:00:00Z","resolutions":[
+        {"schema":2,"generated_utc":"2026-08-28T00:00:00Z","resolutions":[
           {"category":"c","title":"needs thought","detail":"d","count":99,"command":"",
            "command_note":"","spends_credentials":false,"privileged":false,"tier":4,"light":"git","items":[]},
           {"category":"a","title":"one command","detail":"d","count":1,"command":"",
@@ -542,6 +542,14 @@ final class ResolutionDecodingTests: XCTestCase {
         """
         let report = try JSONDecoder().decode(ResolutionReport.self, from: Data(json.utf8))
         XCTAssertEqual(report.sortedByEffort().resolutions.map(\.tier), [1, 3, 4])
+    }
+
+    /// A schema 1 report was written by a build whose removal commands could lose work, so none
+    /// of its rows, and none of their commands, is shown before the daemon writes a fresh one.
+    func testAReportFromAnOlderBuildIsNotRead() {
+        let older = fullRow.replacingOccurrences(of: "\"schema\":2", with: "\"schema\":1")
+        XCTAssertNotNil(ResolutionReport.decode(Data(fullRow.utf8)))
+        XCTAssertNil(ResolutionReport.decode(Data(older.utf8)))
     }
 
     func testAMissingRequiredFieldFailsLoudlyHere() {
@@ -1595,8 +1603,8 @@ final class SchemaTests: XCTestCase {
 
     func testAResolutionReportOfAnotherSchemaDoesNotDecode() {
         let json = #"{"schema":%d,"generated_utc":"2026-11-24T00:00:00Z","resolutions":[]}"#
-        XCTAssertNotNil(ResolutionReport.decode(Data(String(format: json, 1).utf8)))
-        XCTAssertNil(ResolutionReport.decode(Data(String(format: json, 2).utf8)))
+        XCTAssertNotNil(ResolutionReport.decode(Data(String(format: json, 2).utf8)))
+        XCTAssertNil(ResolutionReport.decode(Data(String(format: json, 3).utf8)))
     }
 
     func testAManifestOfAnotherSchemaDoesNotDecode() {

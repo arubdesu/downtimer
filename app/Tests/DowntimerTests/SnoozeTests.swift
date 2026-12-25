@@ -25,7 +25,7 @@ final class SnoozeTests: XCTestCase {
     /// second item alone is snoozed.
     static func report() -> ResolutionReport {
         let json = """
-        {"schema":1,"generated_utc":"2026-12-12T12:00:00Z","checked":[],"verifications":[],
+        {"schema":2,"generated_utc":"2026-12-12T12:00:00Z","checked":[],"verifications":[],
          "snooze_error":"","snoozes":[{"id":"a1","light":"apple","category":"dependencies",
            "title":"git is below its floor","item":"","period":"1d",
            "until_utc":"2026-12-13T12:00:00Z","state":"active"}],
@@ -165,7 +165,7 @@ final class SnoozeTests: XCTestCase {
 
     func testAnUnreadableSnoozeFileIsDecodedAsAReasonNotAsSnoozes() {
         let json = """
-        {"schema":1,"generated_utc":"2026-12-12T12:00:00Z","resolutions":[],
+        {"schema":2,"generated_utc":"2026-12-12T12:00:00Z","resolutions":[],
          "snoozes":[],"snooze_error":"could not read snoozes.json"}
         """
         let report = try! JSONDecoder().decode(ResolutionReport.self, from: Data(json.utf8))

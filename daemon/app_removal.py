@@ -33,12 +33,15 @@ app-data prompt: a walk of `~/Library/Application Support` did, for Chrome's fol
 import glob
 import os
 import plistlib
+import stat
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
+import binary_version
 import cask_hints
 import cli_removal
 import dtcommon
 import munki_managed
+import pkg_receipts
 import system_extensions
 from resolution_model import Resolution, shell_argument, shell_command
 
@@ -136,8 +139,11 @@ def attach(
     rows: Sequence[Resolution],
     munki_items: Optional[Mapping[str, Mapping[str, Any]]] = None,
     support_dir: str = "",
+    munki_unread: str = "",
 ) -> None:
     """Writes each app item's two removals. `munki_items` is {bundle path: munki's facts}.
+    `munki_unread` is why which packages munki enforces is unknown, "" when it is known: then
+    no receipt is touched (`compose`).
 
     An item whose bundle is gone, or whose `Info.plist` names no bundle id, gets the reason and
     no command, because nothing could be attributed to it.
@@ -163,7 +169,12 @@ def attach(
                 # Asked once, and only when an app on a row holds an extension.
                 sip = system_extensions.sip_state(dtcommon.run)
             removal = compose(
-                path, lookup, (munki_items or {}).get(path), hints, (held, unread, sip)
+                path,
+                lookup,
+                (munki_items or {}).get(path),
+                hints,
+                (held, unread, sip),
+                munki_unread,
             )
             entry["remove_command"], entry["remove_note"] = removal[0], removal[1]
             entry["remove_full_command"], entry["remove_full_note"] = removal[2], removal[3]
@@ -191,10 +202,26 @@ def compose(
     munki: Optional[Mapping[str, Any]] = None,
     hints: Optional[Mapping[str, Any]] = None,
     held: Optional[Tuple[Sequence[system_extensions.Extension], str, str]] = None,
+    munki_unread: str = "",
 ) -> Tuple[str, str, str, str]:
     """(default command, its note, full command, its note) for one bundle. `hints` is the stored
     `cask-hints.json`; None or {} reads as never fetched. `held` is (the system extensions the
-    app holds, why the database did not read, the SIP state), from `attach`."""
+    app holds, why the database did not read, the SIP state), from `attach`. With
+    `munki_unread`, the app may be one munki enforces under a name no read catalog matched, so
+    its receipt's files and `--forget` are left out and the note says why."""
+    if os.path.islink(path):
+        # A link to an app: its receipt, jobs and data are the app's, which stays where the link
+        # points, so only the link moves. Asked of the selected path itself, before anything is
+        # attributed through it: `same_or_within` reads the target as this bundle.
+        target = os.path.realpath(path)
+        trash = os.path.join(home(), ".Trash")
+        return (
+            mover(path, os.path.join(trash, os.path.basename(path))),
+            "{} is a link to {}, so only the link moves to the Trash; the app it points to, "
+            "its receipt and its data are not touched.".format(os.path.basename(path), target),
+            "",
+            "",
+        )
     identifier = bundle_id(path)
     if not identifier:
         reason = "Its Info.plist names no bundle id, so nothing can be attributed to it."
@@ -202,7 +229,22 @@ def compose(
     extensions, unread, sip = held or ((), "", "")
     extension_steps, extension_note = extension_part(extensions, unread, sip)
     jobs = launchd_jobs(path, identifier)
-    receipt_steps, receipt_note = receipt_part(path, lookup)
+    shared_job = job_shared_with_another_app([plist for plist, _, _ in jobs], identifier)
+    if shared_job:
+        # Its program is inside this bundle, and another app names the job too: booting it
+        # out stops that app's, and moving the bundle breaks it either way.
+        return (
+            "",
+            "Nothing is handed over: {}, and its program is inside this app, so removing "
+            "the app takes that job from the other app too.".format(shared_job),
+            "",
+            "",
+        )
+    receipt_steps, receipt_note = (
+        receipt_part(path, lookup)
+        if not munki_unread
+        else ([], "; {}, and its receipt is not touched".format(munki_unread_reason(munki_unread)))
+    )
     trash = os.path.join(home(), ".Trash")
     running = job_steps(jobs)
     bundle = [mover(path, os.path.join(trash, os.path.basename(path)))]
@@ -214,6 +256,11 @@ def compose(
     notes = []
     if extension_note:
         notes.append(extension_note)
+    munki_held = munki_receipts_held(path, munki, lookup)
+    if munki_held:
+        # Not handed over: the records' steps follow, whose receipt part is withheld the same.
+        notes.append(munki_held)
+        munki = None
     if munki and munki.get("command"):
         # munki first: its admin's removal replaces what the records compose, named as such.
         default_steps = extension_steps + [str(munki["command"])]
@@ -253,9 +300,13 @@ def compose(
 def launchd_jobs(path: str, identifier: str) -> List[Tuple[str, str, str]]:
     """[(plist, domain, helper)] for each job a record attributes to the bundle.
 
-    A job is the app's when its program is inside the bundle, or when it names this bundle id in
-    `AssociatedBundleIdentifiers` and runs a program in `/Library/PrivilegedHelperTools`, which
-    is then removed with it. `domain` is `user`, `agent` (/Library/LaunchAgents) or `daemon`.
+    A job is the app's when its program is inside the bundle, or when it names this bundle id,
+    and no other, in `AssociatedBundleIdentifiers` and runs a program in
+    `/Library/PrivilegedHelperTools`, which is then removed with it. A helper job naming another
+    app too is that app's as well, so it stays running and on disk; a job whose program is
+    inside the bundle is listed whatever it names, and `compose` hands nothing over when it
+    names another app (`job_shared_with_another_app`). `domain` is `user`, `agent`
+    (/Library/LaunchAgents) or `daemon`.
     """
     found: List[Tuple[str, str, str]] = []
     for template, domain in zip(LAUNCHD_DIRECTORIES, ("user", "agent", "daemon")):
@@ -280,9 +331,44 @@ def launchd_jobs(path: str, identifier: str) -> List[Tuple[str, str, str]]:
                 associated = [associated]
             if program and cli_removal.within(program, path):
                 found.append((plist_path, domain, ""))
-            elif identifier in associated and cli_removal.within(program, PRIVILEGED_HELPERS):
+            elif only_this_app(associated, identifier) and cli_removal.within(
+                program, PRIVILEGED_HELPERS
+            ):
                 found.append((plist_path, domain, program))
     return found
+
+
+def job_shared_with_another_app(files: Sequence[str], identifier: str) -> str:
+    """The first listed launchd plist, in a `LAUNCHD_DIRECTORIES` folder, whose
+    `AssociatedBundleIdentifiers` names anything but `identifier`, described with what it names,
+    or one that does not read; "" for none. No id at all says nothing either way."""
+    directories = {template.format(home=home()).rstrip("/") for template in LAUNCHD_DIRECTORIES}
+    for listed in files:
+        if os.path.dirname(listed) not in directories or not listed.endswith(".plist"):
+            continue
+        try:
+            with open(listed, "rb") as handle:
+                job = plistlib.load(handle)
+        except FileNotFoundError:
+            continue
+        except dtcommon.PLIST_READ_ERRORS:
+            return "{}, a launchd job that could not be read".format(listed)
+        associated = job.get("AssociatedBundleIdentifiers") if isinstance(job, dict) else None
+        if associated and not only_this_app(associated, identifier):
+            named = associated if isinstance(associated, list) else [associated]
+            return "{}, a launchd job naming {}".format(
+                listed, " and ".join(str(each) for each in named)
+            )
+    return ""
+
+
+def only_this_app(associated: Any, identifier: str) -> bool:
+    """Whether a job's `AssociatedBundleIdentifiers` names `identifier` and nothing else. An
+    entry that is not text names something unknown, so the job is not this app's alone."""
+    listed = [associated] if isinstance(associated, str) else associated
+    if not isinstance(listed, list) or not all(isinstance(each, str) for each in listed):
+        return False
+    return set(listed) == {identifier}
 
 
 def job_steps(jobs: Sequence[Tuple[str, str, str]]) -> List[str]:
@@ -357,6 +443,17 @@ def mover(source: str, destination: str) -> str:
     return shell_command(program, shell_argument(source), shell_argument(destination))
 
 
+def munki_unread_reason(note: str) -> str:
+    """`munki_managed.unread_note`'s words up to what it withholds, with that said for an app:
+    "munki's catalog was not read, so whether munki installed it is unknown"."""
+    reason = (
+        note[: -len(munki_managed.UNREAD_NOTE_ENDING)]
+        if munki_managed.withheld_for_munki(note)
+        else note + ", "
+    )
+    return reason + "so whether munki installed it is unknown"
+
+
 def receipt_part(path: str, lookup: cli_removal.ReceiptLookup) -> Tuple[List[str], str]:
     """The receipt's own files outside the bundle and `--forget`, with the note's words."""
     owners = lookup.owners_of(path)
@@ -369,10 +466,26 @@ def receipt_part(path: str, lookup: cli_removal.ReceiptLookup) -> Tuple[List[str
     package_id = owners[0]
     location = lookup.location_of(package_id)
     listed = lookup.listing(package_id, location) if location else None
-    shared = lookup.shared(package_id, listed[0] + listed[1]) if listed else None
-    if listed is None or shared is None:
+    if listed is None:
         return [], "; {}'s lists could not be read, so its receipt is kept".format(package_id)
     files, directories = listed
+    # Before any other receipt is read for shared files: a companion bundle keeps the receipt
+    # whatever that scan says, so it is named rather than a scan that failed, and costs none.
+    others = other_bundles(path, files, directories)
+    if others:
+        # Its files outside this bundle may be the other app's, and `--forget` would leave that
+        # app without the record of what installed it.
+        return [], "; {} also installed {}, so its receipt and files are kept".format(
+            package_id, " and ".join(others)
+        )
+    shared_job = job_shared_with_another_app(files, bundle_id(path))
+    if shared_job:
+        # The job steps keep a job another app shares, and the receipt's file list would
+        # remove its plist all the same.
+        return [], "; {} lists {}, so its receipt and files are kept".format(package_id, shared_job)
+    shared = lookup.shared(package_id, files + directories)
+    if shared is None:
+        return [], "; {}'s lists could not be read, so its receipt is kept".format(package_id)
     taken = set(shared)
     # A list comprehension: the receipt's files on disk outside the bundle no other lists.
     outside = [
@@ -386,6 +499,113 @@ def receipt_part(path: str, lookup: cli_removal.ReceiptLookup) -> Tuple[List[str
     return steps, ", removes the {} {} lists outside it and forgets its receipt".format(
         dtcommon.counted(len(outside), "file"), package_id
     )
+
+
+# What makes a listed directory a bundle for the receipt guard (`listed_bundles`): every
+# `pkg_receipts.BUNDLE_SUFFIXES`, plus the bundle kinds that name no primary app but stand on
+# their own after the app is gone - an Audio Unit, a driver, a system or driver extension, an
+# Automator workflow, action or service. Kept apart from BUNDLE_SUFFIXES, which decides a
+# payload's primary app and must not start reading a `.component` as one.
+GUARD_BUNDLE_SUFFIXES = pkg_receipts.BUNDLE_SUFFIXES + (
+    ".component",
+    ".driver",
+    ".systemextension",
+    ".dext",
+    ".workflow",
+    ".action",
+    ".service",
+    ".vst",
+    ".vst3",
+)
+
+
+def listed_bundles(files: Sequence[str], directories: Sequence[str]) -> List[str]:
+    """Every bundle a receipt's listed paths put on disk, by the bundle's own path, sorted.
+
+    A bundle is the first path component ending in any of `GUARD_BUNDLE_SUFFIXES`, compared
+    case-insensitively (`Viewer.APP` is an app), a listed file's own name included: a package
+    can install an app as a symlink to a folder elsewhere, and the receipt then lists the link
+    as a file. A component starting `._` never counts, so an AppleDouble `._Editor.app` is not
+    a bundle. The outermost one names it, so a helper inside an app is that app.
+    `other_bundles` then keeps only what still stands as a folder (`may_stand`), so a listed
+    plain file named like a bundle withholds nothing. Each path is read as listed and with its
+    folder resolved on disk (`os.path.realpath` of the parent, its own name kept): a listed
+    `shared-support/settings` whose folder is a link into another app names no bundle in its
+    text, and `rm` of it deletes inside that app, while a listed link into one is only a link.
+    """
+    suffixes = tuple(suffix.lower() for suffix in GUARD_BUNDLE_SUFFIXES)
+    found: Set[str] = set()
+    listed_paths = list(files) + list(directories)
+    # The folder resolved, the name kept: `rm` of a listed link deletes the link, never what it
+    # names, and a listed link named like a bundle is read by its own name above.
+    # Each folder resolved once: a receipt lists thousands of paths in far fewer folders.
+    folders: Dict[str, str] = {}
+    resolved = []
+    for each in listed_paths:
+        parent = os.path.dirname(each)
+        if parent not in folders:
+            folders[parent] = os.path.realpath(parent)
+        resolved.append(os.path.join(folders[parent], os.path.basename(each)))
+    for listed in listed_paths + resolved:
+        components = listed.split("/")
+        for position, component in enumerate(components):
+            if component.startswith("._"):
+                continue
+            if component.lower().endswith(suffixes):
+                found.add("/".join(components[: position + 1]))
+                break
+    return sorted(found)
+
+
+def other_bundles(path: str, files: Sequence[str], directories: Sequence[str]) -> List[str]:
+    """`listed_bundles` still on disk, other than `path` and anything inside it ("" excepts
+    none), sorted: one package can install two apps, or an app and a framework, plug-in or
+    extension.
+
+    "This bundle" is decided by the filesystem, not by the text: a listed `editor.app` is
+    `path`'s `Editor.app` only when the two names reach the same folder, which they do on a
+    case-insensitive volume and do not on a case-sensitive one, where they are two apps
+    (`same_or_within`).
+    """
+    # A list comprehension over the listed bundles outside this one that may be on disk.
+    return [
+        bundle
+        for bundle in listed_bundles(files, directories)
+        if not (path and same_or_within(bundle, path)) and may_stand(bundle)
+    ]
+
+
+def may_stand(bundle: str) -> bool:
+    """Whether a listed bundle is on disk or could not be ruled out: a `stat` that fails for any
+    reason but the path not being there (a folder this user cannot enter) keeps the receipt,
+    where `os.path.isdir` read it as gone. A file where the bundle should be is no bundle."""
+    try:
+        return stat.S_ISDIR(os.stat(bundle).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+
+
+def same_or_within(bundle: str, path: str) -> bool:
+    """Whether `bundle` is `path` or inside it: by text, or by `bundle` or one of its parent
+    folders being the same folder on disk as `path` (`os.path.samefile`). A path that does not
+    stat is not the same as anything."""
+    if cli_removal.within(bundle, path):
+        return True
+    try:
+        target = os.stat(path)
+    except OSError:
+        return False
+    candidate = bundle.rstrip("/")
+    while candidate and candidate != os.path.dirname(candidate):
+        try:
+            if os.path.samestat(os.stat(candidate), target):
+                return True
+        except OSError:
+            pass
+        candidate = os.path.dirname(candidate)
+    return False
 
 
 def orphan_removal(
@@ -404,6 +624,13 @@ def orphan_removal(
     if listed is None:
         return "", "its bill of materials could not be read, so nothing is handed over"
     files, directories = listed
+    standing_bundles = other_bundles("", files, directories)
+    if standing_bundles:
+        # A bundle it installed is still on disk, so the payload is not gone: its files may be
+        # that bundle's, and `--forget` would leave it with no record of what installed it.
+        return "", "it also installed {}, still on disk, so nothing is handed over".format(
+            " and ".join(standing_bundles)
+        )
     # List comprehensions: the listed files and directories still on disk outside any app
     # bundle, whose app is gone by the time this is asked.
     remaining = [
@@ -425,6 +652,12 @@ def orphan_removal(
     mine = [listed_file for listed_file in remaining if listed_file not in taken]
     if not mine:
         return cli_removal.removal_steps([], (), package_id), ""
+    # Its app is gone, so which app a job's `AssociatedBundleIdentifiers` named for it is
+    # unknown: one naming any app, or one that does not read, may be an installed app's, and
+    # booting it out, removing its plist and forgetting the receipt would take it.
+    shared_job = job_shared_with_another_app(mine, "")
+    if shared_job:
+        return "", "it lists {}, so nothing is handed over".format(shared_job)
     mine_set = set(mine)
     jobs: List[Tuple[str, str, str]] = []
     for template, domain in zip(LAUNCHD_DIRECTORIES, ("user", "agent", "daemon")):
@@ -818,6 +1051,13 @@ def human(size: int) -> str:
 
 
 def munki_removals(catalog_dir: str, report_path: str) -> Dict[str, Dict[str, str]]:
+    """`munki_removals_read`'s removals alone."""
+    return munki_removals_read(catalog_dir, report_path)[0]
+
+
+def munki_removals_read(
+    catalog_dir: str, report_path: str
+) -> Tuple[Dict[str, Dict[str, str]], str]:
     """{bundle path: {command, note}} from munki's pkginfo, first in trust order: an admin's
     `uninstall_method` is the best-tested removal there is.
 
@@ -825,13 +1065,29 @@ def munki_removals(catalog_dir: str, report_path: str) -> Dict[str, Dict[str, st
     receipts; `uninstall_script` becomes that script, run by the interpreter its first line
     names. An item in the report's `managed_installs_list` keeps its command with a note that
     munki installs it again; any other item says it can be removed in Managed Software Center
-    if it is an optional install. Unreadable catalogs give {}: no munki source, and the records
-    below answer instead.
+    if it is an optional install. Catalogs read by `munki_managed.load_catalogs`, as the
+    ownership read does: any catalog that does not read, or a folder that does not list, gives
+    {}, since the unread one may hold another pkginfo for the same app, and the records below
+    answer instead with the receipt withheld.
+
+    The second value is why, `munki_managed.UNREAD_CATALOG_NOTE`, "" when every catalog read
+    or there is no catalog folder (munki is not here, or no folder is configured): the recipe
+    map's own reading is from light 3's run, and a catalog that stopped reading since gives {}
+    here, which read alone is the same as no uninstall method, and `attach` takes the reason as
+    its `munki_unread`, so the receipt is withheld.
     """
+    if not catalog_dir:
+        return {}, ""
     try:
-        names = sorted(os.listdir(catalog_dir)) if catalog_dir else []
+        os.stat(catalog_dir)
+    except (FileNotFoundError, NotADirectoryError):
+        return {}, ""
     except OSError:
-        return {}
+        return {}, munki_managed.UNREAD_CATALOG_NOTE
+    catalogs, unread = munki_managed.load_catalogs(catalog_dir)
+    # A folder holding no catalog is unknown, as the ownership readers read zero catalogs.
+    if unread is None or unread or not catalogs:
+        return {}, munki_managed.UNREAD_CATALOG_NOTE
     report: Any = {}
     try:
         with open(report_path, "rb") as handle:
@@ -841,16 +1097,16 @@ def munki_removals(catalog_dir: str, report_path: str) -> Dict[str, Dict[str, st
     listed = report.get("managed_installs_list") if isinstance(report, dict) else None
     managed = [str(name) for name in listed or []]
     found: Dict[str, Dict[str, str]] = {}
-    for name in names:
-        catalog_path = os.path.join(catalog_dir, name)
-        try:
-            with open(catalog_path, "rb") as handle:
-                entries = plistlib.load(handle)
-        except dtcommon.PLIST_READ_ERRORS:
-            continue
-        for entry in entries if isinstance(entries, list) else []:
-            if not isinstance(entry, dict):
-                continue
+    # Every item's receipts, by name across catalogs, for munki's own sharing rule
+    # (`munki_receipts_held`).
+    item_receipts: Dict[str, Set[str]] = {}
+    for entries in catalogs:
+        for entry in entries:
+            item_receipts.setdefault(str(entry.get("name", "")), set()).update(
+                munki_package_ids(entry)
+            )
+    for entries in catalogs:
+        for entry in entries:
             command = munki_command(entry)
             if not command:
                 continue
@@ -868,9 +1124,115 @@ def munki_removals(catalog_dir: str, report_path: str) -> Dict[str, Dict[str, st
                 note += (
                     " If it is an optional install, Managed Software Center can remove it instead."
                 )
+            # The receipts removepackages would remove, one per line, for `munki_receipts_held`.
+            receipts = (
+                "\n".join(munki_package_ids(entry))
+                if entry.get("uninstall_method") == "removepackages"
+                else ""
+            )
+            # Each other item naming one of these receipts, with all its receipts:
+            # "<item>\t<id>,<id>" per line. removepackages only: munki runs an uninstall_script
+            # whatever else names a receipt.
+            own = set(munki_package_ids(entry)) if receipts else set()
+            sharers = "\n".join(
+                "{}\t{}".format(other, ",".join(sorted(theirs)))
+                for other, theirs in sorted(item_receipts.items())
+                if other != item and own and theirs & own
+            )
             for path in munki_managed.pkginfo_app_paths(entry):
-                found.setdefault(path, {"command": command, "note": note})
-    return found
+                found.setdefault(
+                    path,
+                    {"command": command, "note": note, "receipts": receipts, "sharers": sharers},
+                )
+    return found, ""
+
+
+def munki_receipts_held(
+    path: str, munki: Optional[Mapping[str, Any]], lookup: cli_removal.ReceiptLookup
+) -> str:
+    """Why munki's `removepackages` for `path` is not handed over, "" when it may be.
+
+    removepackages removes every file only the receipts it is given list, so each receipt it
+    names is held to what `receipt_part` holds `rm` and `--forget` to: it also installed another
+    bundle still on disk (`other_bundles`), it lists a launchd job another app names
+    (`job_shared_with_another_app`), or its lists do not read. And munki's own rule, which the
+    handed-over command bypasses: a receipt another installed munki item also names is not
+    removed (`updatecheck/analyze.py` over `catalogs.analyze_installed_pkgs`), so such an item,
+    from `munki["sharers"]`, withholds it, installed as munki reads it: every receipt of its
+    on this Mac, or one this item does not name, each there or not known to be absent. A
+    receipt is skipped only when neither its `.plist` nor its `.bom` is in the receipts folder
+    (`receipt_absent`): the receipt catalog leaves out one that does not read, which is not a
+    receipt this Mac lacks."""
+    if not munki or not munki.get("command"):
+        return ""
+    held = "munki's removepackages is not handed over: "
+    own = set(str(munki.get("receipts", "")).split("\n")) - {""}
+    for line in str(munki.get("sharers", "")).split("\n"):
+        other, _, named = line.partition("\t")
+        theirs = set(named.split(",")) - {""}
+        if not other or not theirs:
+            continue
+        # A list comprehension: its receipts on this Mac, or not known to be absent.
+        present = sorted(
+            package_id
+            for package_id in theirs
+            if lookup.location_of(package_id) or not receipt_absent(package_id)
+        )
+        # munki's `analyze_installed_pkgs`: installed with every receipt there, or with one
+        # this item does not name. A third item naming that one too, which munki counts against
+        # it, is not read, so this may withhold where munki would remove.
+        if present and (len(present) == len(theirs) or set(present) - own):
+            return held + "munki's {} also names its receipts and is installed ({}).".format(
+                other, ", ".join(present)
+            )
+    for package_id in str(munki.get("receipts", "")).split("\n"):
+        if not package_id:
+            continue
+        location = lookup.location_of(package_id)
+        if not location:
+            if receipt_absent(package_id):
+                continue
+            return held + "{}'s receipt could not be read.".format(package_id)
+        listed = lookup.listing(package_id, location)
+        if listed is None:
+            return held + "{}'s lists could not be read.".format(package_id)
+        others = other_bundles(path, *listed)
+        if others:
+            return held + "{} also installed {}, and removepackages would remove it.".format(
+                package_id, " and ".join(others)
+            )
+        shared_job = job_shared_with_another_app(listed[0], bundle_id(path))
+        if shared_job:
+            return held + "{} lists {}, and removepackages would remove it.".format(
+                package_id, shared_job
+            )
+    return ""
+
+
+def receipt_absent(package_id: str) -> bool:
+    """Whether this Mac has no receipt for `package_id`: neither `<id>.plist` nor `<id>.bom` in
+    the receipts folder, by `os.lstat` raising `FileNotFoundError`. Any other answer, a file
+    there that does not read included, and an id that is not one file name, is not absent."""
+    if not package_id or "/" in package_id or package_id in (".", ".."):
+        return False
+    for suffix in (".plist", ".bom"):
+        try:
+            os.lstat(os.path.join(binary_version.RECEIPTS_DIRECTORY, package_id + suffix))
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+        return False
+    return True
+
+
+def munki_package_ids(entry: Mapping[str, Any]) -> List[str]:
+    """The package ids a pkginfo's `receipts` name, in order."""
+    return [
+        str(receipt.get("packageid"))
+        for receipt in entry.get("receipts") or []
+        if isinstance(receipt, dict) and receipt.get("packageid")
+    ]
 
 
 def munki_command(entry: Mapping[str, Any]) -> str:
@@ -878,11 +1240,7 @@ def munki_command(entry: Mapping[str, Any]) -> str:
     method = str(entry.get("uninstall_method", ""))
     if method == "removepackages":
         # A list comprehension over the pkginfo's receipts, each quoted.
-        receipts = [
-            shell_argument(str(receipt.get("packageid")))
-            for receipt in entry.get("receipts") or []
-            if isinstance(receipt, dict) and receipt.get("packageid")
-        ]
+        receipts = [shell_argument(package_id) for package_id in munki_package_ids(entry)]
         return shell_command("sudo", MUNKI_REMOVEPACKAGES, *receipts) if receipts else ""
     script = str(entry.get("uninstall_script", ""))
     if method == "uninstall_script" and script:

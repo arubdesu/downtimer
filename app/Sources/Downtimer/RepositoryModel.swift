@@ -10,11 +10,13 @@ import Foundation
 /// default.
 struct GitRepoReport: Decodable, Equatable {
     /// The only shape this reader understands. A document stamped with any other is refused
-    /// whole rather than read under rules it was not written to.
-    static let supportedSchema = 1
+    /// whole rather than read under rules it was not written to. 2 since a record's saved
+    /// `removal_command` reads every submodule, retired git dir and worktree: one a schema 1
+    /// build saved could delete work only there, so it is not offered to copy.
+    static let supportedSchema = 2
 
     let generatedUTC: String?
-    let repos: [GitRepoRecord]
+    var repos: [GitRepoRecord]
     /// Repos `GitIgnoreRepos` parked, as name and path alone: the light did not look at them, so
     /// nothing else about them was measured. Absent from a daemon that predates the key.
     let parked: [GitRepoRecord]
@@ -117,10 +119,13 @@ struct GitRepoRecord: Decodable, Equatable {
     let statusCommand: String?
     /// What `statusCommand` shows, in words - it follows `local_work`, so the label does too.
     let statusLabel: String?
-    let removalCommand: String?
+    var removalCommand: String?
     /// The daemon's words for each part of a chained `removalCommand` and its size: the
     /// checkout's Bazel output base, the checkout, and `pre-commit gc`. Absent for one part.
-    let removalNote: String?
+    /// Replaced by why there is none when a later Re-check walk vetoes it (`SubmoduleWalkVeto`).
+    var removalNote: String?
+    /// When the Git light's submodule walk of an already-shallow reference checkout started.
+    let submoduleWalkedUTC: String?
     /// `pre-commit` and `terraform`, each when the repo has that file, as the daemon recorded
     /// it (`toolchain_scope.annotate_topics`). Absent from a daemon that predates the field,
     /// which the topic switches say rather than read as "neither".
@@ -142,6 +147,7 @@ struct GitRepoRecord: Decodable, Equatable {
         case statusLabel = "status_label"
         case removalCommand = "removal_command"
         case removalNote = "removal_note"
+        case submoduleWalkedUTC = "submodule_walked_utc"
         case topics
     }
 
@@ -167,7 +173,66 @@ struct GitRepoRecord: Decodable, Equatable {
         statusLabel = field(String.self, .statusLabel)
         removalCommand = field(String.self, .removalCommand)
         removalNote = field(String.self, .removalNote)
+        submoduleWalkedUTC = field(String.self, .submoduleWalkedUTC)
         topics = field([String].self, .topics)
+    }
+}
+
+/// A reference-clones Re-check's own submodule walks, from `submodule-walks.json` beside
+/// git-repos.json, which the Re-check never rewrites (its bytes are what every git-repos
+/// clearance is held against). A walk there that found anything, or read nothing, and started
+/// no earlier than the light's walk the record carries, withholds the record's
+/// `removal_command`: `rm -rf` deletes what that walk found. Nothing is walked here.
+enum SubmoduleWalkVeto {
+    static let filename = "submodule-walks.json"
+
+    /// Path to (when the walk started, what it said), for every walk that is not clean. A
+    /// document that does not read vetoes nothing: the record's own walk still stands, and the
+    /// daemon writes this file only to add a later walk.
+    static func vetoes(from data: Data?) -> [String: (started: Date?, found: String)] {
+        guard let data,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["schema"] as? Int == 1,
+              let walks = object["walks"] as? [String: Any]
+        else { return [:] }
+        var found: [String: (started: Date?, found: String)] = [:]
+        for (path, value) in walks {
+            let walk = value as? [String: Any] ?? [:]
+            let held = walk["submodule_local_work"]
+            if let list = held as? [Any], list.isEmpty { continue }
+            let started = (walk["walked_utc"] as? String).flatMap {
+                ISO8601DateFormatter().date(from: $0)
+            }
+            let words = (held as? [String]).map { $0.joined(separator: "; ") }
+                ?? "the submodules could not be read"
+            found[path] = (started, words)
+        }
+        return found
+    }
+
+    /// `report` with each vetoed record's removal taken away and the reason in its note. A walk
+    /// whose stamp does not parse, or a record whose own walk time does not, vetoes: which came
+    /// first cannot be told, and the walk that withholds is the safe one to believe.
+    static func applied(
+        to report: GitRepoReport, vetoes: [String: (started: Date?, found: String)]
+    ) -> GitRepoReport {
+        guard !vetoes.isEmpty else { return report }
+        var report = report
+        report.repos = report.repos.map { record in
+            guard let path = record.path, let veto = vetoes[path],
+                  let command = record.removalCommand, !command.isEmpty
+            else { return record }
+            let light = (record.submoduleWalkedUTC ?? report.generatedUTC).flatMap {
+                ISO8601DateFormatter().date(from: $0)
+            }
+            if let started = veto.started, let light, started < light { return record }
+            var withheld = record
+            withheld.removalCommand = nil
+            withheld.removalNote = "not offered: a Re-check read the submodules again since the "
+                + "Git light did and found " + veto.found
+            return withheld
+        }
+        return report
     }
 }
 
@@ -906,9 +971,11 @@ enum RepositorySort {
         case "none": return 0
         case RepositoryWording.unknown: return 1
         case "uncommitted changes": return 2
-        case "stash": return 3
-        case "unpushed commits": return 4
-        default: return 5
+        // Content or commits inside submodules, which `rm -rf` deletes with the checkout.
+        case "work in submodules": return 3
+        case "stash": return 4
+        case "unpushed commits": return 5
+        default: return 6
         }
     }
 

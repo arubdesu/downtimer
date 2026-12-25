@@ -723,14 +723,28 @@ class OnlyTheExactRefAnswers(unittest.TestCase):
             overrides: Any = (),
         ) -> Tuple[int, str, str]:
             seen.append(list(arguments))
+            if arguments[:2] in (["remote", "get-url"], ["config", "--get-all"]):
+                # `remote_note`'s two reads on a failure: no `insteadOf` rewrite here.
+                return 0, "https://me:s3cret@host/x.git\n", ""
             return code, stdout, stderr
 
         with unittest.mock.patch.object(checks_git, "git", fake_git):
             found = checks_git.query_remote_tip("/repo", GIT, "origin", "refs/heads/main")
         self.assertEqual(
-            seen,
+            seen[:1],
             [["ls-remote", "--upload-pack=git-upload-pack", "--", "origin", "refs/heads/main"]],
             "the remote follows `--`, so a hostile name is never read as an option",
+        )
+        self.assertEqual(
+            seen[1:],
+            (
+                [
+                    ["remote", "get-url", "--", "origin"],
+                    ["config", "--get-all", "remote.origin.url"],
+                ]
+                if code
+                else []
+            ),
         )
         return found
 
@@ -934,6 +948,49 @@ class ALiveTipDecidesBehind(ThrowawayRepos):
         self.assertIn(checks_git.STATUS_UNREAD_PROBLEM, record["problems"])
         self.assertNotIn("clean @ HEAD", record["description"])
         self.assertEqual(record["local_work"], checks_git.LOCAL_WORK_UNKNOWN)
+        # What git said, so the row says why rather than only that it failed.
+        self.assertIn("git said: ", record["description"])
+        self.assertIn("index", record["description"].split("git said: ", 1)[1])
+
+    def test_a_status_that_times_out_says_to_run_it_once_by_hand(self) -> None:
+        # With optional locks off, a restored tree is read in full on every run and may never
+        # finish within the timeout; one interactive status records its files again.
+        said: List[str] = []
+        with unittest.mock.patch.object(
+            checks_git, "git", lambda *a, **k: (124, "", "timed out after 30s: git status")
+        ):
+            self.assertIsNone(checks_git.tree_status("/repo", GIT, said))
+        self.assertEqual(said, [checks_git.STATUS_TIMED_OUT])
+        self.assertIn("run git status in it once", said[0])
+
+    def test_status_warnings_measured_with_whole_output_are_not_a_failed_read(self) -> None:
+        # Measured with git 2.54, exit 0 and every entry printed: a moved checkout's untracked
+        # cache, and an optional index extension this git does not know.
+        for stderr in (
+            "warning: untracked cache is disabled on this system or location\n",
+            "ignoring Zabc extension\n",
+        ):
+            with self.subTest(stderr=stderr):
+                self.assertEqual(checks_git.status_complaint(stderr), "")
+                self.assertFalse(checks_git.omitted_content(stderr))
+        for stderr, said in (
+            (
+                "warning: could not open directory 'private/': Permission denied\n",
+                "warning: could not open directory 'private/': Permission denied",
+            ),
+            (
+                "ignoring Zabc extension\nwarning: unable to access '/h/.config/git/ignore': "
+                "Permission denied\n",
+                "warning: unable to access '/h/.config/git/ignore': Permission denied",
+            ),
+            (
+                "fatal: unable to access 'https://user:ghp_secret@example.invalid/x/': no\n",
+                "fatal: unable to access '<a URL>': no",
+            ),
+        ):
+            with self.subTest(stderr=stderr):
+                self.assertEqual(checks_git.status_complaint(stderr), said)
+                self.assertTrue(checks_git.omitted_content(stderr))
 
     def test_an_unreachable_remote_is_not_asked_with_its_reason(self) -> None:
         work = self.remote_and_clone("gone")
@@ -1094,7 +1151,7 @@ class ARecipeRepoHoldingWorkIsNotClean(ThrowawayRepos):
         record = self.inspected(True)
         status = os.path.join(self.root, "status.json")
         with open(os.path.join(self.root, resolvers_git.GIT_RECORDS_FILENAME), "w") as handle:
-            json.dump({"repos": [record]}, handle)
+            json.dump({"schema": checks_git.GIT_RECORDS_SCHEMA, "repos": [record]}, handle)
         rows = [
             row
             for row in resolvers_git.resolve_git_repos(status)
@@ -1357,7 +1414,9 @@ class AReCheckAsksUnderTheSameRules(unittest.TestCase):
 
         with (
             unittest.mock.patch.object(
-                resolutions, "build_report", lambda config, status: {"resolutions": [self.row()]}
+                resolutions,
+                "build_report",
+                lambda config, status, **_: {"resolutions": [self.row()]},
             ),
             unittest.mock.patch.object(resolutions, "narrow_git_rows_measured", narrow),
         ):
@@ -1525,7 +1584,12 @@ class TheUnknownRowNeverBlocks(unittest.TestCase):
     def rows(self, records: List[Dict[str, Any]]) -> List[resolvers_git.Resolution]:
         with open(os.path.join(self.directory, "git-repos.json"), "w") as handle:
             json.dump(
-                {"schema": 1, "generated_utc": "2099-01-01T00:00:00Z", "repos": records}, handle
+                {
+                    "schema": checks_git.GIT_RECORDS_SCHEMA,
+                    "generated_utc": "2099-01-01T00:00:00Z",
+                    "repos": records,
+                },
+                handle,
             )
         return [
             row
@@ -1588,7 +1652,12 @@ class TheUnknownRowNeverBlocks(unittest.TestCase):
         )
         with open(os.path.join(self.directory, "git-repos.json"), "w") as handle:
             json.dump(
-                {"schema": 1, "generated_utc": "2099-01-01T00:00:00Z", "repos": [warned]}, handle
+                {
+                    "schema": checks_git.GIT_RECORDS_SCHEMA,
+                    "generated_utc": "2099-01-01T00:00:00Z",
+                    "repos": [warned],
+                },
+                handle,
             )
         names = [
             entry["name"]
@@ -2067,7 +2136,12 @@ class AnUncheckedRepoDrawsNoRow(unittest.TestCase):
             os.makedirs(record["path"], exist_ok=True)
         with open(os.path.join(self.directory, "git-repos.json"), "w") as handle:
             json.dump(
-                {"schema": 1, "generated_utc": "2099-01-01T00:00:00Z", "repos": records}, handle
+                {
+                    "schema": checks_git.GIT_RECORDS_SCHEMA,
+                    "generated_utc": "2099-01-01T00:00:00Z",
+                    "repos": records,
+                },
+                handle,
             )
         logged: List[str] = []
         with unittest.mock.patch.object(artifacts.dtcommon, "log", logged.append):
@@ -2341,7 +2415,7 @@ class ParkingRewritesWhatTheFindingSays(unittest.TestCase):
         directory = tempfile.mkdtemp(prefix="downtimer-narrow-blocks-")
         self.addCleanup(shutil.rmtree, directory, True)
         records = {
-            "schema": 1,
+            "schema": checks_git.GIT_RECORDS_SCHEMA,
             "repos": [
                 {"name": "alpha", "path": "/src/alpha", "problems": []},
                 {"name": "gamma", "path": "/src/gamma", "problems": []},
@@ -2364,7 +2438,7 @@ class ParkingRewritesWhatTheFindingSays(unittest.TestCase):
         directory = tempfile.mkdtemp(prefix="downtimer-narrow-unasked-")
         self.addCleanup(shutil.rmtree, directory, True)
         records = {
-            "schema": 1,
+            "schema": checks_git.GIT_RECORDS_SCHEMA,
             "repos": [{"name": "alpha", "path": "/src/alpha", "problems": ["3 behind"]}],
         }
         with open(os.path.join(directory, resolvers_git.GIT_RECORDS_FILENAME), "w") as handle:
@@ -2533,11 +2607,8 @@ class LocalWorkIsWhatDeletingWouldLose(unittest.TestCase):
         branch_commits: Optional[int] = 0,
         stash: Optional[bool] = False,
         dirty: Optional[int] = 0,
-        submodule_dirty: int = 0,
     ) -> Tuple[str, List[str]]:
-        return checks_git.local_work_summary(
-            ahead, unmerged, branch_commits, stash, dirty, submodule_dirty
-        )
+        return checks_git.local_work_summary(ahead, unmerged, branch_commits, stash, dirty)
 
     def test_commits_outrank_everything_and_the_detail_names_it_all(self) -> None:
         local_work, detail = self.summary(ahead=2, branch_commits=73, stash=True, dirty=3)
@@ -2564,11 +2635,6 @@ class LocalWorkIsWhatDeletingWouldLose(unittest.TestCase):
 
     def test_uncommitted_changes(self) -> None:
         self.assertEqual(self.summary(dirty=1)[0], "uncommitted changes")
-        self.assertEqual(
-            self.summary(submodule_dirty=1)[0],
-            "uncommitted changes",
-            "removing the checkout removes the submodule's working tree too",
-        )
 
     def test_any_unread_value_is_unknown_not_none(self) -> None:
         cases: List[Dict[str, Any]] = [
@@ -2648,12 +2714,14 @@ class TheTwoLocalReads(unittest.TestCase):
             (
                 "rev-list",
                 "--parents",
+                "--ignore-missing",
                 "--stdin",
                 "--reflog",
                 "--not",
                 "--branches",
                 "--remotes",
             ): (0, "", ""),
+            ("ls-files", "--stage", "-v", "-z"): (0, "", ""),
         }
 
         def fake_git(
@@ -2663,20 +2731,26 @@ class TheTwoLocalReads(unittest.TestCase):
             timeout: int = 30,
             stdin_text: Optional[str] = None,
         ) -> Tuple[int, str, str]:
+            # A read of the work tree compares names exactly and names it.
+            if arguments[:3] == [*checks_git.CASE_EXACT_READ, "--work-tree=" + repo_path]:
+                arguments = arguments[3:]
             return answers[tuple(arguments)]
 
         with unittest.mock.patch.object(checks_git, "git", fake_git):
             fields = checks_git.local_work_fields(directory, GIT, 0, 0, 0)
-        self.assertEqual(fields["local_work"], "none")
-        # The record has the look matched to what was found, so nothing to see is no button.
-        self.assertEqual((fields["status_label"], fields["status_command"]), ("", ""))
+        # Not walked outside the Git light, so what removing it loses is not known.
+        self.assertEqual(fields["local_work"], "unknown")
+        # The record has the look matched to what was found: unknown is looked at by hand.
+        self.assertEqual(fields["status_label"], "Look by hand")
+        # Not walked outside the Git light, so no `rm -rf` and the detail says why.
         self.assertEqual(
             fields["local_work_detail"],
             [
-                "commits and stashes inside submodules are not checked",
+                "submodules are read only by the Git light, so Remove from disk waits for it",
                 "ignored files (like .env) are not checked",
             ],
         )
+        self.assertEqual(fields["removal_command"], "")
 
 
 class WhoseCheckoutIsReadFromItsConfig(ThrowawayRepos):
@@ -2801,7 +2875,7 @@ class OneStatusReadsWhatThreeReadsDid(ThrowawayRepos):
             handle.write("y")
         tree = checks_git.tree_status(work, GIT)
         assert tree is not None
-        self.assertEqual(tree[2], (2, 0, 0), "the rename once, the untracked file, both dated")
+        self.assertEqual(tree[2], (2, 0), "the rename once, the untracked file, both dated")
 
 
 class LocalWorkAgainstRealGit(ThrowawayRepos):
@@ -3032,7 +3106,60 @@ class LocalWorkAgainstRealGit(ThrowawayRepos):
         self.run_git(linked, "checkout", "-q", "feature")
         with open(os.path.join(linked, "notes.txt"), "w") as handle:
             handle.write("mine\n")
+        # The detached commit is still in the worktree's own HEAD reflog, which removal deletes.
+        self.assertEqual(self.fields(linked)["local_work"], checks_git.LOCAL_WORK_UNPUSHED)
+        self.run_git(linked, "reflog", "expire", "--expire=all", "--all")
         self.assertEqual(self.fields(linked)["local_work"], checks_git.LOCAL_WORK_UNCOMMITTED)
+
+    def test_a_commit_only_the_worktrees_own_reflog_or_refs_reach_is_its_work(self) -> None:
+        # `git worktree remove` deletes `.git/worktrees/<name>`, its HEAD reflog and its
+        # `refs/worktree/*` with it; a detached commit HEAD has since left was then unreachable.
+        main = self.remote_and_clone("left-behind")
+        linked = os.path.join(self.root, "repos", "linked-left")
+        self.run_git(main, "worktree", "add", "-q", "--detach", linked, "origin/main")
+        self.run_git(linked, "commit", "-q", "--allow-empty", "-m", "only in the reflog")
+        self.run_git(linked, "checkout", "-q", "--detach", "origin/main")
+        record = self.fields(linked)
+        self.assertEqual(
+            (record["local_work"], record["head_only_commits"]), ("unpushed commits", 1)
+        )
+        self.run_git(linked, "commit", "-q", "--allow-empty", "-m", "kept by a worktree ref")
+        self.run_git(linked, "update-ref", "refs/worktree/keep", "HEAD")
+        self.run_git(linked, "checkout", "-q", "--detach", "origin/main")
+        self.run_git(main, "reflog", "expire", "--expire=all", "--all")
+        self.run_git(linked, "reflog", "expire", "--expire=all", "--all")
+        record = self.fields(linked)
+        self.assertEqual(
+            (record["local_work"], record["head_only_commits"]), ("unpushed commits", 1)
+        )
+
+    def test_a_commit_only_a_worktree_refs_reflog_names_is_its_work(self) -> None:
+        # With `core.logAllRefUpdates=always`, a `refs/worktree/*` ref keeps its own reflog
+        # under `.git/worktrees/<name>/logs/refs/worktree/`, which removal deletes too.
+        main = self.remote_and_clone("worktree-ref-reflog")
+        linked = os.path.join(self.root, "repos", "linked-ref-reflog")
+        self.run_git(main, "worktree", "add", "-q", "--detach", linked, "origin/main")
+        self.run_git(linked, "config", "core.logAllRefUpdates", "always")
+        self.run_git(linked, "commit", "-q", "--allow-empty", "-m", "named by a ref's reflog")
+        self.run_git(linked, "update-ref", "refs/worktree/keep", "HEAD")
+        self.run_git(linked, "checkout", "-q", "--detach", "origin/main")
+        self.run_git(linked, "update-ref", "refs/worktree/keep", "origin/main")
+        self.run_git(linked, "reflog", "expire", "--expire=all", "HEAD")
+        own = checks_git.own_git_dir(linked)
+        self.assertTrue(os.path.isfile(os.path.join(own, "logs", "refs", "worktree", "keep")))
+        record = self.fields(linked)
+        self.assertEqual(
+            (record["local_work"], record["head_only_commits"]), ("unpushed commits", 1)
+        )
+
+    def test_the_shared_refs_are_scanned_once_per_checkout(self) -> None:
+        # Scanned by each read, a clone with 40,000 loose refs and reflogs paid it twice.
+        main = self.remote_and_clone("scanned-once")
+        with unittest.mock.patch.object(
+            checks_git, "refs_unreadable", wraps=checks_git.refs_unreadable
+        ) as scan:
+            self.fields(main)
+        self.assertEqual(scan.call_count, 1)
 
     def test_a_git_file_nobody_can_resolve_offers_no_removal(self) -> None:
         # Linked worktree or ordinary checkout is unknown, and `rm -rf` is wrong for the first.
@@ -3084,7 +3211,13 @@ class TheRepositoriesCommandsSurviveAShell(unittest.TestCase):
             if name.startswith("LOCAL_WORK_") and isinstance(value, str)
         }
         self.assertEqual(set(checks_git.LOCAL_WORK_LOOKS), values)
-        self.assertEqual(set(self.EXPECTED) | {"none"}, values)
+        self.assertEqual(set(self.EXPECTED) | {"none", "work in submodules"}, values)
+
+    def test_work_in_submodules_points_at_the_detail(self) -> None:
+        # A `submodule foreach` look shows nothing for an embedded repository, a retired or
+        # deinitialized submodule, or a commit only a reflog reaches: the detail names each.
+        commands = checks_git.local_work_commands(self.PATH, "work in submodules")
+        self.assertEqual((commands["status_label"], commands["status_command"]), ("", ""))
 
     def test_each_value_maps_to_its_label_and_one_quoted_command(self) -> None:
         for local_work, (label, arguments) in self.EXPECTED.items():

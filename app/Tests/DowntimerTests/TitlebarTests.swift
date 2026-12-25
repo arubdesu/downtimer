@@ -132,7 +132,7 @@ final class TitlebarTests: XCTestCase {
     // MARK: - The window
 
     private func report(_ rows: [String]) throws -> ResolutionReport {
-        let json = #"{"schema":1,"generated_utc":"2026-12-12T00:00:00Z","resolutions":["#
+        let json = #"{"schema":2,"generated_utc":"2026-12-12T00:00:00Z","resolutions":["#
             + rows.joined(separator: ",") + #"],"verifications":[],"checked":"#
             + checkedEverything + "}"
         return try JSONDecoder().decode(ResolutionReport.self, from: Data(json.utf8))

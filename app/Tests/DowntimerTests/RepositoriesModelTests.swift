@@ -37,7 +37,7 @@ final class RepositoriesModelTests: XCTestCase {
 
     private func write(_ records: [String]) {
         let body = records.map { "{\($0)}" }.joined(separator: ",")
-        let json = "{\"schema\":1,\"generated_utc\":\"2026-11-20T00:00:00Z\",\"repos\":[\(body)]}"
+        let json = "{\"schema\":2,\"generated_utc\":\"2026-11-20T00:00:00Z\",\"repos\":[\(body)]}"
         try? Data(json.utf8).write(to: reportURL)
     }
 
@@ -88,7 +88,7 @@ final class RepositoriesModelTests: XCTestCase {
              "items":[{"name":"x","path":"\(finding.path)","command":""}]}
             """
         }
-        let json = "{\"schema\":1,\"generated_utc\":\"2026-11-20T00:00:00Z\",\"resolutions\":["
+        let json = "{\"schema\":2,\"generated_utc\":\"2026-11-20T00:00:00Z\",\"resolutions\":["
             + entries.joined(separator: ",") + "]}"
         return try! JSONDecoder().decode(ResolutionReport.self, from: Data(json.utf8))
     }
@@ -205,6 +205,18 @@ final class RepositoriesModelTests: XCTestCase {
         let sorted = model.listings.sorted(using: comparator).map(\.row.name)
         model.sort(by: [comparator])
         XCTAssertEqual(sorted, names(model))
+    }
+
+    /// `work in submodules` is something deleting the checkout loses, known, not a value the
+    /// app cannot rank: it sorts after uncommitted changes and before a stash.
+    func testWorkInSubmodulesSortsAsKnownWork() {
+        write([Self.record("alpha", local: "stash"), Self.record("beta", local: "work in submodules"),
+               Self.record("gamma", local: "uncommitted changes"),
+               Self.record("aardvark", local: "a value from a newer daemon")])
+        let model = model()
+        model.show(.list)
+        model.sort(by: [RepositoryComparator(column: .localWork)])
+        XCTAssertEqual(names(model), ["gamma", "beta", "alpha", "aardvark"])
     }
 
     // MARK: - Selection
@@ -681,6 +693,49 @@ final class RepositoriesModelTests: XCTestCase {
         XCTAssertEqual(model.copied, .removal)
         model.select(nil)
         XCTAssertNil(model.copied, "a new selection shows Copy again")
+    }
+
+    private func writeWalks(_ walks: String) {
+        let json = "{\"schema\":1,\"walks\":{\(walks)}}"
+        try? Data(json.utf8).write(to: directory.appendingPathComponent("submodule-walks.json"))
+    }
+
+    /// A reference-clones Re-check found work after the light's clean walk, and git-repos.json,
+    /// which a Re-check does not rewrite, still held `rm -rf` for the whole checkout.
+    func testARecheckWalkThatFoundWorkWithholdsRemoveFromDisk() {
+        let walked = ",\"submodule_walked_utc\":\"2026-11-19T23:00:00Z\""
+        write([Self.record("beta") + walked, Self.record("gamma") + walked])
+        writeWalks(
+            "\"/Users/me/src/beta\":{\"walked_utc\":\"2026-11-19T23:30:00Z\","
+                + "\"submodule_local_work\":[\"vendor (untracked files)\"]},"
+                + "\"/Users/me/src/gamma\":{\"walked_utc\":\"2026-11-19T22:00:00Z\","
+                + "\"submodule_local_work\":[\"vendor (untracked files)\"]}"
+        )
+        let model = model()
+        model.show(.repo(path("beta")))
+        XCTAssertNil(model.detail?.removalCommand)
+        XCTAssertTrue(
+            model.detail?.lines.contains { $0.contains("vendor (untracked files)") } ?? false,
+            "\(model.detail?.lines ?? [])"
+        )
+        model.copy(.removal)
+        XCTAssertTrue(copiedText.isEmpty)
+        // A walk older than the light's own was read again by the light, which found nothing.
+        model.show(.repo(path("gamma")))
+        XCTAssertEqual(model.detail?.removalCommand, "rm -rf /Users/me/src/gamma")
+    }
+
+    func testAVetoSavedAfterTheTabOpenedIsReadOnTheNextReload() {
+        write([Self.record("beta") + ",\"submodule_walked_utc\":\"2026-11-19T23:00:00Z\""])
+        let model = model()
+        model.show(.repo(path("beta")))
+        XCTAssertNotNil(model.detail?.removalCommand)
+        writeWalks(
+            "\"/Users/me/src/beta\":{\"walked_utc\":\"2026-11-19T23:00:00Z\","
+                + "\"submodule_local_work\":null}"
+        )
+        model.reloadIfChanged()
+        XCTAssertNil(model.detail?.removalCommand, "same second, unread: withheld")
     }
 }
 

@@ -285,6 +285,45 @@ class TheSurveyReadsEachManager(Fixture):
         self.publish(packages, readings)
         self.assertIsNone(team_managed.removal_facts(self.status_path, {})["carafe"])
 
+    def test_carafe_installed_with_munkis_report_unread_is_unknown(self) -> None:
+        # The report did not read, so no item was asked about, and that read as "no munki item
+        # calls carafe": with carafe installed, its formulae were offered `brew uninstall`.
+        with open(self.report, "wb") as handle:
+            handle.write(b"not a property list")
+        with unittest.mock.patch.object(cli_removal, "CARAFE", self.write("carafe")):
+            packages, readings = self.survey()
+        self.assertFalse(readings["munki"]["read"])
+        self.assertFalse(readings["carafe"]["read"])
+        self.assertIn("munki's report", readings["carafe"]["detail"])
+        self.publish(packages, readings)
+        self.assertIsNone(team_managed.removal_facts(self.status_path, {})["carafe"])
+
+    def test_carafe_installed_with_the_munki_exemption_off_is_unknown(self) -> None:
+        # Switched off, munki's report is never read, and an unread report listed no item, which
+        # read as "no munki item calls carafe".
+        managed = munki_managed.load_managed(
+            {"autopkg": {"usage": {"exempt_munki_managed": False}}}
+        )
+        settings = {
+            "autopkg": {"usage": {"munki_catalog_dir": os.path.join(self.root, "munki/catalogs")}}
+        }
+        with unittest.mock.patch.object(cli_removal, "CARAFE", self.write("carafe")):
+            _, readings = team_managed.survey(settings, managed, self.home, {}, [self.prefix])
+        self.assertFalse(readings["carafe"]["read"])
+        self.assertIn("switched off", readings["carafe"]["detail"])
+
+    def test_one_catalog_that_does_not_parse_leaves_carafes_list_unknown(self) -> None:
+        # The other catalog read, so the list read as complete: a formula carafe installs
+        # through the unread one was offered `brew uninstall`.
+        self.write("munki/catalogs/testing", b"not a property list")
+        self.write("munki/catalogs/.DS_Store", b"\x00\x01")
+        os.makedirs(os.path.join(self.root, "munki/catalogs/stray-folder"))
+        with unittest.mock.patch.object(cli_removal, "CARAFE", self.write("carafe")):
+            packages, readings = self.survey()
+        self.assertFalse(readings["carafe"]["read"])
+        self.assertIn("testing", readings["carafe"]["detail"])
+        self.assertNotIn("carafe", {package["manager"] for package in packages})
+
     def test_no_api_cache_makes_a_formulas_newer_version_unknown(self) -> None:
         os.remove(os.path.join(self.home, "Library/Caches/Homebrew/api/formula.jws.json"))
         packages, _ = self.survey()
