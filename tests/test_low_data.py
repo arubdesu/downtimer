@@ -18,6 +18,7 @@ import unittest
 import unittest.mock
 from typing import Any, Dict, List, Optional, Tuple, cast
 
+import artifacts
 import checks_autopkg
 import cli_tools
 import download_gate
@@ -223,6 +224,7 @@ class TheIndex(unittest.TestCase):
                 {
                     "fetched_epoch": int(time.time()) - 10 * 3600,
                     "source": recipe_index.INDEX_RAW_URL,
+                    "index_identity": artifacts.file_identity(cache_path),
                 },
                 handle,
             )

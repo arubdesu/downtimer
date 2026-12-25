@@ -1062,8 +1062,10 @@ def inventory(
             "os_bundled_at": bundled_at,
             # Executes the OS copy to read its version, which is the daemon's privilege rather
             # than a table's: decision 7. Apple's platform binary is as safe a target as exists.
+            # Through `dtcommon.run`, so it runs in a session of its own, recorded, and a timeout
+            # or a stop reaches its group, not its pid alone.
             "os_bundled_version": (
-                binary_version.version_from_flag(bundled_at) if bundled_at else ""
+                binary_version.version_from_flag(bundled_at, dtcommon.run) if bundled_at else ""
             ),
             "installable_types": [],
             "buildable_types": [],

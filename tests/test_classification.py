@@ -1409,7 +1409,14 @@ class AStaleMeasurementIsNeverPublishedOverANewerOne(unittest.TestCase):
             newer = self.blocking_row("1 repo checked out somewhere else")
 
             def measuring(
-                category, config, path, only_path="", refiled=None, measured=None, walk_budget=None
+                category,
+                config,
+                path,
+                only_path="",
+                refiled=None,
+                measured=None,
+                walked=None,
+                walk_budget=None,
             ):
                 calls.append(category)
                 if len(calls) == 1:
@@ -1445,7 +1452,14 @@ class AStaleMeasurementIsNeverPublishedOverANewerOne(unittest.TestCase):
             status_path, target = self.support(directory)
 
             def always_racing(
-                category, config, path, only_path="", refiled=None, measured=None, walk_budget=None
+                category,
+                config,
+                path,
+                only_path="",
+                refiled=None,
+                measured=None,
+                walked=None,
+                walk_budget=None,
             ):
                 artifacts.publish(
                     target,
@@ -1470,7 +1484,14 @@ class AStaleMeasurementIsNeverPublishedOverANewerOne(unittest.TestCase):
             status_path, _ = self.support(directory)
 
             def measuring(
-                category, config, path, only_path="", refiled=None, measured=None, walk_budget=None
+                category,
+                config,
+                path,
+                only_path="",
+                refiled=None,
+                measured=None,
+                walked=None,
+                walk_budget=None,
             ):
                 calls.append(category)
                 return [], "", True
@@ -3453,7 +3474,8 @@ class ADependencyNoLightConsultsCannotBlockOne(unittest.TestCase):
                 resolutions.dependencies, "resolve_path", lambda name, config: "/opt/some_tool"
             ),
         ):
-            return resolutions.resolve_dependencies({})
+            # The Git light on, so a tool it reads is measured and can block.
+            return resolutions.resolve_dependencies({"git": {"enabled": True}})
 
     def test_a_tool_only_the_daemon_needs_is_reported_and_does_not_block(self):
         rows = self.rows_for("the daemon itself")
@@ -3853,6 +3875,9 @@ class TheTwoSidesAgreeOnCategories(unittest.TestCase):
             # The categories of the managers whose packages the user can own; munki's Mine
             # leaves munki-managed, which `state_of` decides before any row is built.
             ("team_managed.py", "owned_category"): {"carafe", "workbrew", "brewfile"},
+            # A category whose artifact did not read: blocks only where a row may.
+            ("resolutions.py", "unread_category"): set(resolutions.UNREADABLE_ROW_CATEGORIES)
+            - set(categories.QUIET_CATEGORIES),
         }
         offenders = []
         sometimes_seen = set()

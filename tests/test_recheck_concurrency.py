@@ -243,9 +243,9 @@ class ALightLandingWhileTheRecheckHoldsTheLock(ConcurrencyCase):
 
         # One seam for every artifact: `publish` writes through it too, and so does the status
         # file, so patching `publish` beside it would note each report twice.
-        def watched_write(path: str, document: Any, compact: bool = False) -> str:
+        def watched_write(path: str, document: Any, *args: Any, **kwargs: Any) -> str:
             note("published " + os.path.basename(path))
-            return real_write(path, document, compact)
+            return real_write(path, document, *args, **kwargs)
 
         with scene.isolated():
             scenario.build(scene)

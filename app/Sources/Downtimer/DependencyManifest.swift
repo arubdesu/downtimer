@@ -123,6 +123,9 @@ struct DependencyTool: Decodable, Equatable {
     let signaturePinned: Bool
     let present: Bool
     let ok: Bool
+    /// False for a tool the daemon did not run because only a light that is off reads it, so
+    /// `ok` is unknown rather than failing. Optional for a manifest written before the key.
+    let measured: Bool?
     let detail: String
     let notes: String
 
@@ -139,6 +142,7 @@ struct DependencyTool: Decodable, Equatable {
         case signaturePinned = "signature_pinned"
         case present
         case ok
+        case measured
         case detail
         case notes
     }
@@ -148,4 +152,6 @@ struct DependencyTool: Decodable, Equatable {
     var minimumDisplay: String { minimumVersion.isEmpty ? "—" : minimumVersion }
     var foundDisplay: String { foundVersion.isEmpty ? "—" : foundVersion }
     var trustDisplay: String { signaturePinned ? "signature pinned" : "unsigned upstream" }
+    /// Whether the verdict was measured; a manifest without the key measured every tool.
+    var wasMeasured: Bool { measured ?? true }
 }

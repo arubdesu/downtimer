@@ -555,6 +555,8 @@
     "FAILING" : {},
     "Filter by name, where or command" : {},
     "Filter the outline" : {},
+    "Findings not refreshed; none are readable" : {},
+    "Findings not refreshed; these are from %@" : {},
     "Finish editing tool paths" : {},
     "Fixes %lld settings in place; a value a profile manages is kept." : {
       "localizations" : {
@@ -642,6 +644,7 @@
       }
     },
     "Next: the macadmins extension, to compare macOS with SOFA" : {},
+    "NOT CHECKED" : {},
     "No status yet — run a check" : {},
     "None offered for this repo." : {},
     "Nothing matches “%@”" : {},

@@ -31,6 +31,7 @@ import artifacts  # noqa: E402 - needs the sys.path line above to resolve
 import checks_apple  # noqa: E402
 import checks_autopkg  # noqa: E402
 import checks_git  # noqa: E402
+import child_usage  # noqa: E402
 import churn  # noqa: E402
 import dependencies  # noqa: E402
 import dtcommon  # noqa: E402
@@ -439,6 +440,15 @@ def run_one_check(light_key: str, config: Dict[str, Any], bootstrap: bool) -> dt
         )
 
 
+# status.json's key while resolutions.json is an earlier pass's: {"error", "report_generated_utc"}.
+# Matched by the app (`Status.reportNotRefreshed`).
+REPORT_NOT_REFRESHED_KEY = resolutions.REPORT_NOT_REFRESHED_KEY
+# The mark's error between a pass's status write and its report, and after a run stopped there.
+# That mark has `"pending": true`: the app says nothing while this process holds the state lock,
+# and says it once the lock is free, which is a run that stopped before its report.
+REPORT_PENDING_ERROR = (
+    "this pass's report was not written yet: it is being built, or the run stopped"
+)
 # Each light's label, for a light this process has no measurement of: a failed check, or one
 # switched off.
 LIGHT_LABELS = {
@@ -486,7 +496,7 @@ def publish_pass(
     # finish in either order, so the manifest is ordered by `config_loaded`: see
     # `dependencies.publish_manifest`.
     as_of = time.time() if config_loaded is None else config_loaded
-    verdicts = dependencies.measure_all(config)
+    verdicts = dependencies.measure_all(config, os.path.dirname(status_path), status_path)
     with artifacts.state_lock(status_path) as lock_error:
         if lock_error:
             # Fatal here and nowhere else: this is the write the whole run exists to make.
@@ -495,6 +505,13 @@ def publish_pass(
         lights = merge_with_previous(completed, status_path, dtconfig.lights_off(config))
         elapsed = (dtcommon.utc_now() - started).total_seconds()
         status = build_status(lights, started, elapsed)
+        # Marked in this write, whether or not an earlier pass left a mark, and cleared only once
+        # the report lands: a run stopped between the two writes, or a second write refused,
+        # would otherwise leave fresh lights beside the earlier pass's rows with nothing saying
+        # so. An earlier pass's mark is kept as it is, since it says why its report failed.
+        status[REPORT_NOT_REFRESHED_KEY] = carried_report_mark(status_path) or dict(
+            report_mark(status_path, REPORT_PENDING_ERROR), pending=True
+        )
         # Through the one atomic writer every artifact uses, so status.json gets its fsync
         # and a temp name `sweep_abandoned` can recognize after a killed run.
         write_error = artifacts.write_json_atomically(status_path, status)
@@ -504,13 +521,72 @@ def publish_pass(
         # Best effort from here on: a derived artifact that will not write costs a window row
         # or a cached figure, never a verdict.
         publish_dependency_manifest(status_path, config, verdicts, as_of)
-        resolution_error = resolutions.publish(status_path, config, verdicts)
+        resolution_error = publish_report(status_path, config, verdicts)
         if resolution_error:
             dtcommon.log("resolutions not published: " + resolution_error)
+            mark_report_not_refreshed(status_path, status, resolution_error)
+        else:
+            clear_report_mark(status_path)
         swept = artifacts.sweep_abandoned(os.path.dirname(status_path))
         if swept:
             dtcommon.log("swept {}".format(dtcommon.counted(swept, "abandoned temp file")))
     return lights, None
+
+
+def publish_report(
+    status_path: str, config: Dict[str, Any], verdicts: Dict[str, dependencies.Verdict]
+) -> str:
+    """`resolutions.publish`, with a resolver that raises contained as the checks are: an
+    exception escaping here ended the run, and the lights after it in the pass went unpublished.
+    Returns why the report was not written, "" when it was."""
+    try:
+        return resolutions.publish(status_path, config, verdicts) or ""
+    except Exception as report_error:  # noqa: BLE001 - one failed report must not end the pass
+        return "building it raised {}: {}".format(type(report_error).__name__, report_error)
+
+
+def carried_report_mark(status_path: str) -> Dict[str, Any]:
+    """The `report_not_refreshed` mark status.json has now, or {} when it has none."""
+    previous, _ = artifacts.load(status_path, resolutions.STATUS_SCHEMA)
+    mark = previous.get(REPORT_NOT_REFRESHED_KEY)
+    return dict(mark) if isinstance(mark, dict) else {}
+
+
+def clear_report_mark(status_path: str) -> None:
+    """status.json without the mark, once the report landed. Read from disk again, not this
+    pass's copy, since the report's publish may have rewritten it with snooze marks."""
+    status, load_error = artifacts.load(status_path, resolutions.STATUS_SCHEMA)
+    if load_error or REPORT_NOT_REFRESHED_KEY not in status:
+        return
+    status.pop(REPORT_NOT_REFRESHED_KEY)
+    write_error = artifacts.write_json_atomically(status_path, status)
+    if write_error:
+        # Left saying not refreshed, which is the safe way round; the next pass tries again.
+        dtcommon.log("status.json not cleared of the unrefreshed report: " + write_error)
+
+
+def report_mark(status_path: str, error: str) -> Dict[str, Any]:
+    """The `report_not_refreshed` mark: `error`, and when the report on disk now was built."""
+    report, report_error = artifacts.load(
+        os.path.join(os.path.dirname(status_path), resolutions.RESOLUTIONS_FILENAME),
+        resolutions.RESOLUTIONS_SCHEMA,
+    )
+    return {
+        "error": error,
+        # "" when there is no readable report at all, which the menu says as such.
+        "report_generated_utc": "" if report_error else str(report.get("generated_utc", "")),
+    }
+
+
+def mark_report_not_refreshed(status_path: str, status: Dict[str, Any], error: str) -> None:
+    """Say in status.json that resolutions.json is the one an earlier pass wrote, and when, so the
+    menu does not show fresh lights beside older rows as one answer. Unknown, not empty: the rows
+    on disk are left as they were. The next pass carries the key through its status write and
+    takes it off once its report lands (`clear_report_mark`)."""
+    status[REPORT_NOT_REFRESHED_KEY] = report_mark(status_path, error)
+    write_error = artifacts.write_json_atomically(status_path, status)
+    if write_error:
+        dtcommon.log("status.json not marked with the unrefreshed report: " + write_error)
 
 
 # Appended to a light that was skipped this pass. Added at most once however many passes skip
@@ -609,7 +685,8 @@ def read_previous_lights(status_path: str) -> Tuple[Dict[str, dtcommon.Light], s
     try:
         with open(status_path) as status_handle:
             previous = json.load(status_handle)
-    except (OSError, ValueError):
+    # RecursionError: nested past the decoder's depth, which is no ValueError.
+    except (OSError, ValueError, RecursionError):
         return {}, ""
     if not isinstance(previous, dict):
         return {}, ""
@@ -650,4 +727,6 @@ def build_status(lights: List[dtcommon.Light], started: Any, elapsed: float) -> 
 
 
 if __name__ == "__main__":
+    # Its children run in sessions of their own, so a stop meant for this process stops them too.
+    child_usage.stop_children_on_signals()
     sys.exit(main(sys.argv))

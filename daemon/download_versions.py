@@ -37,6 +37,7 @@ import zlib
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import binary_version
+import child_usage
 import dtcommon
 
 # The processor that ends a `--check`; a `version` output after it was never reached by one.
@@ -408,6 +409,8 @@ def version_in_flat_package(
     A second run, only when the Distribution leaves it open, reads the components' PackageInfo.
     """
     scratch = tempfile.mkdtemp(prefix="downtimer-pkg-")
+    # Held for the stop handler, which ends the process without running the `finally` below.
+    child_usage.hold_temporary(scratch)
     try:
         why = extract(path, scratch, ["Distribution", "PackageInfo"], runner)
         if why:
@@ -427,6 +430,7 @@ def version_in_flat_package(
             )
         return from_package_infos([info], package_id, bundle_id)
     finally:
+        child_usage.release_temporary(scratch)
         shutil.rmtree(scratch, ignore_errors=True)
 
 

@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from typing import Any, Dict, List, Tuple
 
+import artifacts
 import coverage_report
 import recipe_index
 
@@ -103,8 +104,10 @@ def write_support_dir(directory: str, **documents: Dict[str, Any]) -> None:
         with open(target, "w") as handle:
             json.dump(payload, handle)
         if label == "search_index":
+            # Naming the index it describes, as `recipe_index.write_sentinel` does.
+            sentinel = dict(SENTINEL, index_identity=artifacts.file_identity(target))
             with open(recipe_index.sentinel_path(target), "w") as sentinel_handle:
-                json.dump(SENTINEL, sentinel_handle)
+                json.dump(sentinel, sentinel_handle)
 
 
 def run_main(argv: List[str]) -> Tuple[int, str, str]:
@@ -240,6 +243,26 @@ class EntrypointTests(unittest.TestCase):
         # Progress and its timings belong on stderr; stdout is what gets pasted.
         self.assertNotIn("coverage report:", out)
         self.assertIn("8 app entries", err)
+
+    def index_section(self, support: str) -> str:
+        code, out, _ = run_main(["--section", "index", "--support-dir", support])
+        self.assertEqual(code, 0)
+        return paragraph_containing(out, "Measured from")
+
+    def test_the_index_is_dated_by_the_sentinel_that_names_it(self) -> None:
+        with tempfile.TemporaryDirectory() as support:
+            write_support_dir(support, git_records=GIT_RECORDS, search_index=SEARCH_INDEX)
+            self.assertIn(SENTINEL["fetched_utc"], self.index_section(support))
+
+    def test_an_index_its_sentinel_does_not_name_is_not_dated_by_it(self) -> None:
+        # Read without `recipe_index.read_sentinel`, the old sentinel dated an index that
+        # replaced the one it was written for.
+        with tempfile.TemporaryDirectory() as support:
+            write_support_dir(support, git_records=GIT_RECORDS, search_index=SEARCH_INDEX)
+            artifacts.write_json_atomically(
+                os.path.join(support, coverage_report.SEARCH_INDEX_FILENAME), SEARCH_INDEX
+            )
+            self.assertNotIn(SENTINEL["fetched_utc"], self.index_section(support))
 
     def test_one_section_reads_only_what_it_needs(self) -> None:
         with tempfile.TemporaryDirectory() as support:

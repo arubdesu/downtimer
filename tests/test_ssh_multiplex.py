@@ -15,6 +15,7 @@ import unittest.mock
 from typing import Any, Dict, List, Sequence, Set, Tuple
 
 import checks_git
+import child_usage
 import dtcommon
 import dtconfig
 import ssh_multiplex
@@ -28,6 +29,8 @@ class FakeSsh:
 
     def __init__(self) -> None:
         self.masters: Set[str] = set()
+        # A master's pid, answered by `-O check` as OpenSSH's mux.c words it.
+        self.pids: Dict[str, int] = {}
         self.calls: List[List[str]] = []
         self.lock = threading.Lock()
 
@@ -47,7 +50,10 @@ class FakeSsh:
                 live = target in self.masters
                 if operation == "exit":
                     self.masters.discard(target)
-            return (0, "", "") if live else (255, "", "Control socket connect: No such file")
+            if not live:
+                return 255, "", "Control socket connect: No such file"
+            pid = self.pids.get(target)
+            return 0, "", "Master running (pid={})\r\n".format(pid) if pid else ""
         raise AssertionError("unexpected ssh: {}".format(arguments))
 
     def operations(self, operation: str) -> List[List[str]]:
@@ -243,6 +249,32 @@ class ClosedEveryTime(SessionCase):
         self.assertEqual(len(self.ssh.operations("exit")), 1)
         self.assertEqual(self.ssh.masters, set())
         self.assertFalse(os.path.exists(made["directory"]))
+
+    def test_the_master_and_folder_are_held_for_the_stop_handler_until_closed(self) -> None:
+        # The stop handler ends the process without `close`, and the master is in a session of
+        # its own, out of every child group it stops.
+        self.ssh.pids["git@example.invalid"] = 424242
+        session = self.session()
+        session.ask("git@example.invalid:repo", False, self.ask_as_git("git@example.invalid", []))
+        self.assertEqual(child_usage._held_processes.get(424242), "ssh")
+        self.assertIn(session.directory, child_usage._temporary_paths)
+        directory = session.directory
+        session.close()
+        self.assertNotIn(424242, child_usage._held_processes)
+        self.assertNotIn(directory, child_usage._temporary_paths)
+
+    def test_a_master_gone_is_no_longer_held(self) -> None:
+        self.ssh.pids["git@example.invalid"] = 424243
+        session = self.session()
+        self.addCleanup(session.close)
+        call = self.ask_as_git("git@example.invalid", [])
+        session.ask("git@example.invalid:repo", False, call)
+        with self.ssh.lock:
+            self.ssh.masters.clear()
+            self.ssh.pids["git@example.invalid"] = 424244
+        session.ask("git@example.invalid:repo", False, lambda command: "answer")
+        self.assertNotIn(424243, child_usage._held_processes)
+        self.assertNotIn(424244, child_usage._held_processes)
 
     def test_a_crashed_runs_folder_is_removed_and_a_live_ones_kept(self) -> None:
         dead = os.path.join(self.parent, "dt.99999999.abcdefgh")

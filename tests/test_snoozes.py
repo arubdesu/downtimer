@@ -96,6 +96,19 @@ class ApplyTests(unittest.TestCase):
         self.assertTrue(docs["status"]["all_pass"])
         self.assertEqual(docs["report"]["snoozes"][0]["state"], snoozes.STATE_ACTIVE)
 
+    def test_a_snoozed_light_keeps_its_caveat_in_the_summary(self) -> None:
+        # What the light could not verify is no reason a snooze covers: a summary rewritten from
+        # the reasons alone said `snoozed: ...` and dropped it.
+        docs = documents()
+        git = light(docs["status"], "git")
+        git["caveat"] = "compared with a cached SOFA feed (verified 36h ago)"
+        git["summary"] += "; " + git["caveat"]
+        snoozes.apply(
+            docs["status"], docs["report"], [record_for(docs["report"]["resolutions"][0])], "", NOW
+        )
+        self.assertTrue(git["summary"].startswith("snoozed: "))
+        self.assertTrue(git["summary"].endswith("; " + git["caveat"]), git["summary"])
+
     def test_s1_a_light_with_another_open_reason_keeps_failing(self) -> None:
         docs = documents()
         git = light(docs["status"], "git")

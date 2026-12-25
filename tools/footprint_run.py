@@ -39,10 +39,17 @@ import datetime
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 from typing import Any, Dict, List, Optional, Sequence
+
+sys.path.insert(
+    0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "daemon")
+)
+import child_usage  # noqa: E402
+import dtcommon  # noqa: E402
 
 LIVE_SUPPORT_DIR = "~/Library/Application Support/Downtimer"
 LIVE_LOG_DIR = "~/Library/Logs/Downtimer"
@@ -60,6 +67,17 @@ HELPER = BUILT_HELPER if os.access(BUILT_HELPER, os.X_OK) else INSTALLED_HELPER
 LIGHTS = ("apple", "git", "thirdparty")
 LOG_DIRECTORY_ENV = "DOWNTIMER_LOG_DIRECTORY"
 LIGHT_TIMEOUT_SECONDS = 3600
+# How long the output of a stopped light is read for, past its own SIGKILL.
+POST_STOP_READ_SECONDS = 5
+# How long the support folder's copy and the helper's reading may take.
+COPY_TIMEOUT_SECONDS = 600
+HELPER_TIMEOUT_SECONDS = 30
+# How long a light has between SIGTERM and SIGKILL: the daemon's own handler needs
+# `child_usage.SIGNAL_STOP_GRACE_SECONDS` for its children's groups and up to
+# `child_usage.IN_FLIGHT_WAIT_SECONDS` for launches on other threads, plus half a second to exit.
+LIGHT_STOP_GRACE_SECONDS = (
+    child_usage.SIGNAL_STOP_GRACE_SECONDS + child_usage.IN_FLIGHT_WAIT_SECONDS + 0.5
+)
 EXIT_LIVE_TARGET = 1
 EXIT_COPY_FAILED = 2
 EXIT_SUMMARY_FAILED = 3
@@ -169,12 +187,12 @@ def copy_support(source: str, copy: str) -> str:
         return "{} already exists".format(copy)
     refusal = ""
     for flags in (["-c", "-R", "-p"], ["-R", "-p"]):
-        completed = subprocess.run(
-            [CP] + flags + [source, copy], capture_output=True, text=True, check=False
-        )
-        if completed.returncode == 0:
+        # Through `dtcommon.run`, so the copy runs in a session of its own and a stop of this
+        # runner stops it, as every child the daemon starts is.
+        code, _, stderr = dtcommon.run([CP] + flags + [source, copy], timeout=COPY_TIMEOUT_SECONDS)
+        if code == 0:
             return ""
-        refusal = completed.stderr.strip() or "cp exited {}".format(completed.returncode)
+        refusal = stderr.strip() or "cp exited {}".format(code)
         # A clone that failed partway leaves the folder, and a second `cp -R` would copy into it.
         if os.path.exists(copy):
             return "{} (a partial copy is left at {})".format(refusal, copy)
@@ -185,13 +203,12 @@ def helper_reading(helper: str) -> Dict[str, Any]:
     """The helper's `--network-path` answer, Low Power Mode included, or why there is none."""
     if not os.access(helper, os.X_OK):
         return {"error": "no helper at {}".format(helper)}
-    completed = subprocess.run(
-        [helper, "--network-path"], capture_output=True, text=True, timeout=30, check=False
-    )
+    # A timeout answers 124 with its reason, where `subprocess.run` raised past this function.
+    code, stdout, stderr = dtcommon.run([helper, "--network-path"], timeout=HELPER_TIMEOUT_SECONDS)
     try:
-        answer = json.loads(completed.stdout)
+        answer = json.loads(stdout)
     except ValueError:
-        return {"error": "exit {}: {}".format(completed.returncode, completed.stderr.strip())}
+        return {"error": "exit {}: {}".format(code, stderr.strip())}
     return answer if isinstance(answer, dict) else {"error": "not a JSON object"}
 
 
@@ -221,22 +238,64 @@ def light_command(
     return command
 
 
+def stop_light(process: "subprocess.Popen[str]") -> None:
+    """SIGTERM to the light's process group, SIGKILL past `LIGHT_STOP_GRACE_SECONDS`, then what is
+    left of its output for a bounded time.
+
+    SIGTERM first, because the daemon under `/usr/bin/time` stops the children it started in
+    sessions of their own from its handler, which a SIGKILL never runs. The reads are bounded
+    because a descendant out of the group's reach can hold the pipes open for as long as it runs.
+    """
+    signal_light(process, signal.SIGTERM)
+    try:
+        process.communicate(timeout=LIGHT_STOP_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass
+    signal_light(process, signal.SIGKILL)
+    try:
+        process.communicate(timeout=POST_STOP_READ_SECONDS)
+    except subprocess.TimeoutExpired:
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
+        # Bounded: a light a SIGKILL does not end is left unreaped, and the run goes on.
+        child_usage.reap(process)
+
+
+def signal_light(process: "subprocess.Popen[str]", signal_number: int) -> None:
+    """`signal_number` to the light's group; its pid alone where the group is not reachable."""
+    try:
+        os.killpg(process.pid, signal_number)
+    except ProcessLookupError:
+        pass
+    except OSError:
+        process.send_signal(signal_number)
+
+
 def run_light(
     light: str, copy: str, logs: str, python: str, max_parallel_checks: Optional[int] = None
 ) -> Dict[str, Any]:
     environment = dict(os.environ)
     environment[LOG_DIRECTORY_ENV] = logs
+    # In a session of its own, so the timeout stops `/usr/bin/time`, the daemon under it and
+    # every child the daemon started: a kill of the pid alone stopped `time` and left the
+    # measured light running into the next one.
+    # Recorded, so a signal stopping this runner stops the light too (`stop_lights_on_signals`).
+    process = child_usage.spawn(
+        light_command(light, copy, python, max_parallel_checks), None, environment, False, True
+    )
     try:
-        completed = subprocess.run(
-            light_command(light, copy, python, max_parallel_checks),
-            capture_output=True,
-            text=True,
-            env=environment,
-            timeout=LIGHT_TIMEOUT_SECONDS,
-            check=False,
-        )
+        stdout, stderr = process.communicate(timeout=LIGHT_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
+        stop_light(process)
         return {"light": light, "exit": None, "real": None, "error": "over an hour; stopped"}
+    except BaseException:
+        # Control-C reaches only this process, since the light runs in a session of its own.
+        stop_light(process)
+        raise
+    finally:
+        child_usage.untrack(process.pid)
+    completed = subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
     with open(os.path.join(logs, light + ".stdout.log"), "w") as handle:
         handle.write(completed.stdout)
     with open(os.path.join(logs, light + ".time.log"), "w") as handle:
@@ -412,5 +471,18 @@ def write_summary(work: str, summary: Dict[str, Any]) -> str:
     return ""
 
 
+def stop_lights_on_signals() -> None:
+    """The light runs in a session of its own, out of reach of a SIGTERM or Control-C meant for
+    this runner; `child_usage`'s handler stops it, with `LIGHT_STOP_GRACE_SECONDS` before the
+    SIGKILL, as `stop_light` gives it on a timeout. The handler reads the grace when it runs. The
+    assignment is this runner's own: the light's daemon is a process of its own that keeps the
+    default 0.5 seconds for its children, so its handler, with its wait for launches in flight,
+    ends before the runner's SIGKILL reaches it. Left at 0.5 here, the runner's SIGKILL could
+    reach the daemon first, and a grandchild that ignores SIGTERM outlived the run."""
+    child_usage.SIGNAL_STOP_GRACE_SECONDS = LIGHT_STOP_GRACE_SECONDS
+    child_usage.stop_children_on_signals()
+
+
 if __name__ == "__main__":
+    stop_lights_on_signals()
     sys.exit(main(sys.argv))

@@ -8,6 +8,9 @@ struct Status: Decodable {
     let durationSeconds: Double
     let allPass: Bool
     let lights: [Light]
+    /// Set when this pass could not write resolutions.json, so the rows the window shows are an
+    /// earlier pass's. Optional: absent whenever the report was written.
+    let reportNotRefreshed: ReportNotRefreshed?
 
     enum CodingKeys: String, CodingKey {
         case schema
@@ -15,6 +18,46 @@ struct Status: Decodable {
         case durationSeconds = "duration_seconds"
         case allPass = "all_pass"
         case lights
+        case reportNotRefreshed = "report_not_refreshed"
+    }
+}
+
+/// Why resolutions.json is older than the lights beside it, `downtimer.REPORT_NOT_REFRESHED_KEY`.
+struct ReportNotRefreshed: Decodable, Equatable {
+    let error: String
+    /// When the report on disk was written; empty when there is no readable report.
+    let reportGeneratedUTC: String
+    /// Set on the mark every pass writes before its report (`downtimer.REPORT_PENDING_ERROR`).
+    /// Optional: absent on a mark that says a report failed.
+    private let pendingRaw: Bool?
+    var pending: Bool { pendingRaw ?? false }
+
+    enum CodingKeys: String, CodingKey {
+        case error
+        case reportGeneratedUTC = "report_generated_utc"
+        case pendingRaw = "pending"
+    }
+
+    /// Whether the menu and the tooltip say it. A pending mark while the daemon holds the state
+    /// lock is a report on its way, a few seconds each pass, so nothing is said; with the lock
+    /// free it is a run that stopped before its report, and it is said.
+    func isShown(stateLockHeld: Bool) -> Bool {
+        !(pending && stateLockHeld)
+    }
+
+    /// The menu's line: the findings are not this pass's, and from when they are. A fixed,
+    /// localized sentence; the daemon's English error, which can be any length, goes to the
+    /// tooltip (`tooltipText`) and the daemon's log. `age` is the report's age as the menu words
+    /// it, which the caller computes on the main actor.
+    func menuText(age: String) -> String {
+        reportGeneratedUTC.isEmpty
+            ? localized("Findings not refreshed; none are readable")
+            : localized("Findings not refreshed; these are from \(age)")
+    }
+
+    /// The tooltip's line: the menu's, then why, in the daemon's English.
+    func tooltipText(age: String) -> String {
+        "\(menuText(age: age)): \(error)"
     }
 }
 
@@ -306,4 +349,22 @@ struct UnsupportedSchema: LocalizedError, Equatable {
     var errorDescription: String? {
         "\(file) is schema \(found), which this build of Downtimer does not read"
     }
+}
+
+/// Whether a daemon holds the state lock beside status.json (`artifacts.state_lock`), asked with
+/// a non-blocking `flock` that is let go at once. No lock file is no holder.
+enum StateLock {
+    static func isHeld(lockPath: String) -> Bool {
+        let descriptor = open(lockPath, O_RDONLY)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        if flock(descriptor, LOCK_EX | LOCK_NB) == 0 {
+            flock(descriptor, LOCK_UN)
+            return false
+        }
+        return errno == EWOULDBLOCK
+    }
+
+    /// The state lock beside the status.json the app reads.
+    static var statusLockPath: String { StatusStore.statusURL.path + ".lock" }
 }

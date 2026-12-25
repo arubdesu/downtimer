@@ -87,6 +87,7 @@ import build_caches
 import cache_prune
 import cask_hints
 import check_costs
+import child_usage
 import cli_tools
 import dependencies
 import download_gate
@@ -806,6 +807,15 @@ def check_autopkg(config: Dict[str, Any], bootstrap: bool) -> dtcommon.Light:
         mark,
         "{} walked".format(sum(1 for surveyed in cache_surveys if surveyed["walked"])),
     )
+    # autopkg's own cache, walked here and published for every report build to read: a report
+    # build runs under the state lock on every light's publish, and only this light fills it.
+    status_path = os.path.expanduser(str(config.get("status_path", "")))
+    if status_path:
+        survey_error = resolutions.publish_operator_cache_survey(config, status_path)
+        if survey_error:
+            # Report builds then show the previous walk, and past a day none.
+            dtcommon.log("operator cache survey not published: " + survey_error)
+        mark = dtcommon.log_stage("autopkg: operator cache", mark)
     # Apps autopkg has no .install for, asked of their own updater's feed. After every manager
     # has had its say, because only `no_install_recipe` and `no_recipe` entries are asked.
     # Resolved on the first app that needs them: the cache directory can come from autopkg's
@@ -1212,8 +1222,7 @@ def session_evidence(
             unscanned = ["  out-of-scope app scan: not run ({})".format(osqueryi_detail)]
     finally:
         osquery_client.close_session(session)
-        if atc_config_path and os.path.exists(atc_config_path):
-            os.unlink(atc_config_path)
+        app_usage.remove_atc_config(atc_config_path)
     return {
         "usage": usage,
         "managed": managed,
@@ -1673,8 +1682,7 @@ def open_shared_session(config: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]
         osqueryi, [extension], required, atc_config_path
     )
     if session_error or session is None:
-        if atc_config_path and os.path.exists(atc_config_path):
-            os.unlink(atc_config_path)
+        app_usage.remove_atc_config(atc_config_path)
         return None, "", "osquery session: off ({})".format(session_error)
     shared = dtcommon.counted(len(required), "table")
     return session, atc_config_path, "osquery session: on, {} shared".format(shared)
@@ -3752,6 +3760,8 @@ def run_one_check(
     """
     report_handle, report_path = tempfile.mkstemp(prefix="downtimer-report-", suffix=".plist")
     os.close(report_handle)
+    # Held for the stop handler, which ends the process without running the `finally` below.
+    child_usage.hold_temporary(report_path)
     argv = [autopkg, "run", "-q", "--check", target, "--report-plist=" + report_path]
     if cache_dir:
         argv.extend(["-k", "CACHE_DIR=" + cache_dir])
@@ -3779,6 +3789,7 @@ def run_one_check(
             return None, "autopkg exited 0 but its report was unreadable: " + unreadable[:100]
         return report, None
     finally:
+        child_usage.release_temporary(report_path)
         if os.path.exists(report_path):
             os.unlink(report_path)
 

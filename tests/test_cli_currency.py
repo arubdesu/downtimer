@@ -1153,6 +1153,21 @@ class ExaminedIsNotTheSameAsEmpty(unittest.TestCase):
             json.dump({"schema": 1, "repos": "not a list"}, handle)
         self.assertNotIn("git-repos", resolutions.checked_categories({}, self.status))
 
+    def test_an_artifact_whose_list_has_a_member_that_is_not_an_object_is_unchecked(
+        self,
+    ) -> None:
+        # `[null]` is not a scan that found nothing; read as one, it cleared the Git light on
+        # Re-check This. The same list is no `[]` to the re-check's own validation either.
+        path = os.path.join(self.directory, "git-repos.json")
+        schema = resolutions.ARTIFACT_SCHEMAS["git-repos.json"]
+        for members in ([None], [{"name": "Mint"}, "Mint"]):
+            with self.subTest(members=members):
+                self.write("git-repos.json", "repos", members)
+                self.assertNotIn("git-repos", resolutions.checked_categories({}, self.status))
+                self.assertIn("not an object", resolutions.unreadable_document(path, schema, "repos"))
+        self.write("git-repos.json", "repos", [])
+        self.assertEqual(resolutions.unreadable_document(path, schema, "repos"), "")
+
     def test_each_category_is_examined_by_the_artifact_its_resolver_reads(self) -> None:
         # reference-clones reads git-repos.json, autopkg-updates reads recipe-checks.json, and
         # mac-app-store reads the apple light's store records, not light 3's recipe map.

@@ -16,6 +16,7 @@ import unittest
 
 import categories
 import resolution_model
+import resolutions
 import resolvers_git
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "tools"))
@@ -115,9 +116,14 @@ class EveryRowHasAWalkthrough(unittest.TestCase):
                 if ast.unparse(walkthrough) != "spec['walkthrough']":
                     unreached.append("{}:{} computes its key".format(module, line))
                 continue
-            key = self.category_of(module, category)
-            if key not in categories.CATEGORY_WALKTHROUGHS:
-                unreached.append("{}:{} category {} has no default".format(module, line, key))
+            if module == "resolutions.py" and ast.unparse(category) == "unread_category":
+                # The row standing in for a category whose artifact did not read: each of them.
+                keys = list(resolutions.UNREADABLE_ROW_CATEGORIES)
+            else:
+                keys = [self.category_of(module, category)]
+            for key in keys:
+                if key not in categories.CATEGORY_WALKTHROUGHS:
+                    unreached.append("{}:{} category {} has no default".format(module, line, key))
         self.assertEqual(unreached, [])
 
     def category_of(self, module: str, category) -> str:

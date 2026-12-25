@@ -77,6 +77,15 @@ class ReadingChecksTheShape(unittest.TestCase):
         _, error = artifacts.load(self.write({"rows": []}), 1)
         self.assertIn("expected 1", error)
 
+    def test_a_document_nested_past_the_decoders_depth_is_an_error(self):
+        # json raises RecursionError, which is no ValueError: a status.json read before the
+        # first status write raised it, and the pass wrote no status at all.
+        with open(self.target, "w") as handle:
+            handle.write("[" * 200000 + "]" * 200000)
+        document, error = artifacts.load(self.target, 1)
+        self.assertEqual(document, {})
+        self.assertIn("could not read", error)
+
     def test_a_missing_file_says_so_rather_than_reading_as_empty(self):
         _, error = artifacts.load(os.path.join(self.directory, "absent.json"), 1)
         self.assertIn("no artifact", error)

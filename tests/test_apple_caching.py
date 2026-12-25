@@ -36,6 +36,8 @@ import test_light_promise
 
 # One attempt, no backoff: the retry policy is dtcommon's and is tested there, and a real one
 # would make a failure case sleep through its sets.
+# The SOFA feed URL the Software Update tests hand the check, and its cache sidecar names.
+SOFA_FEED_URL_FIXTURE = "https://sofa.example/v1/macos_data_feed.json"
 NO_RETRY: Dict[str, Any] = {
     "attempts_per_set": 1,
     "sets": 1,
@@ -160,6 +162,12 @@ class FeedCacheFreshness(unittest.TestCase):
         self.assertTrue(stale)
         self.assertIn("now configured for", reason)
 
+    def test_a_sidecar_dated_in_the_future_is_of_unknown_age(self):
+        # A clock set back read a month-ahead stamp as `verified -43200m ago`, and fetched nothing.
+        meta = {"fetched_epoch": int(time.time()) + 30 * 86400, "source": FEED_URL}
+        self.assertTrue(checks_apple.cache_is_stale(meta, FEED_URL)[0])
+        self.assertIsNone(checks_apple.cache_age_seconds(meta, FEED_URL))
+
     def test_a_sidecar_with_no_usable_timestamp_is_stale(self):
         meta = {"fetched_epoch": "yesterday", "source": FEED_URL}
         stale, _ = checks_apple.cache_is_stale(meta, FEED_URL)
@@ -182,6 +190,7 @@ class ConditionalFeedFetch(unittest.TestCase):
                     "fetched_epoch": int(time.time()) - age_seconds,
                     "source": source,
                     "etag": FEED_ETAG,
+                    "body_identity": artifacts.file_identity(self.cache_path),
                 },
                 handle,
             )
@@ -283,6 +292,21 @@ class ConditionalFeedFetch(unittest.TestCase):
         self.assertEqual(feed["XProtectPlistConfigData"]["com.apple.XProtect"], "5300")
         self.assertIn("unverified cache", state)
 
+    def test_a_failed_fetch_refuses_a_cache_past_the_limit(self):
+        # A month-old feed names no XProtect release from that month: unknown, never current.
+        self.seed_cache(age_seconds=checks_apple.STALE_FEED_LIMIT_SECONDS + 60)
+        feed, error, state, _ = self.fetch([(6, "", "could not resolve host")])
+        self.assertIsNone(feed)
+        self.assertIn("3-day limit", str(error))
+        self.assertIn("refused stale cache", state)
+
+    def test_a_failed_fetch_refuses_a_cache_of_unknown_age(self):
+        self.seed_cache(age_seconds=60)
+        os.remove(self.cache_path + checks_apple.CACHE_META_SUFFIX)
+        feed, error, _, _ = self.fetch([(6, "", "could not resolve host")])
+        self.assertIsNone(feed)
+        self.assertIn("unknown age", str(error))
+
     def test_a_failed_fetch_with_nothing_cached_is_an_error(self):
         feed, error, state, _ = self.fetch([(6, "", "could not resolve host")])
         self.assertIsNone(feed)
@@ -320,7 +344,15 @@ class XProtectStageState(unittest.TestCase):
         with open(cache_path, "w") as handle:
             handle.write(FEED_BODY)
         with open(cache_path + checks_apple.CACHE_META_SUFFIX, "w") as handle:
-            json.dump({"fetched_epoch": int(time.time()), "source": FEED_URL, "etag": ""}, handle)
+            json.dump(
+                {
+                    "fetched_epoch": int(time.time()),
+                    "source": FEED_URL,
+                    "etag": "",
+                    "body_identity": artifacts.file_identity(cache_path),
+                },
+                handle,
+            )
         fake_run, calls = scripted_run([])
         # The local halves are fixtures too: the real paths are this Mac's XProtect bundles.
         local = {}
@@ -1716,7 +1748,9 @@ class OfferedAppleUpdates(unittest.TestCase):
     def scan(self, stdout: str, code: int = 0) -> Tuple[List[str], List[Any]]:
         fake, _ = scripted_run([(code, stdout, "")])
         with unittest.mock.patch.object(checks_apple.dtcommon, "run", fake):
-            return checks_apple.check_softwareupdate(NO_RETRY, self.support, "27.0.1")
+            return checks_apple.check_softwareupdate(
+                NO_RETRY, self.support, "27.0.1", SOFA_FEED_URL_FIXTURE
+            )
 
     def publish_light(self, failures: List[Any]) -> List[Dict[str, Any]]:
         """Light 1 into status.json, as the orchestrator writes it, built from these reasons."""
@@ -1743,14 +1777,28 @@ class OfferedAppleUpdates(unittest.TestCase):
         self.assertEqual(error, "")
         return document
 
-    def cache_sofa(self, latest: str) -> None:
-        with open(os.path.join(self.support, checks_apple.SOFA_CACHE_NAME), "w") as handle:
+    def cache_sofa(self, latest: str, age_seconds: int = 0) -> None:
+        """SOFA's feed in the cache, with the sidecar saying it was fetched `age_seconds` ago."""
+        cache_path = os.path.join(self.support, checks_apple.SOFA_CACHE_NAME)
+        with open(cache_path, "w") as handle:
             json.dump(
                 {
                     "OSVersions": [
                         {"OSVersion": "Golden Gate 27", "Latest": {"ProductVersion": latest}},
                         {"OSVersion": "Tahoe 26", "Latest": {"ProductVersion": "26.7.1"}},
                     ]
+                },
+                handle,
+            )
+        with open(cache_path + checks_apple.CACHE_META_SUFFIX, "w") as handle:
+            json.dump(
+                {
+                    "schema": checks_apple.CACHE_META_SCHEMA,
+                    "fetched_epoch": int(time.time()) - age_seconds,
+                    "source": SOFA_FEED_URL_FIXTURE,
+                    "etag": "",
+                    "revalidated": False,
+                    "body_identity": artifacts.file_identity(cache_path),
                 },
                 handle,
             )
@@ -1898,6 +1946,14 @@ class OfferedAppleUpdates(unittest.TestCase):
                 self.publish_light(failures)
                 self.assertNotIn("SOFA", self.rows()[0]["detail"])
 
+    def test_a_feed_past_the_age_limit_is_not_compared(self) -> None:
+        self.cache_sofa("27.0.1", checks_apple.STALE_FEED_LIMIT_SECONDS + 3600)
+        _, failures = self.scan(LIST_HEADER + MACOS_UPDATE)
+        record = self.published()["updates"][0]
+        self.assertEqual((record["sofa_latest"], record["beyond_sofa"]), ("", False))
+        self.publish_light(failures)
+        self.assertNotIn("SOFA", self.rows()[0]["detail"])
+
     def test_a_scan_that_did_not_run_says_so_and_examined_nothing(self) -> None:
         self.scan(LIST_HEADER + MACOS_UPDATE)
         _, failures = self.scan("", 124)
@@ -1908,6 +1964,16 @@ class OfferedAppleUpdates(unittest.TestCase):
         self.publish_light(failures)
         self.assertEqual(self.rows(), [])
         self.assertNotIn("apple-updates", resolutions.checked_categories({}, self.status_path))
+
+    def test_an_updates_list_with_a_member_that_is_not_an_object_is_unchecked(self) -> None:
+        self.scan(LIST_HEADER + "No new software available.\n")
+        path = os.path.join(self.support, checks_apple.OFFERED_UPDATES_NAME)
+        document = self.published()
+        document["updates"] = [None]
+        artifacts.publish(path, checks_apple.OFFERED_UPDATES_SCHEMA, document)
+        self.assertNotIn("apple-updates", resolutions.checked_categories({}, self.status_path))
+        _, _, why = resolutions.read_offered_updates(self.status_path)
+        self.assertIn("not an object", why)
 
     def test_checked_only_while_the_scan_is_on_and_last_ran(self) -> None:
         self.assertNotIn("apple-updates", resolutions.checked_categories({}, self.status_path))

@@ -354,4 +354,31 @@ final class RecheckRunnerTests: XCTestCase {
             return value
         }
     }
+
+    /// Quitting stops a re-check still running, and what it started, as it stops a check run:
+    /// Foundation put it in a group of its own, out of reach of the app's.
+    func testQuittingStopsARunningReCheckAndItsChildren() throws {
+        let (answered, result, _) = try run("sleep 30 & echo \"child $!\"; sleep 30")
+        // Long enough for the script to have started its child and printed its pid.
+        usleep(300_000)
+        RecheckRunner.stopRunning()
+        wait(for: [answered], timeout: 10)
+        let finished = try XCTUnwrap(result())
+        XCTAssertTrue(finished.signaled)
+        XCTAssertEqual(finished.exitStatus, SIGTERM)
+        let child = try childPID(in: finished.output)
+        XCTAssertTrue(isGone(child), "child \(child) outlived the quit")
+    }
+
+    /// A re-check that ended before it was recorded is not kept: its termination handler,
+    /// which removes it, has already run.
+    func testAReCheckThatEndedBeforeItWasRecordedIsNotKept() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try process.run()
+        process.waitUntilExit()
+        let running = RecheckRunner.RunningLeaders()
+        running.insert(process)
+        XCTAssertTrue(running.all().isEmpty)
+    }
 }

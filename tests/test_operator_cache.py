@@ -4,17 +4,24 @@ Fixtures only: a cache folder per test, sized by the bytes written into it. Noth
 host's cache: the survey is handed its root, and the report is built inside a scene.
 """
 
+import contextlib
+import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import stat
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
-from typing import Sequence
+from typing import Any, Dict, Generator, List, Sequence, Set
 
 import operator_cache
+import override_download
 import recheck_scenes
 import resolutions
 
@@ -217,6 +224,22 @@ class SceneTests(unittest.TestCase):
             self.assertEqual((code, outcome["outcome"]), (0, resolutions.RECHECK_CLEARED), output)
             self.assertEqual(scene.rows(operator_cache.CATEGORY), [])
 
+    def test_a_recheck_with_no_saved_walk_marks_the_category_examined(self) -> None:
+        # The live walk is published with the rows, but `checked` kept the report's, which had
+        # no walk to read: the sidebar showed the cleared category as never looked at.
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            os.remove(os.path.join(scene.support, operator_cache.SURVEY_NAME))
+            self.assertIsNone(resolutions.publish(scene.status_path, scene.config))
+            report_path = os.path.join(scene.support, resolutions.RESOLUTIONS_FILENAME)
+            with open(report_path) as handle:
+                self.assertNotIn(operator_cache.CATEGORY, json.load(handle)["checked"])
+            shutil.rmtree(self.orphan)
+            code, outcome, output = scene.recheck(operator_cache.CATEGORY)
+            self.assertEqual((code, outcome["outcome"]), (0, resolutions.RECHECK_CLEARED), output)
+            with open(report_path) as handle:
+                self.assertIn(operator_cache.CATEGORY, json.load(handle)["checked"])
+
     def test_a_lines_recheck_answers_for_the_whole_row(self) -> None:
         second = os.path.join(self.scene.operator_cache, "com.example.pkg.Second")
         os.makedirs(second)
@@ -326,10 +349,491 @@ class SceneTests(unittest.TestCase):
     def test_examined_only_when_the_total_was_measured(self) -> None:
         with self.scene.isolated() as scene:
             report = resolutions.build_report(scene.config, scene.status_path)
+            # Light 3 has not walked it, and a report build walks nothing: unknown, not small.
+            self.assertNotIn(operator_cache.CATEGORY, report["checked"])
+            rows = [row for row in report["resolutions"] if row["category"] == "autopkg-cache"]
+            self.assertEqual([row["title_key"] for row in rows], ["autopkg-cache.not-measured"])
+            self.assertIn("has not walked it yet", rows[0]["detail"])
+            resolutions.publish_operator_cache_survey(scene.config, scene.status_path)
+            report = resolutions.build_report(scene.config, scene.status_path)
             self.assertIn(operator_cache.CATEGORY, report["checked"])
             scene.config["autopkg"]["operator_cache_threshold_gb"] = 0
             report = resolutions.build_report(scene.config, scene.status_path)
             self.assertNotIn(operator_cache.CATEGORY, report["checked"])
+
+
+# A re-check of autopkg's cache, in a process with the stop handler, sent SIGTERM as its rows are
+# being written after its walk was: argv is the daemon and tests directories and a scratch root.
+SIGTERM_MID_RECHECK = """
+import os, shutil, signal, sys, unittest.mock
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+import child_usage, operator_cache, recheck_scenes, resolutions
+root = sys.argv[3]
+scene = recheck_scenes.Scene(os.path.join(root, "scene"))
+scene.config["autopkg"]["operator_cache_threshold_gb"] = 0.001
+orphan = os.path.join(scene.operator_cache, "com.example.pkg.Orphan")
+os.makedirs(orphan)
+with open(os.path.join(orphan, "Orphan-1.pkg"), "wb") as handle:
+    handle.write(b"x" * 2_000_000)
+with (
+    unittest.mock.patch.object(operator_cache, "LISTED_FLOOR_BYTES", 1024 * 1024),
+    scene.isolated(),
+):
+    scene.publish_light_view()
+    with open(os.path.join(root, "support-path"), "w") as handle:
+        handle.write(scene.support)
+    shutil.rmtree(orphan)
+    child_usage.stop_children_on_signals()
+    real = resolutions.artifacts.publish
+
+    def signaled(path, schema, payload):
+        if os.path.basename(path) == resolutions.RESOLUTIONS_FILENAME:
+            os.kill(os.getpid(), signal.SIGTERM)
+        return real(path, schema, payload)
+
+    with unittest.mock.patch.object(resolutions.artifacts, "publish", signaled):
+        resolutions.recheck_with_evidence(
+            operator_cache.CATEGORY, scene.config, scene.status_path
+        )
+"""
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+class PublishedSurveyTests(unittest.TestCase):
+    """A report build reads light 3's walk of autopkg's cache; it never walks the cache itself."""
+
+    def setUp(self) -> None:
+        self.directory = tempfile.mkdtemp(prefix="dt-operator-cache-published-")
+        self.addCleanup(shutil.rmtree, self.directory)
+        self.scene = recheck_scenes.Scene(os.path.join(self.directory, "scene"))
+        self.scene.config["autopkg"]["operator_cache_threshold_gb"] = 0.001
+        floor = unittest.mock.patch.object(operator_cache, "LISTED_FLOOR_BYTES", MB)
+        floor.start()
+        self.addCleanup(floor.stop)
+        orphan = os.path.join(self.scene.operator_cache, "com.example.pkg.Orphan")
+        os.makedirs(orphan)
+        with open(os.path.join(orphan, "Orphan-1.pkg"), "wb") as handle:
+            handle.write(b"x" * 2_000_000)
+
+    def test_a_report_build_walks_no_cache(self) -> None:
+        with self.scene.isolated() as scene:
+            resolutions.publish_operator_cache_survey(scene.config, scene.status_path)
+
+            def refuse(path: str) -> None:
+                raise AssertionError("a report build walked {}".format(path))
+
+            with unittest.mock.patch.object(operator_cache, "entry_bytes", refuse):
+                report = resolutions.build_report(scene.config, scene.status_path)
+        rows = [row for row in report["resolutions"] if row["category"] == "autopkg-cache"]
+        self.assertEqual([row["title_key"] for row in rows], ["autopkg-cache.over-threshold"])
+
+    def test_an_unreadable_survey_is_unknown_not_small(self) -> None:
+        with self.scene.isolated() as scene:
+            path = os.path.join(scene.support, operator_cache.SURVEY_NAME)
+            with open(path, "w") as handle:
+                handle.write('{"schema": 99, "survey": {}}')
+            report = resolutions.build_report(scene.config, scene.status_path)
+        rows = [row for row in report["resolutions"] if row["category"] == "autopkg-cache"]
+        self.assertEqual([row["title_key"] for row in rows], ["autopkg-cache.not-measured"])
+        self.assertNotIn(operator_cache.CATEGORY, report["checked"])
+
+    def test_a_package_built_after_the_walk_is_still_held(self) -> None:
+        with self.scene.isolated() as scene:
+            resolutions.publish_operator_cache_survey(scene.config, scene.status_path)
+            package = os.path.join(scene.operator_cache, "com.example.pkg.Orphan", "Orphan-1.pkg")
+            found = operator_cache.reported(
+                scene.status_path, MB, lambda root: {package} if root else set()
+            )
+        self.assertEqual(found["held"], [package])
+        self.assertEqual(found["folders"][0]["held"], [package])
+
+    def survey_text(self, scene: recheck_scenes.Scene) -> str:
+        with open(os.path.join(scene.support, operator_cache.SURVEY_NAME)) as handle:
+            return handle.read()
+
+    def cache_rows(self, scene: recheck_scenes.Scene) -> Sequence[str]:
+        report = resolutions.build_report(scene.config, scene.status_path)
+        # A list comprehension of the autopkg-cache rows' keys.
+        return [
+            row["title_key"]
+            for row in report["resolutions"]
+            if row["category"] == operator_cache.CATEGORY
+        ]
+
+    def test_an_older_walk_does_not_replace_a_newer_one(self) -> None:
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            newer = self.survey_text(scene)
+            shutil.rmtree(os.path.join(scene.operator_cache, "com.example.pkg.Orphan"))
+            # Light 3's walk started before the newer file was written: its start alone is
+            # early, since the clock itself at 0 would make the newer walk one from the future.
+            real_time = resolutions.time.time
+            calls: List[float] = []
+
+            def walk_started_early() -> float:
+                calls.append(0.0)
+                return 0.0 if len(calls) == 1 else real_time()
+
+            with unittest.mock.patch.object(resolutions.time, "time", walk_started_early):
+                self.assertEqual(
+                    resolutions.publish_operator_cache_survey(scene.config, scene.status_path), ""
+                )
+            self.assertEqual(self.survey_text(scene), newer)
+
+    def test_a_walk_that_started_earlier_does_not_block_a_later_one(self) -> None:
+        # A re-check that started a minute before light 3's walk publishes while it runs: the
+        # light's later walk, which no longer finds the orphan, is the newer measurement.
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            older = json.loads(self.survey_text(scene))[operator_cache.SURVEY_KEY]
+            path = os.path.join(scene.support, operator_cache.SURVEY_NAME)
+            real_survey = resolutions.operator_cache_survey
+
+            def published_meanwhile(
+                config: Dict[str, Any], status_path: str, derive: bool = True
+            ) -> operator_cache.Survey:
+                found = real_survey(config, status_path, derive)
+                started = resolutions.time.time() - 60
+                payload = {operator_cache.SURVEY_KEY: older, "walk_started_epoch": started}
+                self.assertEqual(
+                    resolutions.artifacts.publish(path, operator_cache.SURVEY_SCHEMA, payload), ""
+                )
+                return found
+
+            shutil.rmtree(os.path.join(scene.operator_cache, "com.example.pkg.Orphan"))
+            with unittest.mock.patch.object(
+                resolutions, "operator_cache_survey", published_meanwhile
+            ):
+                self.assertEqual(
+                    resolutions.publish_operator_cache_survey(scene.config, scene.status_path), ""
+                )
+            self.assertNotIn("com.example.pkg.Orphan", self.survey_text(scene))
+
+    def test_a_refused_recheck_publishes_no_walk(self) -> None:
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            before = self.survey_text(scene)
+            shutil.rmtree(os.path.join(scene.operator_cache, "com.example.pkg.Orphan"))
+
+            @contextlib.contextmanager
+            def no_lock(status_path: str) -> Generator[str, None, None]:
+                yield "no lock"
+
+            with unittest.mock.patch.object(resolutions.artifacts, "state_lock", no_lock):
+                result = resolutions.recheck_with_evidence(
+                    operator_cache.CATEGORY, scene.config, scene.status_path
+                )
+            self.assertNotEqual(result["outcome"], resolutions.RECHECK_CLEARED)
+            self.assertEqual(self.survey_text(scene), before)
+
+    def test_a_recheck_whose_walk_did_not_publish_answers_unknown(self) -> None:
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            shutil.rmtree(os.path.join(scene.operator_cache, "com.example.pkg.Orphan"))
+            with unittest.mock.patch.object(operator_cache, "publish", lambda *_: "disk full"):
+                result = resolutions.recheck_with_evidence(
+                    operator_cache.CATEGORY, scene.config, scene.status_path
+                )
+            self.assertNotEqual(result["outcome"], resolutions.RECHECK_CLEARED)
+            self.assertIn("disk full", result["note"])
+            self.assertEqual(len(scene.rows(operator_cache.CATEGORY)), 1)
+
+    def test_a_walk_published_mid_recheck_means_measuring_again(self) -> None:
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            walks = []
+            real = resolutions.operator_cache_survey
+
+            def walk_while_light_3_publishes(
+                config: Any, status_path: str, derive: bool = True
+            ) -> Any:
+                walks.append(status_path)
+                if len(walks) == 1:
+                    resolutions.publish_operator_cache_survey(config, status_path)
+                return real(config, status_path, derive)
+
+            with unittest.mock.patch.object(
+                resolutions, "operator_cache_survey", walk_while_light_3_publishes
+            ):
+                resolutions.recheck_with_evidence(
+                    operator_cache.CATEGORY, scene.config, scene.status_path
+                )
+        # The first walk is light 3's own inside the fake, then two re-check attempts.
+        self.assertEqual(len(walks), 3)
+
+    def test_a_recheck_whose_rows_did_not_write_puts_the_walk_back(self) -> None:
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            before = self.survey_text(scene)
+            shutil.rmtree(os.path.join(scene.operator_cache, "com.example.pkg.Orphan"))
+            real = resolutions.artifacts.publish
+
+            def refuse_the_report(path: str, schema: int, payload: Any) -> str:
+                if os.path.basename(path) == resolutions.RESOLUTIONS_FILENAME:
+                    return "disk full"
+                return real(path, schema, payload)
+
+            with unittest.mock.patch.object(resolutions.artifacts, "publish", refuse_the_report):
+                result = resolutions.recheck_with_evidence(
+                    operator_cache.CATEGORY, scene.config, scene.status_path
+                )
+            self.assertNotEqual(result["outcome"], resolutions.RECHECK_CLEARED)
+            self.assertEqual(self.survey_text(scene), before)
+
+    def test_a_walk_put_back_keeps_its_date(self) -> None:
+        # A file written before walks were stamped is compared by its modification time
+        # (`operator_cache.published_start`), so a new one would refuse that newer walk.
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            path = os.path.join(scene.support, operator_cache.SURVEY_NAME)
+            os.utime(path, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+            shutil.rmtree(os.path.join(scene.operator_cache, "com.example.pkg.Orphan"))
+            real = resolutions.artifacts.publish
+
+            def refuse_the_report(path: str, schema: int, payload: Any) -> str:
+                if os.path.basename(path) == resolutions.RESOLUTIONS_FILENAME:
+                    return "disk full"
+                return real(path, schema, payload)
+
+            with unittest.mock.patch.object(resolutions.artifacts, "publish", refuse_the_report):
+                resolutions.recheck_with_evidence(
+                    operator_cache.CATEGORY, scene.config, scene.status_path
+                )
+            self.assertEqual(os.stat(path).st_mtime_ns, 1_700_000_000_000_000_000)
+
+    def test_a_stop_signal_mid_commit_lands_the_walk_and_the_rows_together(self) -> None:
+        # The handler ends the process without raising, so `undone_on_exception` never ran: the
+        # signal is held across the two writes and delivered after them.
+        root = os.path.join(self.directory, "signaled")
+        os.makedirs(root)
+        daemon = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                SIGTERM_MID_RECHECK,
+                os.path.join(os.path.dirname(TESTS_DIR), "daemon"),
+                TESTS_DIR,
+                root,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(daemon.returncode, -signal.SIGTERM, daemon.stderr[-2000:])
+        with open(os.path.join(root, "support-path")) as handle:
+            support = handle.read()
+        with open(os.path.join(support, operator_cache.SURVEY_NAME)) as handle:
+            walk = handle.read()
+        with open(os.path.join(support, resolutions.RESOLUTIONS_FILENAME)) as handle:
+            report = json.load(handle)
+        self.assertNotIn("Orphan", walk, "the re-check's walk was published")
+        self.assertEqual(report.get("rechecked_category"), operator_cache.CATEGORY)
+
+    def test_the_light_walks_without_deriving_what_a_report_build_derives_again(self) -> None:
+        # Held paths and the overrides' folders are derived again by every report build
+        # (`reported_operator_cache`), so light 3's walk taking them as well was spent twice.
+        derived: List[str] = []
+
+        def held(config: Any, status_path: str, cache_dir: str) -> Set[str]:
+            derived.append("held")
+            return set()
+
+        def pins(config: Any) -> Dict[str, Any]:
+            derived.append("pins")
+            return {}
+
+        with (
+            self.scene.isolated() as scene,
+            unittest.mock.patch.object(resolutions, "protected_cache_paths", held),
+            unittest.mock.patch.object(resolutions, "cache_download_pins", pins),
+        ):
+            self.assertEqual(
+                resolutions.publish_operator_cache_survey(scene.config, scene.status_path), ""
+            )
+        self.assertEqual(derived, [])
+
+    def test_a_recheck_that_raises_puts_the_walk_back(self) -> None:
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            before = self.survey_text(scene)
+            shutil.rmtree(os.path.join(scene.operator_cache, "com.example.pkg.Orphan"))
+            real = resolutions.artifacts.publish
+
+            def raise_on_the_report(path: str, schema: int, payload: Any) -> str:
+                if os.path.basename(path) == resolutions.RESOLUTIONS_FILENAME:
+                    raise KeyboardInterrupt
+                return real(path, schema, payload)
+
+            with (
+                unittest.mock.patch.object(resolutions.artifacts, "publish", raise_on_the_report),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                resolutions.recheck_with_evidence(
+                    operator_cache.CATEGORY, scene.config, scene.status_path
+                )
+            self.assertEqual(self.survey_text(scene), before)
+
+    def test_a_raise_after_the_report_landed_keeps_the_walk_with_it(self) -> None:
+        # The rows without the removed folder are on disk; putting the old walk back beside them
+        # brought the folder back at the next report build.
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            shutil.rmtree(os.path.join(scene.operator_cache, "com.example.pkg.Orphan"))
+
+            def malformed_snooze(status_path: str) -> str:
+                raise KeyError("until_utc")
+
+            with (
+                unittest.mock.patch.object(
+                    resolutions.snoozes, "apply_published", malformed_snooze
+                ),
+                self.assertRaises(KeyError),
+            ):
+                resolutions.recheck_with_evidence(
+                    operator_cache.CATEGORY, scene.config, scene.status_path
+                )
+            self.assertNotIn("com.example.pkg.Orphan", self.survey_text(scene))
+
+    def test_a_recheck_matching_the_stored_walk_still_stamps_its_own_start(self) -> None:
+        # Skipped, the stored walk kept its earlier start, so a light walk that started before
+        # this re-check, from a cache with the folder still in it, could replace it.
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            asked = resolutions.time.time()
+            resolutions.recheck_with_evidence(
+                operator_cache.CATEGORY, scene.config, scene.status_path
+            )
+            self.assertGreaterEqual(operator_cache.published_start(scene.support), asked)
+
+    def test_a_recheck_renews_the_date_of_an_old_matching_walk(self) -> None:
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            path = os.path.join(scene.support, operator_cache.SURVEY_NAME)
+            with open(path) as handle:
+                document = json.load(handle)
+            document["generated_utc"] = "2020-01-01T00:00:00Z"
+            with open(path, "w") as handle:
+                json.dump(document, handle)
+            # The cache is unchanged, so the walk matches and only its date is old.
+            resolutions.recheck_with_evidence(
+                operator_cache.CATEGORY, scene.config, scene.status_path
+            )
+            with open(path) as handle:
+                renewed = json.load(handle)["generated_utc"]
+        self.assertNotEqual(renewed, "2020-01-01T00:00:00Z")
+
+    def test_a_walk_older_than_a_day_is_unknown(self) -> None:
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            path = os.path.join(scene.support, operator_cache.SURVEY_NAME)
+            with open(path) as handle:
+                document = json.load(handle)
+            document["generated_utc"] = "2020-01-01T00:00:00Z"
+            with open(path, "w") as handle:
+                json.dump(document, handle)
+            self.assertEqual(self.cache_rows(scene), ["autopkg-cache.not-measured"])
+
+    def test_a_walk_that_started_over_a_day_ago_is_unknown_however_late_it_wrote(self) -> None:
+        # A walk that took hours read as fresh until a day after it finished, so what it found in
+        # its first folders was older than the limit says.
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            path = os.path.join(scene.support, operator_cache.SURVEY_NAME)
+            with open(path) as handle:
+                document = json.load(handle)
+            document[operator_cache.STARTED_KEY] = (
+                time.time() - operator_cache.SURVEY_MAX_AGE_SECONDS - 3600
+            )
+            with open(path, "w") as handle:
+                json.dump(document, handle)
+            self.assertEqual(self.cache_rows(scene), ["autopkg-cache.not-measured"])
+
+    def test_a_walk_dated_in_the_future_is_unknown_and_wins_nothing(self) -> None:
+        # After the clock moved back: read as fresh, and its start refused every later walk.
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            path = os.path.join(scene.support, operator_cache.SURVEY_NAME)
+            with open(path) as handle:
+                document = json.load(handle)
+            document["generated_utc"] = "2099-01-01T00:00:00Z"
+            document[operator_cache.STARTED_KEY] = 4_070_908_800.0
+            with open(path, "w") as handle:
+                json.dump(document, handle)
+            self.assertEqual(self.cache_rows(scene), ["autopkg-cache.not-measured"])
+            self.assertEqual(operator_cache.published_start(scene.support), 0.0)
+
+    def test_a_walk_of_another_cache_folder_is_unknown(self) -> None:
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            with unittest.mock.patch.object(
+                resolutions, "operator_autopkg_cache", lambda: os.path.join(self.directory, "new")
+            ):
+                rows = self.cache_rows(scene)
+        self.assertEqual(rows, ["autopkg-cache.not-measured"])
+
+    def test_a_cache_link_pointed_at_another_folder_since_the_walk_is_unknown(self) -> None:
+        link = os.path.join(self.directory, "cache-link")
+        os.symlink(self.scene.operator_cache, link)
+        self.scene.autopkg_preferences["CACHE_DIR"] = link
+        elsewhere = os.path.join(self.directory, "elsewhere")
+        os.makedirs(elsewhere)
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            self.assertNotEqual(self.cache_rows(scene), ["autopkg-cache.not-measured"])
+            os.unlink(link)
+            os.symlink(elsewhere, link)
+            rows = self.cache_rows(scene)
+        self.assertEqual(rows, ["autopkg-cache.not-measured"])
+
+    def test_a_survey_with_unreadable_records_is_unknown(self) -> None:
+        with self.scene.isolated() as scene:
+            scene.publish_light_view()
+            path = os.path.join(scene.support, operator_cache.SURVEY_NAME)
+            with open(path) as handle:
+                document = json.load(handle)
+            document["survey"]["folders"] = [{"identifier": 1}]
+            document["survey"]["duplicates"] = [{"folders": [None]}]
+            with open(path, "w") as handle:
+                json.dump(document, handle)
+            self.assertEqual(self.cache_rows(scene), ["autopkg-cache.not-measured"])
+
+    def test_duplicates_are_grouped_by_the_overrides_named_now(self) -> None:
+        first: operator_cache.Folder = {
+            "identifier": "com.a.download.Thing",
+            "path": "/c/com.a.download.Thing",
+            "bytes": 1,
+            "held": [],
+        }
+        second: operator_cache.Folder = {
+            "identifier": "com.b.download.Thing",
+            "path": "/c/com.b.download.Thing",
+            "bytes": 1,
+            "held": [],
+        }
+        found = operator_cache.survey("", MB, set())
+        found["root"] = "/c"
+        found["folders"] = [first, second]
+        found["duplicates"] = operator_cache.duplicates(found["folders"], {})
+        found["surveyed_utc"] = "2026-12-25T00:00:00Z"
+        pin: override_download.Pin = {
+            "override_path": "",
+            "override_identifier": "com.b.download.Thing",
+            "download": "",
+            "unknown": "",
+            "chain": ["com.b.download.Thing"],
+        }
+        with (
+            unittest.mock.patch.object(
+                operator_cache, "published_with_start", lambda _: (found, "", None)
+            ),
+            unittest.mock.patch.object(operator_cache.dtcommon, "age_seconds", lambda _: 0.0),
+        ):
+            reported = operator_cache.reported(
+                "/s/status.json", MB, lambda _: set(), lambda: "/c", lambda: {"b": pin}
+            )
+        self.assertEqual(
+            [entry["in_use"] for entry in reported["duplicates"]], ["com.b.download.Thing"]
+        )
 
 
 if __name__ == "__main__":

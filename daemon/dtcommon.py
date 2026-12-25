@@ -132,6 +132,9 @@ class Light(TypedDict):
     # Sources that keep failing, from footprint.json's retry record (footprint_store): each
     # names the source and the age of the result the light kept. Never a reason to fail.
     notices: NotRequired[List["LightNotice"]]
+    # What the light could not verify, also in `summary`; kept apart because a snooze rewrites
+    # the summary from the reasons (`snoozes.apply`). Light 1's unverified SOFA comparisons.
+    caveat: NotRequired[str]
 
 
 class LightNotice(TypedDict):
@@ -286,24 +289,20 @@ def run(
         log("footprint: {}: {}".format(footprint.member_key(command), kept_out))
         return 124, "", kept_out
     stdin_bytes = None if stdin_text is None else stdin_text.encode("utf-8")
+    if child_usage.stopping():
+        # Answered as a timeout, as a kept-out child is: no answer this run.
+        return 124, "", "not started, because this process is stopping: " + argv[0]
     if limits is not None and measure:
         code, stdout, stderr = run_measured(command, timeout, limits, cwd, stdin_bytes, environment)
     else:
         # The watchdog's wall limit, when it is shorter than the caller's own timeout, is the
-        # deadline: subprocess.run kills the child at it (SIGKILL; this path has no polling loop
-        # for a SIGTERM first), and the stop is the watchdog's rather than a caller's timeout.
+        # deadline: the child's process group is stopped at it (`run_grouped`), and the stop is
+        # the watchdog's rather than a caller's timeout.
         wall = limits["wall_seconds"] if limits is not None else 0
         watchdog_first = 0 < wall < timeout
         try:
-            completed = subprocess.run(
-                command,
-                cwd=cwd,
-                env=environment,
-                input=stdin_bytes,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=wall if watchdog_first else timeout,
-                check=False,
+            completed = run_grouped(
+                command, cwd, environment, stdin_bytes, wall if watchdog_first else timeout
             )
         except subprocess.TimeoutExpired:
             if watchdog_first:
@@ -316,6 +315,8 @@ def run(
                     "",
                     "timed out after {}s: {}".format(timeout, " ".join(argv)),
                 )
+        except child_usage.Stopping as refused:
+            code, stdout, stderr = 124, "", str(refused)
         except OSError as os_error:
             code, stdout, stderr = 127, "", "could not execute {}: {}".format(argv[0], os_error)
         else:
@@ -326,6 +327,41 @@ def run(
         stderr, size = transfer_bytes.take_size(stderr)
         footprint.note_transfer(transfer_bytes.curl_source(command), size)
     return code, stdout, stderr
+
+
+def run_grouped(
+    command: Sequence[str],
+    cwd: Optional[str],
+    environment: Optional[Dict[str, str]],
+    stdin_bytes: Optional[bytes],
+    timeout: float,
+) -> "subprocess.CompletedProcess[bytes]":
+    """`subprocess.run` with the child in a session of its own, so a timeout stops everything it
+    started: `subprocess.run` kills the child's pid alone, and a timed-out `autopkg` left its `curl`
+    and `hdiutil` running. Raises TimeoutExpired after the stop, and OSError as Popen does."""
+    # Recorded until reaped, so a signal stopping this process stops the group too.
+    process = child_usage.spawn(command, cwd, environment, stdin_bytes is not None)
+    try:
+        stdout, stderr = process.communicate(stdin_bytes, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        child_usage.stop(process)
+        try:
+            # Whatever the group wrote before it stopped; a descendant in a session of its own
+            # can hold the pipes open, so the wait for them is bounded.
+            process.communicate(timeout=child_usage.READER_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+        # Bounded: a child a SIGKILL does not end is left unreaped, and this still times out.
+        child_usage.reap(process)
+        raise
+    except BaseException:
+        # Any other exception out of the wait (OSError, MemoryError, a KeyboardInterrupt with
+        # no handler) stops the group too: only untracked, the child ran on.
+        child_usage.stop_and_reap(process)
+        raise
+    finally:
+        child_usage.untrack(process.pid)
+    return subprocess.CompletedProcess(list(command), process.returncode, stdout, stderr)
 
 
 def run_measured(
@@ -342,6 +378,8 @@ def run_measured(
         measured = child_usage.run_measured(
             command, timeout, limits, cwd=cwd, stdin_bytes=stdin_bytes, env=environment
         )
+    except child_usage.Stopping as refused:
+        return 124, "", str(refused)
     except OSError as os_error:
         return 127, "", "could not execute {}: {}".format(command[0], os_error)
     footprint.note_child(
@@ -390,9 +428,13 @@ def in_parallel(
     each caller passes a function that only reads its item and returns a value.
 
     An empty sequence never starts a pool, and a single item runs inline, so the cheap cases stay
-    free. Exceptions propagate once the pool has drained, as they would sequentially.
+    free. Exceptions propagate once the pool has drained, as they would sequentially; a
+    KeyboardInterrupt or exit cancels the items not started and does not wait for the rest.
 
-    `on_complete(finished, total)` is called from the thread that finished each item, and is
+    The main thread waits for the items in steps of `child_usage.STOP_POLL_SECONDS`, so a stop
+    signal the kernel delivered to a worker thread is handled within one step.
+
+    `on_complete(finished, total)` is called on the main thread as each item finishes, and is
     the one place shared state may be written - which is why it lives here rather than inside a
     caller's `work`. The counter is this loop's own, so no caller has to invent a lock to learn
     how far along a stage is. It is called for the inline cases too, or a one-item stage would
@@ -406,15 +448,47 @@ def in_parallel(
             on_complete(1, 1)
         return outcome
     workers = max(1, min(len(items), ceiling, os.cpu_count() or 2))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        if on_complete is None:
-            return list(pool.map(work, items))
-        pending = [pool.submit(work, item) for item in items]
-        for finished, _ in enumerate(concurrent.futures.as_completed(pending), 1):
-            on_complete(finished, len(pending))
+
+    def unless_stopping(item: Item) -> Outcome:
+        # An item a worker picks up after a stop signal is not started: the handler's grace
+        # frees a worker by stopping the running item's child, before the main thread can cancel.
+        if child_usage.stopping():
+            raise child_usage.Stopping("not started, because this process is stopping")
+        return work(item)
+
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+    try:
+        pending = [pool.submit(unless_stopping, item) for item in items]
+        waiting = set(pending)
+        finished = 0
+        while waiting:
+            # Bounded, so the main thread is back in Python every `STOP_POLL_SECONDS` and runs
+            # a stop signal's handler: the kernel can deliver the signal to a worker thread,
+            # and a main thread blocked on a future with no timeout ran the handler only once
+            # an item finished, so Control-C waited for the running one.
+            done, waiting = concurrent.futures.wait(
+                waiting,
+                timeout=child_usage.STOP_POLL_SECONDS,
+                return_when=concurrent.futures.FIRST_COMPLETED,
+            )
+            for _ in done:
+                finished += 1
+                if on_complete:
+                    on_complete(finished, len(pending))
         # Drained above, so this raises the first exception in argument order rather than in
         # completion order - the same one `pool.map` would have raised.
-        return [future.result() for future in pending]
+        outcomes = [future.result() for future in pending]
+    except Exception:
+        pool.shutdown()
+        raise
+    except BaseException:
+        # Control-C (KeyboardInterrupt) or an exit: the items not started yet are canceled
+        # rather than run while the process is on its way out, and the running ones not waited
+        # for; the stop handler has already stopped their children.
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    pool.shutdown()
+    return outcomes
 
 
 class LightFailure(TypedDict):
@@ -675,6 +749,8 @@ def retry_with_backoff(
     for set_index in range(1, total_sets + 1):
         backoff = initial_backoff
         for attempt_index in range(1, attempts_per_set + 1):
+            if child_usage.stopping():
+                return stopped_retrying(label, attempt_total, last_error)
             attempt_total += 1
             value, error = operation()
             if error is None:
@@ -697,7 +773,8 @@ def retry_with_backoff(
                 )
             )
             if attempt_index < attempts_per_set:
-                time.sleep(backoff)
+                if child_usage.pause_unless_stopping(backoff):
+                    return stopped_retrying(label, attempt_total, last_error)
                 backoff *= multiplier
         if set_index < total_sets:
             log(
@@ -705,7 +782,8 @@ def retry_with_backoff(
                     label, set_index, pause_between_sets
                 )
             )
-            time.sleep(pause_between_sets)
+            if child_usage.pause_unless_stopping(pause_between_sets):
+                return stopped_retrying(label, attempt_total, last_error)
 
     elapsed = (utc_now() - started).total_seconds()
     resignation = "{} unavailable after {} across {} over {:.0f}s{}{}".format(
@@ -717,6 +795,17 @@ def retry_with_backoff(
         last_error,
     )
     log("{}: resigning to stale data - {}".format(label, resignation))
+    footprint.note_retry(label, attempt_total, attempt_total, True, last_error)
+    return None, resignation
+
+
+def stopped_retrying(label: str, attempt_total: int, last_error: str) -> Tuple[None, str]:
+    """`retry_with_backoff`'s answer once a stop signal arrived: no attempt after it, and the
+    last error, so the light that is ending says why its last answer was not one."""
+    resignation = "{} not tried again, because this process is stopping{}{}".format(
+        label, RESIGNATION_LAST_ERROR, last_error
+    )
+    log("{}: {}".format(label, resignation))
     footprint.note_retry(label, attempt_total, attempt_total, True, last_error)
     return None, resignation
 
@@ -914,6 +1003,8 @@ def read_user_domain(domain: str, keys: Sequence[str]) -> Dict[str, Any]:
 
 
 if __name__ == "__main__":
+    # `sw_vers` and `defaults` run in sessions of their own, so a stop reaches them only from here.
+    child_usage.stop_children_on_signals()
     log("dtcommon is a library; sw_vers={}".format(sw_vers()))
     log("preferences backend: {}".format(preferences_backend()))
     # The user layer is read a key at a time, so it answers only for keys named here:

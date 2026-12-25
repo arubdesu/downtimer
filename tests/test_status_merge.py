@@ -9,9 +9,11 @@ whose age is really the run's age. These tests pin the merge that prevents both.
 import contextlib
 import json
 import os
+import shutil
 import tempfile
 import unittest
 import unittest.mock
+from typing import Any, Dict, List, Tuple
 
 import artifacts
 import downtimer
@@ -122,6 +124,15 @@ class ReadingPreviousStatus(unittest.TestCase):
         lights, stamp = downtimer.read_previous_lights(path)
         self.assertEqual((lights, stamp), ({}, ""))
 
+    def test_a_file_nested_past_the_decoders_depth_is_not_a_crash(self):
+        # json raises RecursionError, no ValueError, and the pass wrote no status at all.
+        directory = tempfile.mkdtemp(prefix="downtimer-merge-")
+        self.addCleanup(shutil.rmtree, directory, True)
+        path = os.path.join(directory, "status.json")
+        with open(path, "w") as handle:
+            handle.write("[" * 200000 + "]" * 200000)
+        self.assertEqual(downtimer.read_previous_lights(path), ({}, ""))
+
     def test_a_non_string_stamp_is_dropped_rather_than_carried(self):
         directory = tempfile.mkdtemp(prefix="downtimer-merge-")
         path = os.path.join(directory, "status.json")
@@ -165,7 +176,9 @@ class OnePublishIsOneCriticalSection(unittest.TestCase):
                 unittest.mock.patch.object(
                     downtimer.dependencies,
                     "measure_all",
-                    side_effect=lambda config: events.append("measure") or {},
+                    side_effect=lambda config, support_dir="", status_path="": (
+                        events.append("measure") or {}
+                    ),
                 ),
                 unittest.mock.patch.object(
                     downtimer,
@@ -200,7 +213,7 @@ class OnePublishIsOneCriticalSection(unittest.TestCase):
             with real_lock(status_path) as error:
                 yield error
 
-        def measure(name, config):
+        def measure(name, config, path=""):
             events.append("measure " + name)
             return True, name + ": fixture", "9.9.9"
 
@@ -218,16 +231,136 @@ class OnePublishIsOneCriticalSection(unittest.TestCase):
             ):
                 downtimer.publish_pass(
                     status_path,
-                    {},
+                    {"git": {"enabled": True}},
                     [dtcommon.make_light("apple", "Apple", True, "done", [])],
                     dtcommon.utc_now(),
                 )
             with open(os.path.join(directory, "dependencies.json")) as handle:
                 manifest = json.load(handle)
         names = [entry["name"] for entry in downtimer.dependencies.DEPENDENCIES]
-        self.assertEqual(events, ["measure " + name for name in names] + ["lock"])
+        # Every measurement before any lock: the first is the verdict cache's short merge, the
+        # second the publish's critical section.
+        self.assertEqual(events, ["measure " + name for name in names] + ["lock", "lock"])
         self.assertEqual(sorted(handed[0]), sorted(names), "the report got the same verdicts")
         self.assertEqual({tool["found_version"] for tool in manifest["tools"]}, {"9.9.9"})
+
+
+class AReportThatWasNotWrittenIsSaid(unittest.TestCase):
+    """A resolver that raises, or a report write that fails, leaves the previous report on disk.
+    The raise ended the run and left the later lights unpublished; the failed write was a log line
+    only. Either way status.json now says the findings are an earlier pass's."""
+
+    def setUp(self) -> None:
+        self.directory = tempfile.mkdtemp(prefix="dt-report-not-refreshed-")
+        self.addCleanup(shutil.rmtree, self.directory, True)
+        self.status_path = os.path.join(self.directory, "status.json")
+        artifacts.publish(
+            os.path.join(self.directory, resolutions.RESOLUTIONS_FILENAME),
+            resolutions.RESOLUTIONS_SCHEMA,
+            {"generated_utc": "2026-12-01T00:00:00Z", "resolutions": []},
+        )
+
+    def publish(self, report: Any, light_key: str = "apple") -> Tuple[Any, Dict[str, Any]]:
+        with (
+            unittest.mock.patch.object(
+                downtimer.dependencies,
+                "measure_all",
+                lambda config, support_dir="", status_path="": {},
+            ),
+            unittest.mock.patch.object(downtimer, "publish_dependency_manifest"),
+            unittest.mock.patch.object(resolutions, "publish", report),
+        ):
+            outcome = downtimer.publish_pass(
+                self.status_path,
+                {},
+                [dtcommon.make_light(light_key, light_key, True, "done", [])],
+                dtcommon.utc_now(),
+            )
+        status, error = artifacts.load(self.status_path, resolutions.STATUS_SCHEMA)
+        self.assertFalse(error, error)
+        return outcome, status
+
+    def test_a_failed_snooze_write_after_the_report_landed_is_no_report_error(self) -> None:
+        # The report is on disk; only status.json's snooze marks did not write. Answered as the
+        # report's error, the pass marked the new report not refreshed.
+        artifacts.publish(self.status_path, resolutions.STATUS_SCHEMA, {"lights": []})
+        real_publish = artifacts.publish
+
+        def refuse_status(path: str, schema: int, payload: Any) -> str:
+            if path == self.status_path:
+                return "disk full"
+            return real_publish(path, schema, payload)
+
+        def snooze(status_path: str, status: Dict[str, Any], report: Dict[str, Any]) -> None:
+            status["snoozed"] = True
+
+        report = {"generated_utc": "2026-12-25T00:00:00Z", "resolutions": []}
+        with (
+            unittest.mock.patch.object(resolutions, "build_report", lambda *_: dict(report)),
+            unittest.mock.patch.object(resolutions.snoozes, "apply_documents", snooze),
+            unittest.mock.patch.object(resolutions.artifacts, "publish", refuse_status),
+        ):
+            self.assertIsNone(resolutions.publish(self.status_path, {}))
+        written, error = artifacts.load(
+            os.path.join(self.directory, resolutions.RESOLUTIONS_FILENAME),
+            resolutions.RESOLUTIONS_SCHEMA,
+        )
+        self.assertEqual((error, written["generated_utc"]), ("", "2026-12-25T00:00:00Z"))
+
+    def test_a_resolver_that_raises_does_not_end_the_pass(self) -> None:
+        def raises(*_: Any, **__: Any) -> Any:
+            raise KeyError("version")
+
+        (_, stop), status = self.publish(raises)
+        self.assertIsNone(stop, "the pass carries on to its next light")
+        marked = status[downtimer.REPORT_NOT_REFRESHED_KEY]
+        self.assertIn("KeyError", marked["error"])
+        self.assertEqual(marked["report_generated_utc"], "2026-12-01T00:00:00Z")
+
+    def test_a_failed_report_write_is_marked(self) -> None:
+        (_, stop), status = self.publish(lambda *_, **__: "disk full")
+        self.assertIsNone(stop)
+        self.assertEqual(status[downtimer.REPORT_NOT_REFRESHED_KEY]["error"], "disk full")
+        self.assertNotIn("pending", status[downtimer.REPORT_NOT_REFRESHED_KEY])
+
+    def test_a_written_report_clears_the_mark(self) -> None:
+        self.publish(lambda *_, **__: "disk full")
+        _, status = self.publish(lambda *_, **__: None)
+        self.assertNotIn(downtimer.REPORT_NOT_REFRESHED_KEY, status)
+
+    def test_the_mark_stays_on_disk_until_the_report_lands(self) -> None:
+        self.publish(lambda *_, **__: "disk full")
+        seen: List[bool] = []
+
+        def lands(status_path: str, *_: Any, **__: Any) -> Any:
+            # What a reader sees between the status write and the report: still marked, as a
+            # run stopped here would leave it. Then a snooze mark written as `publish` does.
+            status, _load_error = artifacts.load(status_path, resolutions.STATUS_SCHEMA)
+            seen.append(downtimer.REPORT_NOT_REFRESHED_KEY in status)
+            status["snoozed_fixture"] = True
+            artifacts.publish(status_path, resolutions.STATUS_SCHEMA, status)
+            return None
+
+        _, status = self.publish(lands)
+        self.assertEqual(seen, [True])
+        self.assertNotIn(downtimer.REPORT_NOT_REFRESHED_KEY, status)
+        self.assertTrue(status.get("snoozed_fixture"), "the clear keeps what the publish wrote")
+
+    def test_a_run_stopped_before_its_first_report_leaves_the_mark(self) -> None:
+        def stopped(*_: Any, **__: Any) -> Any:
+            # A stop arriving between the status write and the report, after a healthy pass.
+            raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.publish(stopped)
+        status, error = artifacts.load(self.status_path, resolutions.STATUS_SCHEMA)
+        self.assertFalse(error, error)
+        marked = status[downtimer.REPORT_NOT_REFRESHED_KEY]
+        self.assertEqual(marked["report_generated_utc"], "2026-12-01T00:00:00Z")
+        self.assertTrue(marked["error"])
+        # Pending: the app says nothing while the daemon holds the state lock, and says it once
+        # the lock is free, which is a run that stopped here.
+        self.assertIs(marked.get("pending"), True)
 
 
 class PublishingPerLight(unittest.TestCase):
@@ -374,6 +507,80 @@ class ReconcilingALightsVerdict(unittest.TestCase):
         self.assertFalse(still["passed"])
         self.assertEqual([f["reason"] for f in still["failures"]], ["apps_unused"])
         self.assertEqual(still["summary"], "3 app(s) unused")
+
+    def test_an_old_reports_checked_closes_nothing_while_it_was_not_refreshed(self):
+        # The report on disk is an earlier pass's, so its `checked` with no rows says nothing
+        # about a failure this pass found: only the category re-checked now is evidence.
+        self.write(
+            [
+                dtcommon.failure(
+                    "updates_available",
+                    "2 update(s) available",
+                    category="autopkg-updates",
+                    count=2,
+                ),
+                dtcommon.failure("apps_unused", "3 app(s) unused", category="unused-apps", count=3),
+            ]
+        )
+        with open(self.status) as handle:
+            status = json.load(handle)
+        status["report_not_refreshed"] = {"error": "disk full", "report_generated_utc": ""}
+        with open(self.status, "w") as handle:
+            json.dump(status, handle)
+        resolutions.reconcile_light_verdict(
+            "autopkg-updates", self.status, [], examined=["unused-apps"]
+        )
+        still = self.light("thirdparty")
+        self.assertFalse(still["passed"])
+        self.assertEqual([f["reason"] for f in still["failures"]], ["apps_unused"])
+
+    def test_one_item_re_checked_closes_nothing_while_the_report_was_not_refreshed(self):
+        # The rest of the category's items are the stale report's rows, so an empty category
+        # is not evidence that the reason is closed.
+        self.write(
+            [
+                dtcommon.failure(
+                    "updates_available",
+                    "2 update(s) available",
+                    category="autopkg-updates",
+                    count=2,
+                )
+            ]
+        )
+        with open(self.status) as handle:
+            status = json.load(handle)
+        status["report_not_refreshed"] = {"error": "disk full", "report_generated_utc": ""}
+        with open(self.status, "w") as handle:
+            json.dump(status, handle)
+        resolutions.reconcile_light_verdict(
+            "autopkg-updates", self.status, [], only_path="/Applications/Thing.app"
+        )
+        self.assertFalse(self.light("thirdparty")["passed"])
+
+    def test_a_rewritten_summary_keeps_the_lights_caveat(self):
+        # What the light could not verify stays said, as a snooze keeps it.
+        self.write(
+            [
+                dtcommon.failure(
+                    "updates_available",
+                    "2 update(s) available",
+                    category="autopkg-updates",
+                    count=2,
+                ),
+                dtcommon.failure("apps_unused", "3 app(s) unused", category="unused-apps", count=3),
+            ]
+        )
+        caveat = "compared with a cached SOFA feed (verified 36h ago)"
+        with open(self.status) as handle:
+            status = json.load(handle)
+        status["lights"][0]["caveat"] = caveat
+        with open(self.status, "w") as handle:
+            json.dump(status, handle)
+        remaining = [{"light": "thirdparty", "category": "unused-apps", "blocks_light": True}]
+        resolutions.reconcile_light_verdict("autopkg-updates", self.status, remaining)
+        self.assertEqual(self.light("thirdparty")["summary"], "3 app(s) unused; " + caveat)
+        resolutions.reconcile_light_verdict("unused-apps", self.status, [])
+        self.assertTrue(self.light("thirdparty")["summary"].endswith("; " + caveat))
 
     def test_a_reason_no_row_can_close_never_clears(self):
         # Decision 92's case, unchanged: nothing in the window closes a check that verified
