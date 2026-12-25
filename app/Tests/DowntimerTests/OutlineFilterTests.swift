@@ -40,7 +40,7 @@ final class OutlineFilterTests: XCTestCase {
             Item(name: "beta", path: "/r/beta", command: "git -C /r/beta push"),
         ])
         let json = """
-        {"schema":1,"generated_utc":"2026-12-17T00:00:00Z","resolutions":[\(tools),\(repos)],\
+        {"schema":2,"generated_utc":"2026-12-17T00:00:00Z","resolutions":[\(tools),\(repos)],\
         "verifications":[],"checked":[]}
         """
         // A fixture that does not decode is a broken test, not a case to handle.

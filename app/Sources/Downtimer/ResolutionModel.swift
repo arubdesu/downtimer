@@ -98,8 +98,10 @@ struct ResolutionReport: Decodable {
         return decode(data)
     }
 
-    /// The `schema` the daemon's `RESOLUTIONS_SCHEMA` writes.
-    static let supportedSchema = 1
+    /// The `schema` the daemon's `RESOLUTIONS_SCHEMA` writes. 2 since every removal command a row
+    /// hands over reads submodules, retired git dirs, linked worktrees and munki's catalog first:
+    /// a schema 1 report's commands were composed by an older build, so none is shown.
+    static let supportedSchema = 2
 
     /// The report in `data`, cheapest work first; nil when it does not decode or is of a schema
     /// this build does not read. Nil is what the window shows as unreadable and the menu as no

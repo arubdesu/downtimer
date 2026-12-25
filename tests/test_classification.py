@@ -17,7 +17,7 @@ import tempfile
 import time
 import unittest
 import unittest.mock
-from typing import cast
+from typing import Any, Dict, List, Optional, cast
 
 import app_provenance
 import app_removal
@@ -227,6 +227,43 @@ class Provenance(unittest.TestCase):
 
 
 class MunkiMapping(unittest.TestCase):
+    def test_an_unmatched_app_is_not_unused_while_munkis_reading_is_unknown(self):
+        # `FalconSensor`, `CrowdStrike Falcon Sensor` and `Falcon.app` normalize apart, so with
+        # the catalog unread nothing matched it, and it was filed unused with a removal.
+        from test_executable_absence import make_bundle, managed_index, usage_index
+
+        with tempfile.TemporaryDirectory() as root:
+            make_bundle(root, "Falcon", {"CFBundleIdentifier": "com.crowdstrike.falcon.App"}, "f")
+            installed = checks_autopkg.scan_installed_apps([root])
+            index = app_provenance.load_provenance(
+                {"tool_paths": {"provenance_helper": "/nonexistent/helper"}}, []
+            )
+            for read, expected in ((False, False), (True, True)):
+                managed = managed_index()
+                managed["available"], managed["receipt_ids_read"] = True, read
+                with (
+                    self.subTest(read=read),
+                    unittest.mock.patch.object(
+                        app_usage, "classify", return_value=(app_usage.VERDICT_UNUSED, 200)
+                    ),
+                    unittest.mock.patch.object(
+                        app_usage,
+                        "apply_launch_guard",
+                        lambda verdict, days, *rest: (verdict, days),
+                    ),
+                ):
+                    (entry,) = checks_autopkg.refresh_map_entries(
+                        installed, {}, {}, {}, usage_index(), managed, index, set(), {}, ""
+                    )
+                self.assertEqual(entry["usage"] == app_usage.VERDICT_UNUSED, expected)
+                # What the light then did not check is said, and never fails it.
+                gaps = checks_autopkg.munki_usage_gap([entry])
+                self.assertEqual(len(gaps), 0 if read else 1)
+                if not read:
+                    self.assertEqual(gaps[0]["would_add_count"], 1)
+                    self.assertFalse(gaps[0]["blocks"])
+                    self.assertIn("unused", dtcommon.coverage_summary(gaps))
+
     def test_normalize_collapses_spacing_and_case(self):
         self.assertEqual(munki_managed.normalize("Cloudflare WARP"), "cloudflarewarp")
         self.assertEqual(
@@ -337,6 +374,31 @@ class MunkiMapping(unittest.TestCase):
         self.assertEqual(
             munki_managed.newest_archived_report("/nonexistent/Archives", 7), ("", 0.0)
         )
+
+    def test_an_archive_folder_that_does_not_list_leaves_ownership_unknown(self):
+        # No live report and an archive folder this user cannot list read as "munki does not
+        # manage this Mac", and every receipt was offered `--forget`.
+        with tempfile.TemporaryDirectory() as root:
+            archive_dir = os.path.join(root, "Archives")
+            os.makedirs(archive_dir)
+            os.chmod(archive_dir, 0)
+            try:
+                managed = munki_managed.load_managed(
+                    {
+                        "autopkg": {
+                            "usage": {
+                                "munki_report_path": os.path.join(root, "absent.plist"),
+                                "munki_archive_dir": archive_dir,
+                                "munki_catalog_dir": os.path.join(root, "catalogs"),
+                            }
+                        }
+                    }
+                )
+            finally:
+                os.chmod(archive_dir, 0o755)
+            self.assertFalse(managed["receipt_ids_read"])
+            self.assertTrue(munki_managed.ownership_unknown(managed))
+            self.assertIn("Archives", managed["reason"])
 
     def test_is_managed_matches_exact_path_then_normalized_name(self):
         idx = typed_fixtures.managed_index(
@@ -581,14 +643,25 @@ class DuplicateRecipeRepos(unittest.TestCase):
         self.assertEqual(resolvers_git.describe_uncommitted({"dirty_count": 14}), "14 dirty")
         self.assertEqual(resolvers_git.describe_uncommitted({"ahead": 2}), "2 unpushed")
 
-    def duplicates(self, record: dict) -> list:
+    def duplicates(
+        self,
+        record: dict,
+        schema: int = checks_git.GIT_RECORDS_SCHEMA,
+        walks: Optional[dict] = None,
+    ) -> list:
         with tempfile.TemporaryDirectory() as directory:
             checkout = os.path.join(directory, "fixture-recipes")
             os.makedirs(checkout)
+            if walks is not None:
+                artifacts.publish(
+                    os.path.join(directory, resolvers_git.SUBMODULE_WALKS_FILENAME),
+                    resolvers_git.SUBMODULE_WALKS_SCHEMA,
+                    {"walks": {checkout: walks}},
+                )
             with open(os.path.join(directory, resolvers_git.GIT_RECORDS_FILENAME), "w") as handle:
                 json.dump(
                     {
-                        "schema": checks_git.GIT_RECORDS_SCHEMA,
+                        "schema": schema,
                         "repos": [
                             dict(
                                 {
@@ -610,6 +683,53 @@ class DuplicateRecipeRepos(unittest.TestCase):
                 return resolvers_git.resolve_duplicate_recipe_repos(
                     os.path.join(directory, "status.json")
                 )
+
+    def test_a_record_of_an_older_schema_hands_over_no_move(self):
+        # Its `local_work` "none" was measured before every submodule and git dir was read.
+        record = {"local_work": "none", "remote_url": "https://example.invalid/r.git"}
+        self.assertTrue(self.duplicates(record))
+        self.assertEqual(self.duplicates(record, schema=1), [])
+
+    def test_a_recheck_walk_that_found_work_is_not_reproducible(self):
+        # The duplicate row handed over `mv <repo> ~/.Trash/` on the record's `local_work` none
+        # while a later Re-check walk had found work in its submodules.
+        record = {
+            "local_work": "none",
+            "remote_url": "https://example.invalid/r.git",
+            "submodule_walked_utc": "2026-11-19T23:00:00Z",
+        }
+        for walked, reproducible in (
+            ("2026-11-19T23:30:00Z", False),
+            ("2026-11-19T22:00:00Z", True),
+        ):
+            with self.subTest(walked=walked):
+                rows = self.duplicates(
+                    record, walks={"walked_utc": walked, "submodule_local_work": ["vendor (x)"]}
+                )
+                self.assertEqual(
+                    any("safely reproducible" in row["title"] for row in rows), reproducible, rows
+                )
+
+    def test_a_duplicate_a_recheck_vetoed_says_what_the_walk_found(self):
+        # Filed with the work rows, it read "(unknown state)": the record says none, and only the
+        # walk knew why it is not reproducible.
+        record = {
+            "local_work": "none",
+            "remote_url": "https://example.invalid/r.git",
+            "submodule_walked_utc": "2026-11-19T23:00:00Z",
+        }
+        for found, phrase in (
+            (["vendor (untracked files)"], "a Re-check found vendor (untracked files)"),
+            (None, "a Re-check could not read its submodules"),
+        ):
+            with self.subTest(found=found):
+                rows = self.duplicates(
+                    record,
+                    walks={"walked_utc": "2026-11-19T23:30:00Z", "submodule_local_work": found},
+                )
+                self.assertEqual(len(rows), 1, rows)
+                self.assertIn(phrase, rows[0]["detail"])
+                self.assertNotIn("unknown state", rows[0]["detail"])
 
     def test_a_stash_is_work_the_remote_cannot_reproduce(self):
         # Clean and level by the two fields the split used to read, and still not safe to drop.
@@ -1288,7 +1408,9 @@ class AStaleMeasurementIsNeverPublishedOverANewerOne(unittest.TestCase):
             status_path, target = self.support(directory)
             newer = self.blocking_row("1 repo checked out somewhere else")
 
-            def measuring(category, config, path, only_path="", refiled=None, measured=None):
+            def measuring(
+                category, config, path, only_path="", refiled=None, measured=None, walk_budget=None
+            ):
                 calls.append(category)
                 if len(calls) == 1:
                     # The scheduled light publishes while this measurement is in flight. Its
@@ -1322,7 +1444,9 @@ class AStaleMeasurementIsNeverPublishedOverANewerOne(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             status_path, target = self.support(directory)
 
-            def always_racing(category, config, path, only_path="", refiled=None, measured=None):
+            def always_racing(
+                category, config, path, only_path="", refiled=None, measured=None, walk_budget=None
+            ):
                 artifacts.publish(
                     target,
                     resolutions.RESOLUTIONS_SCHEMA,
@@ -1345,7 +1469,9 @@ class AStaleMeasurementIsNeverPublishedOverANewerOne(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             status_path, _ = self.support(directory)
 
-            def measuring(category, config, path, only_path="", refiled=None, measured=None):
+            def measuring(
+                category, config, path, only_path="", refiled=None, measured=None, walk_budget=None
+            ):
                 calls.append(category)
                 return [], "", True
 
@@ -1651,13 +1777,16 @@ class ACommandHandedOverIsQuotedForTheShellThatReceivesIt(unittest.TestCase):
             "manager_update_command": manager_update,
             "manager_line_command": manager_line,
             "reference_clone_command": lambda value, scratch: (
-                resolvers_git.reference_clone_command({"remote_url": value, "path": "/r/" + value}),
+                resolvers_git.reference_clone_command(
+                    {"remote_url": value, "path": "/r/" + value, "remote_rewrite_local": False}
+                ),
                 [
                     "clone",
                     "--depth",
                     "1",
                     "--single-branch",
                     "--no-recurse-submodules",
+                    "--",
                     value,
                     "/r/" + value + ".shallow",
                 ],
@@ -2740,6 +2869,255 @@ class CatalogViaHelper(unittest.TestCase):
                 index = munki_managed.load_managed(config)
         self.assertTrue(index["available"])
         self.assertFalse(index["receipt_ids_read"], "an unread catalog is unknown, not empty")
+
+    def test_a_report_that_cannot_be_reached_is_not_a_missing_one(self) -> None:
+        # `os.path.exists` says no for a report behind a folder this user cannot enter, which
+        # read as a Mac munki does not manage and offered `pkgutil --forget` for its packages.
+        with tempfile.TemporaryDirectory() as root:
+            managed = os.path.join(root, "Managed Installs")
+            os.makedirs(managed)
+            report = os.path.join(managed, "ManagedInstallReport.plist")
+            pathlib.Path(report).write_bytes(b"")
+            os.chmod(managed, 0)
+            config = {
+                "autopkg": {
+                    "usage": {
+                        "munki_report_path": report,
+                        "munki_archive_dir": os.path.join(root, "no-archives"),
+                        "munki_catalog_dir": os.path.join(root, "no-catalogs"),
+                    }
+                }
+            }
+            try:
+                index = munki_managed.load_managed(config)
+            finally:
+                os.chmod(managed, 0o755)
+        self.assertFalse(index["receipt_ids_read"], "an unreachable report read as no munki")
+        self.assertFalse(index.get("report_read", False))
+        self.assertIn("could not be read", index["reason"])
+
+    def test_a_catalog_linked_into_a_folder_that_does_not_open_is_unread(self) -> None:
+        # `os.path.isfile` says no for a link it cannot follow, which skipped the catalog as a
+        # stray non-file and read the rest as the whole set.
+        with tempfile.TemporaryDirectory() as root:
+            catalogs = os.path.join(root, "catalogs")
+            locked = os.path.join(root, "locked")
+            os.makedirs(catalogs)
+            os.makedirs(locked)
+            pathlib.Path(locked, "production").write_bytes(plistlib.dumps([{"name": "x"}]))
+            pathlib.Path(catalogs, "testing").write_bytes(plistlib.dumps([{"name": "y"}]))
+            os.symlink(os.path.join(locked, "production"), os.path.join(catalogs, "production"))
+            os.chmod(locked, 0)
+            try:
+                catalogs_read, unread = munki_managed.load_catalogs(catalogs)
+            finally:
+                os.chmod(locked, 0o755)
+        self.assertEqual(len(catalogs_read), 1, "the readable one is kept")
+        self.assertEqual(unread, ["production"])
+
+    def test_a_catalog_entry_that_is_not_a_dictionary_leaves_the_catalog_unread(self) -> None:
+        # Dropped in silence, the rest read as the whole catalog, where the Swift helper
+        # refuses it; the dropped entry may be the pkginfo that names an app.
+        with tempfile.TemporaryDirectory() as catalogs:
+            pathlib.Path(catalogs, "production").write_bytes(
+                plistlib.dumps([{"name": "x"}, "not a pkginfo"])
+            )
+            pathlib.Path(catalogs, "testing").write_bytes(plistlib.dumps([{"name": "y"}]))
+            catalogs_read, unread = munki_managed.load_catalogs(catalogs)
+        self.assertEqual(len(catalogs_read), 1)
+        self.assertEqual(unread, ["production"])
+
+
+class MunkiCatalogsAreReadInFullOrUnknown(unittest.TestCase):
+    """`load_managed` over plistlib catalogs: what a partial read keeps, and what it cannot say."""
+
+    def load(self, catalogs: Dict[str, Any], items: List[str]) -> Any:
+        with tempfile.TemporaryDirectory() as root:
+            report = os.path.join(root, "ManagedInstallReport.plist")
+            pathlib.Path(report).write_bytes(b"")
+            catalog_dir = os.path.join(root, "catalogs")
+            os.makedirs(catalog_dir)
+            for name, content in catalogs.items():
+                if content is None:
+                    os.makedirs(os.path.join(catalog_dir, name))
+                    continue
+                with open(os.path.join(catalog_dir, name), "wb") as handle:
+                    if isinstance(content, bytes):
+                        handle.write(content)
+                    else:
+                        plistlib.dump(content, handle)
+            config = {
+                "autopkg": {
+                    "usage": {"munki_report_path": report, "munki_catalog_dir": catalog_dir}
+                }
+            }
+            with (
+                unittest.mock.patch.object(
+                    munki_managed.dependencies, "verify_dependency", return_value=(True, "")
+                ),
+                unittest.mock.patch.object(
+                    munki_managed.dependencies, "resolve_path", return_value="/osqueryi"
+                ),
+                unittest.mock.patch.object(
+                    munki_managed, "query_managed_items", return_value=(items, "")
+                ),
+                unittest.mock.patch.object(
+                    munki_managed, "read_report_status", return_value=(None, set())
+                ),
+                unittest.mock.patch.object(
+                    munki_managed, "resolve_inventory_helper", return_value=""
+                ),
+            ):
+                return munki_managed.load_managed(config)
+
+    def test_an_archive_that_does_not_stat_leaves_unmatched_ownership_unknown(self) -> None:
+        # No live report: an older archive read, a newer one whose stat failed was passed over,
+        # and ownership read as complete. The refusal is simulated, not made on disk.
+        with tempfile.TemporaryDirectory() as root:
+            archives = os.path.join(root, "Archives")
+            os.makedirs(archives)
+            readable = os.path.join(archives, "ManagedInstallReport-2026-11-01.plist")
+            refused = os.path.join(archives, "ManagedInstallReport-2026-11-02.plist")
+            for path in (readable, refused):
+                pathlib.Path(path).write_bytes(plistlib.dumps({}))
+            catalog_dir = os.path.join(root, "catalogs")
+            os.makedirs(catalog_dir)
+            pathlib.Path(catalog_dir, "production").write_bytes(plistlib.dumps(self.PRODUCTION))
+            config = {
+                "autopkg": {
+                    "usage": {
+                        "munki_report_path": os.path.join(root, "absent.plist"),
+                        "munki_archive_dir": archives,
+                        "munki_catalog_dir": catalog_dir,
+                    }
+                }
+            }
+            stat_mtime = os.path.getmtime
+
+            def mtime(path: Any) -> float:
+                if os.fspath(path) == refused:
+                    raise PermissionError(13, "Permission denied", path)
+                return stat_mtime(path)
+
+            with (
+                unittest.mock.patch.object(munki_managed.os.path, "getmtime", mtime),
+                unittest.mock.patch.object(
+                    munki_managed.dependencies, "verify_dependency", return_value=(True, "")
+                ),
+                unittest.mock.patch.object(
+                    munki_managed.dependencies, "resolve_path", return_value="/osqueryi"
+                ),
+                unittest.mock.patch.object(
+                    munki_managed, "query_managed_items", return_value=(["turbo"], "")
+                ),
+                unittest.mock.patch.object(
+                    munki_managed, "read_report_status", return_value=(None, set())
+                ),
+                unittest.mock.patch.object(
+                    munki_managed, "resolve_inventory_helper", return_value=""
+                ),
+            ):
+                index = munki_managed.load_managed(config)
+        self.assertEqual(index["fallback_report"], readable)
+        self.assertEqual(index["receipt_ids"], {"com.example.turbo"}, "a positive match kept")
+        self.assertFalse(index["receipt_ids_read"])
+        self.assertTrue(munki_managed.ownership_unknown(index))
+        self.assertIn("Archives", index["reason"])
+
+    PRODUCTION = [
+        {"name": "turbo", "receipts": [{"packageid": "com.example.turbo"}]},
+        {"name": "outset", "receipts": [{"packageid": "io.macadmins.Outset"}]},
+    ]
+
+    def test_a_readable_catalogs_owners_survive_an_unreadable_one(self) -> None:
+        index = self.load({"production": self.PRODUCTION, "testing": b"not a plist"}, ["turbo"])
+        self.assertEqual(index["receipt_ids"], {"com.example.turbo"}, "an owner erased")
+        self.assertEqual(index["receipt_ids_by_item"], {"turbo": {"com.example.turbo"}})
+        self.assertIn("io.macadmins.Outset", index["catalog_receipt_ids"])
+        self.assertFalse(index["receipt_ids_read"], "what is not matched is unknown")
+
+    def test_dot_files_and_folders_are_not_catalogs(self) -> None:
+        index = self.load(
+            {"production": self.PRODUCTION, ".DS_Store": b"\0Bud1", "stray": None}, ["turbo"]
+        )
+        self.assertTrue(index["receipt_ids_read"], "a stray entry withheld every package")
+
+    def test_nothing_enforced_still_reads_what_the_catalogs_list(self) -> None:
+        index = self.load({"production": self.PRODUCTION}, [])
+        self.assertFalse(index["available"])
+        self.assertTrue(index["receipt_ids_read"])
+        self.assertIn("io.macadmins.Outset", index["catalog_receipt_ids"], "IT packages it")
+        index = self.load({"production": self.PRODUCTION, "testing": b"not a plist"}, [])
+        self.assertFalse(index["receipt_ids_read"], "an unread catalog read as complete")
+
+    def test_a_malformed_receipt_keeps_the_valid_ids_and_is_not_complete(self) -> None:
+        stray = [
+            {"name": "turbo", "receipts": [{"packageid": "com.example.turbo"}, "stray"]},
+            {"name": "outset", "receipts": [{"packageid": ""}]},
+        ]
+        for catalog, item in ((stray, "turbo"), (stray, "outset")):
+            with self.subTest(item=item):
+                index = self.load({"production": catalog}, [item])
+                self.assertFalse(index["receipt_ids_read"], "a malformed receipt read as complete")
+        index = self.load({"production": stray}, ["turbo"])
+        self.assertEqual(index["receipt_ids"], {"com.example.turbo"}, "a valid id dropped")
+        not_a_list = [{"name": "turbo", "receipts": "com.example.turbo"}]
+        self.assertFalse(self.load({"production": not_a_list}, ["turbo"])["receipt_ids_read"])
+        self.assertTrue(self.load({"production": self.PRODUCTION}, ["turbo"])["receipt_ids_read"])
+
+    def test_a_report_that_read_is_not_named_unread_for_a_catalog_that_did_not(self) -> None:
+        # Nothing enforced and a catalog that did not read: the report did read, so Managed
+        # Packages lists no items without an error, while package commands stay withheld.
+        index = self.load({"production": self.PRODUCTION, "testing": b"not a plist"}, [])
+        self.assertFalse(index["receipt_ids_read"])
+        self.assertEqual(team_managed.munki_report(index), ({}, ""))
+
+    def test_a_helper_that_reads_no_catalog_is_not_complete(self) -> None:
+        # An empty catalog directory: the helper answers no rows and no error, which said
+        # complete where plistlib, reading the same directory, said unknown.
+        with tempfile.TemporaryDirectory() as catalog_dir:
+            with (
+                unittest.mock.patch.object(
+                    munki_managed, "resolve_inventory_helper", return_value="/helper"
+                ),
+                unittest.mock.patch.object(
+                    munki_managed, "catalog_via_helper", return_value=([], "")
+                ),
+            ):
+                reading = munki_managed.read_catalog_sources({}, catalog_dir, {"turbo"})
+        self.assertFalse(reading["complete"])
+
+    def test_a_complete_helper_read_with_nothing_enforced_parses_no_catalog(self) -> None:
+        with tempfile.TemporaryDirectory() as catalog_dir:
+            with (
+                unittest.mock.patch.object(
+                    munki_managed, "resolve_inventory_helper", return_value="/helper"
+                ),
+                unittest.mock.patch.object(
+                    munki_managed, "catalog_via_helper", return_value=([{"name": "x"}], "")
+                ),
+                unittest.mock.patch.object(
+                    munki_managed, "paths_from_helper_rows", return_value=(set(), set(), set())
+                ),
+                unittest.mock.patch.object(
+                    munki_managed, "receipts_by_item_from_helper_rows", return_value={}
+                ),
+                unittest.mock.patch.object(
+                    munki_managed, "receipts_from_helper_rows", return_value=set()
+                ),
+                unittest.mock.patch.object(
+                    munki_managed, "load_catalogs", side_effect=AssertionError("parsed")
+                ),
+            ):
+                reading = munki_managed.read_catalog_sources({}, catalog_dir, set())
+        self.assertTrue(reading["complete"])
+
+    def test_each_catalog_is_parsed_once(self) -> None:
+        with unittest.mock.patch.object(
+            munki_managed.plistlib, "load", wraps=plistlib.load
+        ) as parsed:
+            self.load({"production": self.PRODUCTION, "testing": self.PRODUCTION}, ["turbo"])
+        self.assertEqual(parsed.call_count, 2)
 
 
 class TheScopeCheckIsTheOnlyProbeThatLeavesTheConfiguredRoots(unittest.TestCase):

@@ -15,7 +15,7 @@ import os
 import re
 import shlex
 import sqlite3
-from typing import Any, Dict, List, Optional, Set, Tuple, cast
+from typing import Any, Dict, List, Mapping, Optional, Set, Tuple, cast
 
 import artifacts
 import build_caches
@@ -347,10 +347,40 @@ def git_records_age_note(payload: Dict[str, Any]) -> str:
     )
 
 
+# A Re-check's own submodule walks, by checkout path, beside git-repos.json rather than in it:
+# rewriting git-repos.json would move the fingerprint every git-repos clearance is held against.
+SUBMODULE_WALKS_FILENAME = "submodule-walks.json"
+SUBMODULE_WALKS_SCHEMA = 1
+# How long before a Git light's `checked_utc`, plus its duration, a walk may have started and
+# still be that run's: the light stamps its verdict after every repo is inspected.
+LIGHT_RUN_SLACK_SECONDS = 600.0
+# What a shallow item says when it hands over no command because no recent walk stands behind it.
+UNWALKED_REASON = "submodules not read since the Git light ran"
+# The seconds one Re-check spends walking, every checkout it walks together: the app stops a
+# Re-check at 60 (`RecheckOutcome.ceiling`), and the report still has to be built and printed
+# after the walks. A walk the budget stops names that and withholds its command.
+RECHECK_WALK_SECONDS = 40.0
+# How far ahead of this computer's clock a stored stamp may be and still be read: a stamp
+# further ahead was not written by a walk that has happened, so no age can be told from it.
+STAMP_SKEW_SECONDS = 60.0
+
+
 def resolve_reference_clones(
-    status_path: str, config: Optional[Dict[str, Any]] = None
+    status_path: str,
+    config: Optional[Dict[str, Any]] = None,
+    live: bool = False,
+    live_path: str = "",
+    walk_budget: Optional[checks_git.WalkBudget] = None,
 ) -> List[Resolution]:
     """Full clones of somebody else's project, where the use for them is reading.
+
+    `live` is the reference-clones Re-check's: it walks an already-shallow checkout's
+    submodules again (`checks_git.submodule_local_work`) instead of reading a stored walk, only
+    the checkout at `live_path` when one was asked about, and records each walk in
+    `SUBMODULE_WALKS_FILENAME` under the state lock (`record_live_walks`), so the next report
+    build, from any light, reads it instead of the light's older one. Otherwise the newest stored
+    walk, the light's or a Re-check's, is read, and `stored_walk_withheld` decides whether it
+    is still recent enough to hand a command over.
 
     Never blocking and never automated. Nothing here is drift: the checkout is doing its job,
     it simply contains history and vendored submodules that the job does not need. What
@@ -368,17 +398,50 @@ def resolve_reference_clones(
     from disk instead of repeating what the light last saw. A repo parked since the light ran
     is dropped here: this category re-checks live, so no narrowing step would drop it later.
     """
+    if "git" in dtconfig.lights_off(config or {}):
+        # No rows are published for a light that is off, so nothing here is worth a git launch.
+        return []
     candidates, _ = reference_clone_candidates(status_path, config or {})
     if not candidates:
         return []
     git_path = dependencies.resolve_path("git", config or {})
+    rechecked = read_live_walks(status_path)
+    git_light = git_light_run(status_path)
+    walked: Dict[str, Dict[str, Any]] = {}
+    # One budget for every walk this Re-check makes, so the walks together end before the app's
+    # ceiling, rather than each spending its own `SUBMODULE_WALK_SECONDS`. A Re-check that
+    # measures again after a collision passes `walk_budget` in, so its retry spends what its
+    # first attempt left rather than a second `RECHECK_WALK_SECONDS`.
+    budget = (walk_budget or checks_git.WalkBudget(seconds=RECHECK_WALK_SECONDS)) if live else None
     for repo in candidates:
-        # Already shallow, so listed only for its submodule history, and asked live whether
-        # removing that history would lose anything: the record's figures are the light's.
-        if repo.get("shallow"):
-            repo["submodule_local_work"] = checks_git.submodule_local_work(
-                str(repo.get("path", "")), git_path
-            )
+        # Already shallow, so listed only for its submodule history. Whether removing that
+        # history would lose anything is a walk: the Git light's, from the record, or a
+        # Re-check's, from SUBMODULE_WALKS_FILENAME, whichever is newer. Only this category's
+        # Re-check walks again, since a walk is hundreds of git launches and a report is built
+        # on every light run and re-check.
+        if not repo.get("shallow"):
+            continue
+        path = str(repo.get("path", ""))
+        if live and (not live_path or path == live_path):
+            stamp = dtcommon.utc_stamp()
+            repo["submodule_local_work"] = checks_git.submodule_local_work(path, git_path, budget)
+            repo["submodule_walked_utc"] = stamp
+            # A walk the budget cut short withholds this report's command, and is recorded only
+            # when it found work: recorded, a walk that found nothing but its stop would outrank
+            # the light's complete walk at every later report build, and not recorded, one that
+            # found work would leave the light's older clean walk handing the command over.
+            found = repo["submodule_local_work"]
+            if budget is None or not budget.spent or (found and checks_git.holds_known_work(found)):
+                walked[path] = {
+                    "walked_utc": stamp,
+                    "submodule_local_work": repo["submodule_local_work"],
+                }
+            continue
+        reason = newest_stored_walk(repo, rechecked.get(path), git_light)
+        if reason:
+            repo["submodule_local_work_withheld"] = reason
+    if walked:
+        record_live_walks(status_path, walked)
     any_shallow = any(repo.get("shallow") for repo in candidates)
     biggest = max(int(repo.get("pack_bytes", 0)) for repo in candidates)
     with_submodules = any(repo.get("submodule_history") for repo in candidates)
@@ -415,13 +478,14 @@ def resolve_reference_clones(
             ),
             items=[
                 item(
-                    "{} — {}MB of packs, {}{}".format(
+                    "{} — {}MB of packs, {}{}{}".format(
                         repo.get("name"),
                         int(repo.get("pack_bytes", 0)) // (1024 * 1024),
                         shallow_item_note(repo),
                         "no commit of yours"
                         if int(repo.get("own_commit_age_days", -1) or -1) < 0
                         else "your last commit {}d ago".format(repo.get("own_commit_age_days")),
+                        credential_item_note(repo),
                     ),
                     str(repo.get("path", "")),
                     reference_clone_command(repo),
@@ -432,15 +496,199 @@ def resolve_reference_clones(
     ]
 
 
+def newest_stored_walk(
+    repo: Dict[str, Any], rechecked: Optional[Dict[str, Any]], git_light: Tuple[float, float]
+) -> str:
+    """Put the newest stored walk on `repo` and return why it hands over no command, or "".
+
+    A Re-check's walk replaces the record's when it started no earlier. Then the walk withholds
+    when there is none, when it started more than `GIT_RECORDS_FRESH_HOURS` ago, or, for the
+    light's own walk, when the Git light ran again since without walking: a run that failed, or
+    one whose verdict was carried, leaves the record of an earlier run, and git-repos.json says
+    nothing about that.
+    """
+    record_stamp = str(repo.get("submodule_walked_utc", ""))
+    record_at = dtcommon.parse_utc_stamp(record_stamp)
+    record_age = dtcommon.age_seconds(record_stamp)
+    from_record = "submodule_local_work" in repo and record_at is not None
+    if isinstance(rechecked, dict) and "submodule_local_work" in rechecked:
+        recheck_stamp = str(rechecked.get("walked_utc", ""))
+        recheck_at = dtcommon.parse_utc_stamp(recheck_stamp)
+        recheck_age = dtcommon.age_seconds(recheck_stamp)
+        # At or after the light's: stamps have second precision, and a Re-check in the same
+        # second as the light's walk read the disk later. A stamp in the future is not a walk
+        # that happened, so it never outranks the record.
+        newer = recheck_at is not None and (
+            not from_record or record_at is None or recheck_at >= record_at
+        )
+        if newer and recheck_age is not None and recheck_age >= -STAMP_SKEW_SECONDS:
+            repo["submodule_local_work"] = rechecked["submodule_local_work"]
+            repo["submodule_walked_utc"] = recheck_stamp
+            return walk_age_reason(recheck_age)
+    if not from_record or record_age is None or record_age < -STAMP_SKEW_SECONDS:
+        return UNWALKED_REASON
+    light_age, light_duration = git_light
+    if light_age >= 0 and record_age > light_age + light_duration + LIGHT_RUN_SLACK_SECONDS:
+        return "the Git light ran since without reading its submodules"
+    return walk_age_reason(record_age)
+
+
+def walk_age_reason(age_seconds: float) -> str:
+    """Why a walk `age_seconds` old hands over no command, "" while it is recent enough."""
+    if age_seconds <= GIT_RECORDS_FRESH_HOURS * 3600:
+        return ""
+    return "submodules last read {:.1f}h ago, so press Re-check This before acting".format(
+        age_seconds / 3600
+    )
+
+
+def git_light_run(status_path: str) -> Tuple[float, float]:
+    """(seconds since the Git light's verdict in status.json was stamped, its duration), or
+    (-1.0, 0.0) when status.json or the light does not read."""
+    try:
+        with open(status_path) as handle:
+            status = json.load(handle)
+    except (OSError, ValueError):
+        return -1.0, 0.0
+    lights = status.get("lights") if isinstance(status, dict) else None
+    for light in lights if isinstance(lights, list) else []:
+        if isinstance(light, dict) and light.get("key") == "git":
+            age = dtcommon.age_seconds(str(light.get("checked_utc", "")))
+            duration = light.get("duration_seconds")
+            return (
+                -1.0 if age is None else age,
+                float(duration) if isinstance(duration, (int, float)) else 0.0,
+            )
+    return -1.0, 0.0
+
+
+def read_live_walks(status_path: str) -> Dict[str, Dict[str, Any]]:
+    """SUBMODULE_WALKS_FILENAME's walks by path; {} when it does not read."""
+    payload, _ = artifacts.load(
+        os.path.join(os.path.dirname(status_path), SUBMODULE_WALKS_FILENAME),
+        SUBMODULE_WALKS_SCHEMA,
+    )
+    walks = payload.get("walks")
+    return walks if isinstance(walks, dict) else {}
+
+
+def record_live_walks(status_path: str, walked: Dict[str, Dict[str, Any]]) -> None:
+    """Add a Re-check's walks to SUBMODULE_WALKS_FILENAME, read-modify-write under the state
+    lock, dropping any clean walk too old to hand a command over and any walk of a checkout
+    deleted from a folder still there (`checkout_deleted`) that git-repos.json no longer
+    lists, and keeping every other veto.
+    Best effort: a walk not recorded
+    only means the next report build reads an older one, which its age then withholds.
+
+    Two Re-checks can finish out of order, so a walk replaces the stored one only when it
+    started later (`newer_walk`), and the older, clean one finishing last never erases a veto."""
+    with artifacts.state_lock(status_path) as lock_error:
+        if lock_error:
+            dtcommon.log("reference clones: walk not recorded: " + lock_error)
+            return
+        # A dict comprehension: every walk still worth keeping. A clean one goes with age, since
+        # it could hand a command over only while recent; a veto stays until a later walk of
+        # its own checkout replaces it, since the Repositories tab and the duplicate row read
+        # it against git-repos.json's walk, which may be older still.
+        # The light's records: a checkout git-repos.json still lists keeps its veto, since the
+        # tab reads that record's command until the next light run drops it.
+        recorded = {
+            str(repo.get("path", ""))
+            for repo in read_git_records(
+                os.path.join(os.path.dirname(status_path), GIT_RECORDS_FILENAME)
+            ).get("repos", [])
+            if isinstance(repo, dict)
+        }
+        walks = {
+            path: walk
+            for path, walk in read_live_walks(status_path).items()
+            if isinstance(walk, dict)
+            and (walk_still_readable(walk) or walk.get("submodule_local_work") != [])
+            and (path in recorded or not checkout_deleted(path))
+        }
+        for path, walk in walked.items():
+            if newer_walk(walk, walks.get(path)):
+                walks[path] = walk
+        error = artifacts.publish(
+            os.path.join(os.path.dirname(status_path), SUBMODULE_WALKS_FILENAME),
+            SUBMODULE_WALKS_SCHEMA,
+            {"walks": walks},
+        )
+        if error:
+            dtcommon.log("reference clones: walk not recorded: " + error)
+
+
+def checkout_deleted(path: str) -> bool:
+    """Whether a walked checkout is gone from a folder that is still there: its veto then
+    guards nothing and no later walk of it will ever replace it. Gone only when `os.lstat`
+    says it is not there (`FileNotFoundError`, `NotADirectoryError`): any other error, such as
+    EACCES or a privacy permission taken away, says nothing about whether it will be back. A
+    checkout whose parent is gone too may be on a volume not mounted now, and its veto stays
+    for when it is back."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return os.path.isdir(os.path.dirname(path))
+    except OSError:
+        return False
+    return False
+
+
+def read_git_records(path: str) -> Dict[str, Any]:
+    """git-repos.json at `path`, {} when it does not read or is of another schema than
+    `checks_git.GIT_RECORDS_SCHEMA`: a schema 1 record's `local_work` and `removal_command` were
+    measured before every submodule, retired git dir and worktree was read, so nothing composes
+    a command from one."""
+    payload, _ = artifacts.load(path, checks_git.GIT_RECORDS_SCHEMA)
+    return payload
+
+
+def newer_walk(walk: Dict[str, Any], stored: Optional[Dict[str, Any]]) -> bool:
+    """Whether `walk` replaces `stored`: it started later, or at the same second and is anything
+    but clean (`[]`): found work, or read nothing (None), since a stamp has one-second
+    resolution and the walk that withholds is the safe one to keep."""
+    if stored is None:
+        return True
+    started = dtcommon.parse_utc_stamp(str(walk.get("walked_utc", "")))
+    before = dtcommon.parse_utc_stamp(str(stored.get("walked_utc", "")))
+    if started is None or before is None:
+        return before is None
+    if started != before:
+        return started > before
+    return walk.get("submodule_local_work") != []
+
+
+def vetoed_by_recheck(
+    repo: Mapping[str, Any], walk: Optional[Mapping[str, Any]], generated_utc: str
+) -> bool:
+    """Whether a stored Re-check walk of `repo` found work or read nothing, and started no
+    earlier than the record's own walk (`submodule_walked_utc`, else git-repos.json's
+    `generated_utc`): `rm -rf` or a move to the Trash would take what it found. A stamp that
+    does not parse on either side vetoes. The Repositories tab reads the same rule
+    (`SubmoduleWalkVeto`)."""
+    if not isinstance(walk, Mapping) or walk.get("submodule_local_work") == []:
+        return False
+    started = dtcommon.parse_utc_stamp(str(walk.get("walked_utc", "")))
+    light = dtcommon.parse_utc_stamp(str(repo.get("submodule_walked_utc") or generated_utc))
+    return started is None or light is None or started >= light
+
+
+def walk_still_readable(walk: Dict[str, Any]) -> bool:
+    """Whether a stored Re-check walk is worth keeping: its stamp parses, is not ahead of this
+    computer's clock by more than `STAMP_SKEW_SECONDS`, and is no older than
+    `GIT_RECORDS_FRESH_HOURS`. Any other walk could never hand a command over."""
+    age = dtcommon.age_seconds(str(walk.get("walked_utc", "")))
+    return age is not None and -STAMP_SKEW_SECONDS <= age <= GIT_RECORDS_FRESH_HOURS * 3600
+
+
 def reference_clone_candidates(
     status_path: str, config: Dict[str, Any]
 ) -> Tuple[List[Dict[str, Any]], List[str]]:
     """(records still reference clones on disk now, paths of those parked by GitIgnoreRepos)."""
-    records = os.path.join(os.path.dirname(status_path), GIT_RECORDS_FILENAME)
-    try:
-        with open(records) as handle:
-            payload = json.load(handle)
-    except (OSError, ValueError):
+    # Through `artifacts.load`, so a record of another schema, whose walks and URLs an older
+    # build wrote, lists nothing rather than composing a command from them.
+    payload = read_git_records(os.path.join(os.path.dirname(status_path), GIT_RECORDS_FILENAME))
+    if not payload:
         return [], []
     is_parked = checks_git.parked_matcher(config.get("git", {}).get("ignore_repos", []))
     floor_bytes = int(dtconfig.setting(config, "git", "reference_clone_floor_mb")) * 1024 * 1024
@@ -476,10 +724,15 @@ def reference_clone_candidates(
 SHALLOW_SUBMODULE_NOTE = (
     " A checkout that is already shallow is listed only for its submodule history, so its "
     "command works in place instead of cloning again: `submodule deinit --all --force`, then "
-    "removing `.git/modules`. It is handed over only when no submodule has modified or "
-    "untracked content and no submodule commit is out of every remote-tracking ref's reach, "
-    "counting branches, tags, stashes and reflogs; otherwise the row says which and has no "
-    "command, since removing that history is the only thing that would clear it."
+    "removing `.git/modules`. Both delete more than history, so every submodule, initialized "
+    "or not and nested ones included, is read on its own first. The command is handed over "
+    "only when none has modified content, untracked or ignored files, a checked-out commit "
+    "other than the recorded one, a staged or unmerged pointer, or a commit out of every "
+    "remote-tracking ref's reach, counting branches, tags, stashes and reflogs; when no "
+    "folder of one that is not initialized has files in it; when every git dir is under "
+    "`.git/modules`; and when every read succeeded. Otherwise the row names each submodule "
+    "and what it holds, and has no command, since removing that history is the only thing "
+    "that would clear it."
 )
 
 
@@ -488,11 +741,55 @@ def shallow_item_note(repo: Dict[str, Any]) -> str:
     if not repo.get("shallow"):
         return ""
     local_work = repo.get("submodule_local_work")
-    if local_work is False:
+    withheld = repo.get("submodule_local_work_withheld")
+    if withheld:
+        return "already shallow, {}, no command, ".format(withheld)
+    if local_work == []:
         return "already shallow, submodule history only, "
     if local_work:
-        return "already shallow, submodules have local work, no command, "
+        return "already shallow, submodules have local work: {}, no command, ".format(
+            "; ".join(str(each) for each in local_work)
+        )
     return "already shallow, submodule local work could not be read, no command, "
+
+
+# Said on a full clone's item when its remote's URL had a user name or token in it.
+REMOTE_CREDENTIAL_NOTE = (
+    ", its remote's URL has a user name, token or query in it, which the command leaves out: "
+    "supply it yourself when git asks"
+)
+
+
+# Said on a full clone's item when a clone made elsewhere would not reach its remote's address:
+# a rule kept in the checkout, or one of the operator's own matching only the redacted URL.
+REMOTE_REWRITE_LOCAL_NOTE = (
+    ", its remote's URL is expanded by a url.<base>.insteadOf rule that a clone made elsewhere "
+    "would not apply the same way, one kept in this checkout or one of yours that matches the "
+    "URL only without its credential, so no command: make your own git config expand both "
+    "alike, and the next Git light run hands one over"
+)
+
+
+# Said on a full clone's item whose record does not say whether a rule rewrites its remote,
+# which only a record an older build wrote leaves out: no command until the light runs again.
+OLDER_RECORD_NOTE = (
+    ", its record was written by an older build that did not check its remote's insteadOf "
+    "rules, so no command: the next Git light run hands one over"
+)
+
+
+def credential_item_note(repo: Dict[str, Any]) -> str:
+    """`REMOTE_CREDENTIAL_NOTE` for a full clone whose remote's URL had a credential in it, by
+    the light's record or by the URL itself in a record written before the light redacted it;
+    `REMOTE_REWRITE_LOCAL_NOTE` or, for a record with no `remote_rewrite_local` at all,
+    `OLDER_RECORD_NOTE` where `reference_clone_command` withholds the clone; "" otherwise. A
+    shallow checkout's command clones nothing, so it says nothing."""
+    if repo.get("shallow"):
+        return ""
+    if repo.get("remote_rewrite_local", True):
+        return REMOTE_REWRITE_LOCAL_NOTE if "remote_rewrite_local" in repo else OLDER_RECORD_NOTE
+    _, in_url = checks_git.redact_remote_url(str(repo.get("remote_url", "")))
+    return REMOTE_CREDENTIAL_NOTE if repo.get("remote_credential") or in_url else ""
 
 
 def reference_clone_command(repo: Dict[str, Any]) -> str:
@@ -505,17 +802,38 @@ def reference_clone_command(repo: Dict[str, Any]) -> str:
     """
     path = str(repo.get("path", ""))
     if repo.get("shallow"):
-        if not path or repo.get("submodule_local_work") is not False:
+        # Only on a read that found nothing: None is unread and a list names what is there.
+        if (
+            not path
+            or repo.get("submodule_local_work") != []
+            or repo.get("submodule_local_work_withheld")
+        ):
             return ""
         return "{} && {}".format(
-            shell_command("git -C", shell_argument(path), "submodule deinit --all --force"),
+            # `--work-tree`, as the walk read it: a `core.worktree` naming an enclosing folder
+            # made the deinit clear that folder's submodule copy instead.
+            shell_command(
+                "git -C",
+                shell_argument(path),
+                "--work-tree=" + shell_argument(path),
+                "submodule deinit --all --force",
+            ),
             shell_command("rm -rf", shell_argument(os.path.join(path, ".git", "modules"))),
         )
-    url = str(repo.get("remote_url", ""))
+    # A record without `remote_rewrite_local` was written by an older build, which stored the
+    # URL an `insteadOf` rule rewrote, with any token the rule put in its path: none is handed
+    # over until the next Git light run rewrites the record.
+    if repo.get("remote_rewrite_local", True):
+        # The URL means something only inside this checkout, and the expanded one may hold a
+        # token: neither is handed over.
+        return ""
+    # Redacted again here, as every reader of a stored URL does.
+    url, _ = checks_git.redact_remote_url(str(repo.get("remote_url", "")))
     destination = shallow_destination(path)
     if not url or not destination:
         return ""
-    return "git clone --depth 1 --single-branch --no-recurse-submodules {} {}".format(
+    # `--` so a URL starting with `-` is never read as an option.
+    return "git clone --depth 1 --single-branch --no-recurse-submodules -- {} {}".format(
         shlex.quote(url), shlex.quote(destination)
     )
 
@@ -577,16 +895,14 @@ def resolve_duplicate_recipe_repos(
     work. Those repos are left out of every row, as a recorded clearance leaves them out when
     any light republishes - so the two agree until light 2 runs again and files them afresh.
     """
-    path = os.path.join(os.path.dirname(status_path), GIT_RECORDS_FILENAME)
-    try:
-        with open(path) as handle:
-            payload = json.load(handle)
-    except (OSError, ValueError):
+    payload = read_git_records(os.path.join(os.path.dirname(status_path), GIT_RECORDS_FILENAME))
+    if not payload:
         return []
     known = autopkg_repo_names()
     if not known:
         return []
     age_note = git_records_age_note(payload)
+    walks = read_live_walks(status_path)
 
     reproducible: List[Dict[str, Any]] = []
     holds_work: List[Dict[str, Any]] = []
@@ -604,7 +920,13 @@ def resolve_duplicate_recipe_repos(
         # or a commit on another local branch is lost with the copy as surely as a dirty tree,
         # and a record that could not say - or predates the field - is not shown reproducible.
         # The same split light 2 counts by, so a reproducible duplicate's problem fails nothing.
-        if checks_git.reproducible_duplicate(repo, known):
+        walk = walks.get(str(repo.get("path", "")))
+        vetoed = vetoed_by_recheck(repo, walk, str(payload.get("generated_utc", "")))
+        if vetoed and isinstance(walk, Mapping):
+            # The record says none; only the walk knows why it is not reproducible, so the row
+            # names that rather than "unknown state" (`describe_uncommitted`).
+            repo = dict(repo, recheck_found=walk.get("submodule_local_work"))
+        if checks_git.reproducible_duplicate(repo, known) and not vetoed:
             reproducible.append(repo)
         elif str(repo.get("path", "")) in (settled or set()):
             settled_work.append(repo)
@@ -729,13 +1051,10 @@ def narrow_duplicate_rows(
     answers *unknown* when that is all that is left. Rows come back with only the items
     `rows` had, so a re-check of one item answers for that item.
     """
-    records_path = os.path.join(os.path.dirname(status_path), GIT_RECORDS_FILENAME)
-    payload: Any = {}
-    try:
-        with open(records_path) as handle:
-            payload = json.load(handle)
-    except (OSError, ValueError):
-        pass  # unreadable is caught before this by the category's backing check
+    # Unreadable, or of another schema, is caught before this by the category's backing check.
+    payload: Any = read_git_records(
+        os.path.join(os.path.dirname(status_path), GIT_RECORDS_FILENAME)
+    )
     recorded_repos = payload.get("repos", []) if isinstance(payload, dict) else []
     # Keyed by path, the key every item has.
     recorded = {
@@ -790,6 +1109,14 @@ def describe_uncommitted(repo: Dict[str, Any]) -> str:
     parts = []
     if repo.get("dirty_count"):
         parts.append("{} dirty".format(repo["dirty_count"]))
+    # A Re-check walk newer than the record found work, or could not read (`vetoed_by_recheck`).
+    if "recheck_found" in repo:
+        found = repo["recheck_found"]
+        parts.append(
+            "a Re-check found " + "; ".join(str(phrase) for phrase in found)
+            if isinstance(found, list) and found
+            else "a Re-check could not read its submodules"
+        )
     if repo.get("worktree_of"):
         if repo.get("head_only_commits"):
             parts.append("{} only its HEAD reaches".format(repo["head_only_commits"]))
@@ -800,6 +1127,9 @@ def describe_uncommitted(repo: Dict[str, Any]) -> str:
         parts.append("{} on local branches no remote has".format(repo["local_branch_commits"]))
     if repo.get("stash_present"):
         parts.append("a stash")
+    # Found by the Git light's submodule walk, which no count above covers.
+    if repo.get("local_work") == checks_git.LOCAL_WORK_SUBMODULES:
+        parts.append(checks_git.LOCAL_WORK_SUBMODULES)
     return ", ".join(parts) or "unknown state"
 
 
@@ -868,11 +1198,8 @@ def resolve_git_repos(status_path: str, claimed: Optional[Set[str]] = None) -> L
     row was also actively unhelpful: it buried the one repo with unpushed commits — the only
     case where doing nothing risks losing work — among seventeen that are merely on a branch.
     """
-    path = os.path.join(os.path.dirname(status_path), GIT_RECORDS_FILENAME)
-    try:
-        with open(path) as handle:
-            payload = json.load(handle)
-    except (OSError, ValueError):
+    payload = read_git_records(os.path.join(os.path.dirname(status_path), GIT_RECORDS_FILENAME))
+    if not payload:
         return []
     already_reported = claimed or set()
     # Skipped rather than downgraded: a repo a more specific resolver already named is fully

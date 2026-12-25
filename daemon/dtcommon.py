@@ -242,6 +242,11 @@ def log(message: str) -> None:
                 pass  # a broken log must never interrupt a check
 
 
+# The value in `run`'s `extra_env` that removes a variable from the child's environment. A NUL,
+# which no environment value can contain, so it can never be meant literally.
+UNSET_ENV = "\x00"
+
+
 def run(
     argv: Sequence[str],
     timeout: int = DEFAULT_TIMEOUT_SECONDS,
@@ -256,13 +261,17 @@ def run(
     terminates on its own rather than waiting on a writer that never goes away.
 
     `extra_env` is merged over the inherited environment, for callers that need a child to
-    behave non-interactively. Merged rather than replacing: a child handed a bare environment
-    loses PATH and the user's own configuration, which is a different bug.
+    behave non-interactively; a value of `UNSET_ENV` removes that variable instead. Merged
+    rather than replacing: a child handed a bare environment loses PATH and the user's own
+    configuration, which is a different bug.
     """
     environment = None
     if extra_env:
         environment = dict(os.environ)
         environment.update(extra_env)
+        # A variable `extra_env` sets to `UNSET_ENV` is removed rather than set.
+        for name in [name for name, value in extra_env.items() if value == UNSET_ENV]:
+            environment.pop(name, None)
     # Every curl reports the body bytes it received on a marked stderr line (transfer_bytes),
     # and a transfer nothing can count is recorded by name: never 0 (rule 2).
     command, sizing = transfer_bytes.instrument(argv)

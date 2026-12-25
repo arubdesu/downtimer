@@ -211,6 +211,40 @@ class OrphanedReceipt(Fixture):
             ("sudo pkgutil --forget " + PACKAGE_ID, ""),
         )
 
+    def test_an_orphan_whose_framework_directory_stands_is_not_forgotten(self) -> None:
+        # The app is gone and the framework's listed file too, but the framework's directory,
+        # which `payload_files` drops because it exists, is still on disk: `--forget` would
+        # leave it with no record of what installed it.
+        framework = os.path.join(self.root, "Library/Frameworks/Blaster.framework")
+        os.makedirs(os.path.join(framework, "Versions"))
+        self.install(
+            PACKAGE_ID,
+            [
+                "Applications/Blaster.app/Contents/MacOS/Blaster",
+                "Library/Frameworks/Blaster.framework/Versions/A/Blaster",
+            ],
+            [
+                ".",
+                "Library",
+                "Library/Frameworks",
+                "Library/Frameworks/Blaster.framework",
+                "Library/Frameworks/Blaster.framework/Versions",
+            ],
+        )
+        listed = pkg_receipts.payload_files(PACKAGE_ID, self.root, self.pkgutil) or []
+        self.assertFalse(any(os.path.lexists(path) for path in listed), "no listed file stands")
+        receipt: pkg_receipts.Receipt = {
+            "package_id": PACKAGE_ID,
+            "version": "1.0",
+            "location": self.root,
+            "install_epoch": 0.0,
+            "receipt_path": "",
+            "installer": "",
+        }
+        command, words = pkg_receipts.orphan_command(receipt, listed, self.pkgutil)
+        self.assertEqual(command, "")
+        self.assertIn(framework, words)
+
 
 class ReceiptSymlinks(Fixture):
     """Gap 3: symlinks are only in the unfiltered list, and are removed with `rm`."""

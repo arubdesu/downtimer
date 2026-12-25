@@ -60,6 +60,7 @@ import json
 import os
 import plistlib
 import re
+import stat
 import time
 from typing import Any, Callable, Dict, List, NotRequired, Optional, Set, Tuple, TypedDict
 
@@ -85,6 +86,50 @@ NON_ALPHANUMERIC = re.compile(r"[^a-z0-9]+")
 VERDICT_MANAGED = "managed"
 # How `ManagedPackagesMine` names a munki item: team_managed.MUNKI and its separator.
 MINE_PREFIX = "munki:"
+
+
+# How every note for a command withheld over an unread munki reading ends, which is how a later
+# step recognizes such a note whatever went unread (`withheld_for_munki`).
+UNREAD_NOTE_ENDING = "so whether munki enforces it is unknown and no command is handed over"
+# Said on a package or tool whose command was withheld because munki manages items here and its
+# catalog was not read in full, so whether munki enforces this one is unknown.
+UNREAD_CATALOG_NOTE = "munki's catalog was not read, " + UNREAD_NOTE_ENDING
+
+
+def unread_note(managed: Optional["ManagedIndex"]) -> str:
+    """Why a command is withheld over munki, by what did not read: munki's report itself, with
+    the reason it did not (osqueryi unusable, a failed query), or else its catalog. An index
+    without `report_read` read its report exactly when it is `available`; no index at all is
+    never withheld over (`ownership_unknown`), and reads as the catalog."""
+    if managed and not managed.get("report_read", managed["available"]):
+        return "munki's report was not read ({}), {}".format(
+            managed["reason"] or "no reason given", UNREAD_NOTE_ENDING
+        )
+    return UNREAD_CATALOG_NOTE
+
+
+# `ManagedIndex["reason"]` when `AutopkgExemptMunkiManaged` is off: nothing is exempt, and
+# munki's report is not read, so nothing that needs it (carafe's formulae) can be known.
+EXEMPTION_OFF_REASON = "disabled by preference"
+
+
+def withheld_for_munki(note: str) -> bool:
+    """Whether `note` is one `unread_note` wrote, so the command it withholds stays withheld."""
+    return note.endswith(UNREAD_NOTE_ENDING)
+
+
+def ownership_unknown(managed: Optional["ManagedIndex"]) -> bool:
+    """Whether which packages munki enforces was not read: a catalog did not read, or the report
+    itself did not (osqueryi unusable, a failed query), on a Mac with a munki report. Anything
+    no read catalog matched may then be munki's. `receipt_ids_read` is true wherever munki does
+    not manage this Mac or the exemption is switched off, so those are known, not unknown."""
+    return bool(managed and not managed["receipt_ids_read"])
+
+
+def ownership_note(managed: Optional["ManagedIndex"]) -> str:
+    """`unread_note` when `ownership_unknown`, else "": what the recipe map records for the
+    report build, which has no index of its own to ask."""
+    return unread_note(managed) if ownership_unknown(managed) else ""
 
 
 class RunStatus(TypedDict):
@@ -135,6 +180,23 @@ class ManagedIndex(TypedDict):
     # The report the items were read from, the live one or the archive standing in; "" when none
     # was read. `team_managed` reads its versions from the same file, so the two cannot disagree.
     report_path: NotRequired[str]
+    # Whether munki's report was read, or there is none because munki does not manage this Mac:
+    # either way the enforced list is a reading. Apart from `receipt_ids_read`, which is about
+    # the catalog, so a report that read is not named unread for a catalog that did not.
+    report_read: NotRequired[bool]
+
+
+def report_unreachable(report_path: str) -> Optional[str]:
+    """Why munki's report could not be reached, "" when it is there, None when it is not:
+    `os.stat`'s error for any failure but the path being absent, where `os.path.exists` read a
+    folder this user cannot enter as no report at all."""
+    try:
+        os.stat(report_path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as error:
+        return error.strerror or type(error).__name__
+    return ""
 
 
 def load_managed(config: Dict[str, Any], session: Optional[Dict[str, Any]] = None) -> ManagedIndex:
@@ -172,13 +234,33 @@ def load_managed(config: Dict[str, Any], session: Optional[Dict[str, Any]] = Non
     }
 
     if not bool(usage_config.get("exempt_munki_managed", True)):
-        index["reason"] = "disabled by preference"
+        index["reason"] = EXEMPTION_OFF_REASON
         # The operator's choice that nothing is exempt, so "none" is the answer, not a gap.
         index["receipt_ids_read"] = True
+        index["report_read"] = True
         return index
     read_path = report_path
-    if not os.path.exists(report_path):
-        read_path, age_hours = newest_archived_report(archive_dir, max_age_days)
+    unreachable = report_unreachable(report_path)
+    # An archive that does not read can be newer than the one that did, so what the older one
+    # leaves unmatched is not known to be the user's: positive matches stay, the rest is unknown.
+    archive_unread: List[str] = []
+    if unreachable is None or unreachable:
+        read_path, age_hours = newest_archived_report(archive_dir, max_age_days, archive_unread)
+        if not read_path and archive_unread and not unreachable:
+            # No live report, and archives that would say whether munki ran here do not read:
+            # that is not "munki does not manage this Mac", so ownership stays unknown.
+            index["reason"] = "munki's archived reports in {} could not be read ({})".format(
+                archive_dir, archive_unread[0]
+            )
+            return index
+        if not read_path and unreachable:
+            # Not a missing report: a folder this user cannot enter, or a read that failed, says
+            # nothing about whether munki manages this Mac, so which packages it enforces stays
+            # unknown and no command is handed over for any of them.
+            index["reason"] = "munki's install report at {} could not be read ({})".format(
+                report_path, unreachable
+            )
+            return index
         if not read_path:
             index["reason"] = "no munki install report at {}, no usable archive in {}".format(
                 report_path, archive_dir
@@ -186,6 +268,7 @@ def load_managed(config: Dict[str, Any], session: Optional[Dict[str, Any]] = Non
             # No report and no recent archive is a Mac munki does not manage, the same reading
             # the app exemption gives it, so no package is munki's.
             index["receipt_ids_read"] = True
+            index["report_read"] = True
             return index
         index["fallback_report"] = read_path
         index["fallback_age_hours"] = age_hours
@@ -209,9 +292,16 @@ def load_managed(config: Dict[str, Any], session: Optional[Dict[str, Any]] = Non
     if query_error:
         index["reason"] = query_error
         return index
+    index["report_read"] = True
     if not items:
         index["reason"] = "munki manages nothing in {}".format(", ".join(wanted))
-        index["receipt_ids_read"] = True
+        # Nothing enforced is a reading, but a package any catalog lists is still IT's, and
+        # which those are is only known from a catalog that read in full.
+        reading = read_catalog_sources(config, catalog_dir, set())
+        index["catalog_receipt_ids"] = reading["catalog_receipt_ids"]
+        index["receipt_ids_read"] = reading["complete"] and not archive_unread
+        if archive_unread:
+            index["reason"] = archive_unread_reason(archive_dir, archive_unread)
         return index
     index["last_run"], report_display_names = read_report_status(read_path, set(items))
     index["report_path"] = read_path
@@ -220,36 +310,20 @@ def load_managed(config: Dict[str, Any], session: Optional[Dict[str, Any]] = Non
     # else they installed does. The report still lists it, so the table keeps its row.
     mine = mine_items(config)
     items = [item for item in items if item not in mine]
-
-    # Helper first, plistlib second. Both answer the same question; the helper is where the
-    # reading lives that osquery cannot do, and its absence costs precision rather than the
-    # exemption itself.
-    helper = resolve_inventory_helper(config)
-    paths: Set[str] = set()
-    display_names: Set[str] = set()
-    mapped_items: Set[str] = set()
-    by_item: Optional[Dict[str, Set[str]]] = None
-    catalog_receipt_ids: Optional[Set[str]] = None
-    if helper:
-        rows, helper_error = catalog_via_helper(helper, catalog_dir)
-        if helper_error:
-            dtcommon.log("munki: {}; falling back to plistlib".format(helper_error))
-        else:
-            paths, display_names, mapped_items = paths_from_helper_rows(rows, set(items))
-            by_item = receipts_by_item_from_helper_rows(rows, set(items))
-            catalog_receipt_ids = receipts_from_helper_rows(rows, None)
-            index["catalog_source"] = "downtimer-inventory"
-    if not mapped_items:
-        paths, display_names, mapped_items = read_catalog_paths(catalog_dir, set(items))
-        index["catalog_source"] = index["catalog_source"] or "plistlib"
-    if by_item is None:
-        # A helper built before it reported receipts, or no helper: plistlib reads them.
-        by_item = read_catalog_receipts_by_item(catalog_dir, set(items))
-        catalog_receipt_ids = read_catalog_receipts(catalog_dir, None)
-    index["receipt_ids_by_item"] = by_item or {}
-    index["receipt_ids"] = union_of(by_item) if by_item is not None else set()
-    index["catalog_receipt_ids"] = catalog_receipt_ids or set()
-    index["receipt_ids_read"] = by_item is not None
+    reading = read_catalog_sources(config, catalog_dir, set(items))
+    index["catalog_source"] = reading["source"]
+    paths = reading["paths"]
+    display_names = reading["display_names"]
+    mapped_items = reading["mapped_items"]
+    # Positive matches from the catalogs that read are kept whether or not every one did: an
+    # unread `testing` says nothing about what `production` enforces. Only what is *not* matched
+    # is unknown, which `receipt_ids_read` says.
+    index["receipt_ids_by_item"] = reading["by_item"]
+    index["receipt_ids"] = union_of(reading["by_item"])
+    index["catalog_receipt_ids"] = reading["catalog_receipt_ids"]
+    index["receipt_ids_read"] = reading["complete"] and not archive_unread
+    if archive_unread:
+        index["reason"] = archive_unread_reason(archive_dir, archive_unread)
     index["item_count"] = len(items)
     index["mapped_paths"] = paths
     # Display names matter as much as item names: `munkitools` installs an app called Managed
@@ -276,8 +350,22 @@ def mine_items(config: Dict[str, Any]) -> Set[str]:
     }
 
 
-def newest_archived_report(archive_dir: str, max_age_days: int) -> Tuple[str, float]:
+def archive_unread_reason(archive_dir: str, archive_unread: List[str]) -> str:
+    """Name the archived report that did not read, so ownership left unknown says why."""
+    return (
+        "an archived munki report in {} could not be read ({}), so a newer report may list "
+        "more".format(archive_dir, archive_unread[0])
+    )
+
+
+def newest_archived_report(
+    archive_dir: str, max_age_days: int, unread: Optional[List[str]] = None
+) -> Tuple[str, float]:
     """(path, age in hours) of the most recent archived report, or ("", 0.0) if none is usable.
+
+    Appended to `unread`: why the folder or an archive in it could not be read, for any failure
+    but absence. Absent is no archive; unreadable says nothing about whether munki manages this
+    Mac, which `load_managed` then leaves unknown.
 
     Chosen by mtime rather than by the stamp in the filename, because the two mean different
     things: munki renames the live file, and rename preserves mtime, so mtime dates the run that
@@ -290,6 +378,10 @@ def newest_archived_report(archive_dir: str, max_age_days: int) -> Tuple[str, fl
         entry_names = os.listdir(archive_dir)
     except OSError as directory_error:
         dtcommon.log("munki: no archived reports ({})".format(directory_error))
+        if unread is not None and not isinstance(
+            directory_error, (FileNotFoundError, NotADirectoryError)
+        ):
+            unread.append(directory_error.strerror or type(directory_error).__name__)
         return "", 0.0
 
     newest_path = ""
@@ -302,7 +394,11 @@ def newest_archived_report(archive_dir: str, max_age_days: int) -> Tuple[str, fl
         entry_path = os.path.join(archive_dir, entry_name)
         try:
             modified = os.path.getmtime(entry_path)
-        except OSError:
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as entry_error:
+            if unread is not None:
+                unread.append(entry_error.strerror or type(entry_error).__name__)
             continue
         if modified > newest_modified:
             newest_modified, newest_path = modified, entry_path
@@ -437,12 +533,12 @@ def catalog_via_helper(helper: str, catalog_dir: str) -> Tuple[List[Dict[str, An
     for note in notes:
         dtcommon.log("munki: {}".format(note))
     catalog = [row for row in rows if isinstance(row, dict)]
-    # The helper exits 0 when a catalog is unreadable, so one stray file does not cost the rest.
-    # No rows beside an error is every catalog unread, and returned as rows it would read as
-    # "munki enforces no package"; as an error it reaches the plistlib fallback, which says
-    # unknown honestly.
-    if not catalog and notes:
-        return [], "inventory helper read no catalog: {}".format(notes[0][:160])
+    # The helper exits 0 when a catalog is unreadable and returns the rows of the rest. Those
+    # rows are not every package munki enforces, and returned as rows they would read as
+    # "munki enforces none of the others"; as an error they reach the plistlib fallback, which
+    # skips Finder's dot files and otherwise says unknown honestly.
+    if notes:
+        return [], "inventory helper did not read every catalog: {}".format(notes[0][:160])
     return catalog, ""
 
 
@@ -511,34 +607,153 @@ def union_of(by_item: Dict[str, Set[str]]) -> Set[str]:
     return {package_id for listed in by_item.values() for package_id in listed}
 
 
-def read_catalog_paths(catalog_dir: str, items: Set[str]) -> Tuple[Set[str], Set[str], Set[str]]:
-    """(app paths, display names, items that declared a path) for the managed set, from pkginfo.
+class CatalogReading(TypedDict):
+    """What munki's catalogs say about the managed items, from the helper or plistlib.
 
-    Parsed with plistlib rather than the `plist` table because a catalog is a top-level array and
-    the table drops the index, leaving every pkginfo's fields indistinguishable from every
-    other's. Unreadable catalogs are normal on a standard-user Mac and cost only precision.
+    `by_item` and `catalog_receipt_ids` hold what the catalogs that read list; `complete` is
+    whether every catalog read, so that an id missing from them is known not to be listed.
     """
-    paths: Set[str] = set()
-    display_names: Set[str] = set()
-    mapped: Set[str] = set()
+
+    source: str
+    paths: Set[str]
+    display_names: Set[str]
+    mapped_items: Set[str]
+    by_item: Dict[str, Set[str]]
+    catalog_receipt_ids: Set[str]
+    complete: bool
+
+
+def read_catalog_sources(
+    config: Dict[str, Any], catalog_dir: str, items: Set[str]
+) -> CatalogReading:
+    """The catalog read for `items`: the inventory helper first, plistlib for whatever it could
+    not answer, each catalog parsed once (`load_catalogs`).
+
+    Helper first, plistlib second. Both answer the same question; the helper is where the
+    reading lives that osquery cannot do, and its absence costs precision rather than the
+    exemption itself.
+    """
+    reading: CatalogReading = {
+        "source": "",
+        "paths": set(),
+        "display_names": set(),
+        "mapped_items": set(),
+        "by_item": {},
+        "catalog_receipt_ids": set(),
+        "complete": False,
+    }
+    helper = resolve_inventory_helper(config)
+    helper_receipts: Optional[Dict[str, Set[str]]] = None
+    if helper:
+        rows, helper_error = catalog_via_helper(helper, catalog_dir)
+        if not helper_error and not rows:
+            # No rows and no error reads no catalog: an empty directory, or one of folders only.
+            # plistlib reads the same directory and says, from no catalogs, that it is unknown.
+            helper_error = "the inventory helper read no catalog"
+        if helper_error:
+            dtcommon.log("munki: {}; falling back to plistlib".format(helper_error))
+        else:
+            paths, names, mapped = paths_from_helper_rows(rows, items)
+            reading.update({"paths": paths, "display_names": names, "mapped_items": mapped})
+            helper_receipts = receipts_by_item_from_helper_rows(rows, items)
+            reading["source"] = "downtimer-inventory"
+            if helper_receipts is not None:
+                reading["by_item"] = helper_receipts
+                reading["catalog_receipt_ids"] = receipts_from_helper_rows(rows, None) or set()
+                reading["complete"] = True
+    # With nothing enforced there is nothing for plistlib to map, so a helper that read every
+    # catalog's receipts has answered in full.
+    if (reading["mapped_items"] or not items) and helper_receipts is not None:
+        return reading
+    catalogs, unread = load_catalogs(catalog_dir)
+    if not reading["mapped_items"]:
+        paths, names, mapped = paths_from_catalogs(catalogs, items)
+        reading.update({"paths": paths, "display_names": names, "mapped_items": mapped})
+        reading["source"] = reading["source"] or "plistlib"
+    if helper_receipts is None:
+        # A helper built before it reported receipts, or no helper: plistlib reads them.
+        reading["by_item"] = receipts_from_catalogs(catalogs, items)
+        reading["catalog_receipt_ids"] = union_of(receipts_from_catalogs(catalogs, None))
+        # A receipt entry that is not a package id may be the one naming a package here, so a
+        # catalog holding one is not read in full, whatever its valid ids say.
+        reading["complete"] = unread == [] and bool(catalogs) and not malformed_receipts(catalogs)
+    return reading
+
+
+def load_catalogs(catalog_dir: str) -> Tuple[List[List[Dict[str, Any]]], Optional[List[str]]]:
+    """(each catalog's pkginfo, the names of entries that did not read as one), None in place of
+    the names when the directory itself does not list.
+
+    Unreadable is the normal state on a standard-user Mac - the directory is root:admin 0750.
+    A name starting with `.` (Finder's `.DS_Store`) and anything that is not a file, such as a
+    stray folder, is not a catalog and is skipped; munki writes neither. A file that does not
+    parse, or is not a list, is named in the second list and logged, and makes every package's
+    ownership unknown to the caller, because the others are not every package munki enforces.
+    """
     try:
         catalog_names = sorted(os.listdir(catalog_dir))
     except OSError as directory_error:
-        dtcommon.log("munki: no catalog detail ({}); names only".format(directory_error))
-        return paths, display_names, mapped
-
+        dtcommon.log(
+            "munki: catalog directory unread ({}); exemption unknown".format(directory_error)
+        )
+        return [], None
+    catalogs: List[List[Dict[str, Any]]] = []
+    unread: List[str] = []
     for catalog_name in catalog_names:
         catalog_path = os.path.join(catalog_dir, catalog_name)
+        if catalog_name.startswith("."):
+            continue
+        # `os.stat`, not `os.path.isfile`: a link into a folder this user cannot enter fails the
+        # lookup, which is unread, not a known non-file. Absent (a dangling link) is skipped.
+        try:
+            mode = os.stat(catalog_path).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as lookup_error:
+            dtcommon.log("munki: catalog {} unread ({})".format(catalog_name, lookup_error))
+            unread.append(catalog_name)
+            continue
+        if not stat.S_ISREG(mode):
+            continue
         try:
             with open(catalog_path, "rb") as catalog_handle:
                 entries = plistlib.load(catalog_handle)
         except dtcommon.PLIST_READ_ERRORS as catalog_error:
-            dtcommon.log_debug("munki: skipping catalog {}: {}".format(catalog_name, catalog_error))
+            dtcommon.log("munki: catalog {} unread ({})".format(catalog_name, catalog_error))
+            unread.append(catalog_name)
             continue
         if not isinstance(entries, list):
+            dtcommon.log("munki: catalog {} is not a list of pkginfo".format(catalog_name))
+            unread.append(catalog_name)
             continue
+        if not all(isinstance(entry, dict) for entry in entries):
+            # The Swift helper refuses such a catalog, and the entry dropped may be the pkginfo
+            # naming an app: kept, the rest would read as the whole catalog.
+            dtcommon.log(
+                "munki: catalog {} has an entry that is not a pkginfo".format(catalog_name)
+            )
+            unread.append(catalog_name)
+            continue
+        catalogs.append(list(entries))
+    return catalogs, unread
+
+
+def paths_from_catalogs(
+    catalogs: List[List[Dict[str, Any]]], items: Set[str]
+) -> Tuple[Set[str], Set[str], Set[str]]:
+    """(app paths, display names, items that declared a path) for the managed set, from pkginfo.
+
+    Parsed with plistlib rather than the `plist` table because a catalog is a top-level array and
+    the table drops the index, leaving every pkginfo's fields indistinguishable from every
+    other's. A catalog that did not read costs only precision here: its items are matched by name,
+    as with the whole directory unread.
+    """
+    paths: Set[str] = set()
+    display_names: Set[str] = set()
+    mapped: Set[str] = set()
+    for entries in catalogs:
         for entry in entries:
-            if not isinstance(entry, dict) or str(entry.get("name", "")) not in items:
+            if str(entry.get("name", "")) not in items:
                 continue
             display_names.add(str(entry.get("display_name", "")))
             found = pkginfo_app_paths(entry)
@@ -548,12 +763,52 @@ def read_catalog_paths(catalog_dir: str, items: Set[str]) -> Tuple[Set[str], Set
     return paths, display_names, mapped
 
 
-def read_catalog_receipts(catalog_dir: str, items: Optional[Set[str]]) -> Optional[Set[str]]:
-    """Package ids in the named items' `receipts` lists (None: every item's), None if none read.
+def receipts_from_catalogs(
+    catalogs: List[List[Dict[str, Any]]], items: Optional[Set[str]]
+) -> Dict[str, Set[str]]:
+    """{item: package ids in its `receipts`} for the named items (None: every item's)."""
+    by_item: Dict[str, Set[str]] = {}
+    for entries in catalogs:
+        for entry in entries:
+            name = str(entry.get("name", ""))
+            if items is not None and name not in items:
+                continue
+            receipts = entry.get("receipts")
+            for receipt in receipts if isinstance(receipts, list) else []:
+                package_id = str(receipt.get("packageid", "")) if isinstance(receipt, dict) else ""
+                if package_id:
+                    by_item.setdefault(name, set()).add(package_id)
+    return by_item
 
-    Unreadable is the normal state on a standard-user Mac - the directory is root:admin 0750 -
-    and None is how that stays *unknown* instead of becoming "munki enforces no package".
-    """
+
+def malformed_receipts(catalogs: List[List[Dict[str, Any]]]) -> List[str]:
+    """The items whose `receipts` is not a list, or lists an entry that is not a dictionary with
+    a non-empty `packageid`, sorted. `receipts_from_catalogs` keeps every valid id beside them;
+    this is how the read says it was not complete."""
+    found: Set[str] = set()
+    for entries in catalogs:
+        for entry in entries:
+            receipts = entry.get("receipts")
+            if receipts is None:
+                continue
+            if not isinstance(receipts, list) or not all(
+                isinstance(receipt, dict)
+                and isinstance(receipt.get("packageid"), str)
+                and receipt["packageid"]
+                for receipt in receipts
+            ):
+                found.add(str(entry.get("name", "")))
+    return sorted(found)
+
+
+def read_catalog_paths(catalog_dir: str, items: Set[str]) -> Tuple[Set[str], Set[str], Set[str]]:
+    """`paths_from_catalogs` over the catalogs in `catalog_dir`."""
+    return paths_from_catalogs(load_catalogs(catalog_dir)[0], items)
+
+
+def read_catalog_receipts(catalog_dir: str, items: Optional[Set[str]]) -> Optional[Set[str]]:
+    """Package ids in the named items' `receipts` lists (None: every item's), None unless every
+    catalog read: that is how unknown stays unknown instead of "munki enforces no package"."""
     by_item = read_catalog_receipts_by_item(catalog_dir, items)
     return None if by_item is None else union_of(by_item)
 
@@ -562,37 +817,10 @@ def read_catalog_receipts_by_item(
     catalog_dir: str, items: Optional[Set[str]]
 ) -> Optional[Dict[str, Set[str]]]:
     """{item: package ids in its `receipts`}, as read_catalog_receipts; None the same way."""
-    try:
-        catalog_names = sorted(os.listdir(catalog_dir))
-    except OSError as directory_error:
-        dtcommon.log(
-            "munki: no catalog receipts ({}); package exemption unknown".format(directory_error)
-        )
+    catalogs, unread = load_catalogs(catalog_dir)
+    if unread != [] or not catalogs or malformed_receipts(catalogs):
         return None
-    by_item: Dict[str, Set[str]] = {}
-    read_any = False
-    for catalog_name in catalog_names:
-        catalog_path = os.path.join(catalog_dir, catalog_name)
-        try:
-            with open(catalog_path, "rb") as catalog_handle:
-                entries = plistlib.load(catalog_handle)
-        except dtcommon.PLIST_READ_ERRORS as catalog_error:
-            dtcommon.log_debug("munki: skipping catalog {}: {}".format(catalog_name, catalog_error))
-            continue
-        if not isinstance(entries, list):
-            continue
-        read_any = True
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            name = str(entry.get("name", ""))
-            if items is not None and name not in items:
-                continue
-            for receipt in entry.get("receipts") or []:
-                package_id = str(receipt.get("packageid", "")) if isinstance(receipt, dict) else ""
-                if package_id:
-                    by_item.setdefault(name, set()).add(package_id)
-    return by_item if read_any else None
+    return receipts_from_catalogs(catalogs, items)
 
 
 def pkginfo_app_paths(entry: Dict[str, Any]) -> Set[str]:
@@ -651,8 +879,10 @@ def files_from_enforced_packages(
 ) -> Optional[Dict[str, str]]:
     """{real path: enforced package id} for the asked paths a package munki enforces laid down.
 
-    None when that cannot be known - the report or the catalog's receipts unread - so the caller
-    changes nothing rather than reading "unknown" as "munki installed none of these". A payload
+    None when that cannot be known - the report unread - so the caller changes nothing rather
+    than reading "unknown" as "munki installed none of these". With `receipt_ids_read` false the
+    ids of the catalogs that did read are still asked, and an owner found is an owner; a path
+    left unmatched is then unknown rather than nobody's, which the caller must not cache. A payload
     pkg declares no `installs` path, so its receipt is the only link from a file to munki:
     `<vendor>_turbo` lists `com.<vendor>.turbo`, whose bill of materials lists
     `/opt/<vendor>/lib/Turbo.app/Contents/MacOS/turboctl`, in no app directory light 3 scans.
@@ -660,7 +890,7 @@ def files_from_enforced_packages(
     prefix contains no asked path; paths are compared realpath'd on both sides, as
     `binary_version.receipts_from_boms` does.
     """
-    if not index["available"] or not index["receipt_ids_read"]:
+    if not index["available"]:
         return None
     owners: Dict[str, str] = {}
     outstanding = set(real_paths)
@@ -678,9 +908,7 @@ def files_from_enforced_packages(
             continue
         # A set comprehension resolving every file the package lists, relative to its prefix.
         listed = {
-            os.path.realpath(os.path.join(prefix, line.strip()))
-            for line in stdout.splitlines()
-            if line.strip()
+            os.path.realpath(os.path.join(prefix, line)) for line in stdout.splitlines() if line
         }
         for real in sorted(outstanding & listed):
             owners[real] = package_id

@@ -7,6 +7,7 @@ on anything it was not scripted for, so "never asked" is an assertion rather tha
 import contextlib
 import datetime
 import io
+import json
 import os
 import plistlib
 import shutil
@@ -20,6 +21,7 @@ import app_usage
 import artifacts
 import categories
 import checks_autopkg
+import cli_removal
 import cli_tools
 import dependencies
 import jetbrains_toolbox
@@ -404,6 +406,7 @@ class Survey(ReceiptCase):
         self.assertEqual(record["currency"], cli_tools.CURRENCY_BEHIND)
         self.assertFalse(record["blocks"])
         self.assertIn("munki's catalog was not read", record["note"])
+        self.assertEqual(record["command"], "", "an update for a package munki may enforce")
 
     def test_an_app_the_bundle_scan_found_is_not_reported_twice(self) -> None:
         runner = ScriptedRunner({})
@@ -724,6 +727,22 @@ class MunkiComponents(ReceiptCase):
         )
 
 
+class AnOlderArtifactIsRefused(ReceiptCase):
+    def test_a_schema_1_artifact_hands_over_no_command(self) -> None:
+        # Written before an unread munki catalog withheld commands, it republished
+        # `pkgutil --forget` for a package munki may enforce.
+        record = pkg_receipts.new_record(self.receipt(MUNKI_PYTHON_ID, "1.0"))
+        record["disposition"] = pkg_receipts.DISPOSITION_ORPHANED
+        record["command"] = "sudo pkgutil --forget " + MUNKI_PYTHON_ID
+        artifacts.publish(
+            os.path.join(self.support, pkg_receipts.RECORDS_NAME),
+            1,
+            {"source": "fixture", "error": "", "packages": [record]},
+        )
+        rows = pkg_receipts.resolve(self.status_path) + pkg_receipts.verifications(self.status_path)
+        self.assertNotIn("--forget", json.dumps(rows))
+
+
 class Orphans(ReceiptCase):
     """A receipt whose payload is gone is offered `pkgutil --forget` and never compared."""
 
@@ -735,6 +754,16 @@ class Orphans(ReceiptCase):
         patcher = unittest.mock.patch.object(pkg_receipts, "STAGING_PREFIXES", (self.staging,))
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Every orphan's command is planned from its lists (`orphan_removal`), which asks
+        # `pkgutil` only where one is on disk: a fixture file, answered by `ScriptedRunner`.
+        pkgutil = os.path.join(self.root, "sbin", "pkgutil")
+        os.makedirs(os.path.dirname(pkgutil))
+        with open(pkgutil, "w") as handle:
+            handle.write("")
+        for module in (cli_removal, pkg_receipts):
+            located = unittest.mock.patch.object(module, "PKGUTIL", pkgutil)
+            located.start()
+            self.addCleanup(located.stop)
 
     def make_app(self, name: str) -> str:
         path = os.path.join(self.root, "Applications", name)
@@ -750,10 +779,50 @@ class Orphans(ReceiptCase):
         )
         record = self.survey([self.receipt(OUTSET_ID, "4.3.0.22014", self.root)], runner)[OUTSET_ID]
         self.assertEqual(record["disposition"], pkg_receipts.DISPOSITION_ORPHANED)
-        self.assertEqual(record["command"], "sudo pkgutil --forget io.macadmins.Outset")
+        self.assertEqual(
+            record["command"], "sudo pkgutil --forget io.macadmins.Outset", record["note"]
+        )
         self.assertIn(os.path.join(self.root, "Applications", "Gone.app"), record["note"])
         self.assertEqual(runner.checked(), [])
         self.assertFalse(record["blocks"])
+
+    def test_an_unread_munki_catalog_withholds_a_forget(self) -> None:
+        # The orphan's `--forget` is as much munki's business: it reinstalls a package whose
+        # receipt is gone.
+        self.recipe_naming(OUTSET_ID)
+        runner = ScriptedRunner(
+            {"Outset.download": "4.3.0.22031"},
+            payloads={OUTSET_ID: "Applications/Gone.app/Contents/Info.plist\n"},
+        )
+        with unittest.mock.patch.object(
+            pkg_receipts, "orphan_command", side_effect=AssertionError("planned for nothing")
+        ):
+            record = self.survey(
+                [self.receipt(OUTSET_ID, "4.3.0.22014", self.root)],
+                runner,
+                index=managed(read=False),
+            )[OUTSET_ID]
+        self.assertEqual(record["disposition"], pkg_receipts.DISPOSITION_ORPHANED)
+        self.assertEqual(record["command"], "")
+        self.assertIn(pkg_receipts.MUNKI_UNREAD_NOTE, record["note"])
+        self.assertIn("Gone.app", record["note"], "what was measured is still said")
+
+    def test_an_unread_munki_report_is_named_by_its_reason(self) -> None:
+        # osqueryi unusable: the report, not a catalog, is what did not read, and the row said
+        # "munki's catalog was not read".
+        self.recipe_naming(OUTSET_ID)
+        runner = ScriptedRunner(
+            {"Outset.download": "4.3.0.22031"},
+            payloads={OUTSET_ID: "Applications/Gone.app/Contents/Info.plist\n"},
+        )
+        unread = managed(read=False)
+        unread["available"], unread["reason"] = False, "osqueryi is unusable"
+        record = self.survey(
+            [self.receipt(OUTSET_ID, "4.3.0.22014", self.root)], runner, index=unread
+        )[OUTSET_ID]
+        self.assertEqual(record["command"], "")
+        self.assertIn("munki's report was not read (osqueryi is unusable)", record["note"])
+        self.assertNotIn("catalog", record["note"])
 
     def test_the_forget_command_quotes_the_id(self) -> None:
         package_id = "com.vendor.$(touch x)"
@@ -1063,6 +1132,46 @@ class MunkiReceipts(unittest.TestCase):
             munki_managed.read_catalog_receipts(self.root, None), {PYTHON_ID, OUTSET_ID}
         )
 
+    def test_one_unreadable_catalog_makes_every_package_unknown(self) -> None:
+        # Munki enforces Outset through `testing`, which did not read. The rest are not every
+        # package munki enforces, so the answer is unknown rather than "only Python".
+        with open(os.path.join(self.root, "production"), "wb") as handle:
+            plistlib.dump(
+                [{"name": "python_recommended_signed", "receipts": [{"packageid": PYTHON_ID}]}],
+                handle,
+            )
+        with open(os.path.join(self.root, "testing"), "wb") as handle:
+            handle.write(b"not a property list")
+        for items in ({"python_recommended_signed", "Outset"}, None):
+            with self.subTest(items=items):
+                self.assertIsNone(munki_managed.read_catalog_receipts(self.root, items))
+        # A catalog that reads but is not a list of pkginfo says nothing either.
+        with open(os.path.join(self.root, "testing"), "wb") as handle:
+            plistlib.dump({"name": "Outset"}, handle)
+        self.assertIsNone(munki_managed.read_catalog_receipts(self.root, None))
+        # Finder's dot files are not catalogs, and are not read as one.
+        os.remove(os.path.join(self.root, "testing"))
+        with open(os.path.join(self.root, ".DS_Store"), "wb") as handle:
+            handle.write(b"\0Bud1")
+        self.assertEqual(munki_managed.read_catalog_receipts(self.root, None), {PYTHON_ID})
+
+    def test_a_helper_that_read_some_catalogs_is_not_trusted_for_the_rest(self) -> None:
+        payload = json.dumps(
+            {
+                "catalog": [{"name": "python_recommended_signed", "receiptIDs": [PYTHON_ID]}],
+                "errors": ["catalog unreadable: testing"],
+            }
+        )
+
+        def partial(argv: Any, timeout: int = 0, **kwargs: Any) -> Tuple[int, str, str]:
+            del argv, timeout, kwargs
+            return 0, payload, ""
+
+        with unittest.mock.patch.object(munki_managed.dtcommon, "run", partial):
+            rows, error = munki_managed.catalog_via_helper("/helper", self.root)
+        self.assertEqual(rows, [])
+        self.assertIn("did not read every catalog", error)
+
     def test_an_unreadable_catalog_is_unknown_not_empty(self) -> None:
         self.assertIsNone(
             munki_managed.read_catalog_receipts(os.path.join(self.root, "absent"), {"x"})
@@ -1186,6 +1295,26 @@ class Resolver(ReceiptCase):
         runner = ScriptedRunner({}, {OUTSET_ID: ""})
         rows, _, _ = pkg_receipts.rechecked(self.status_path, runner)
         self.assertEqual([row["blocks_light"] for row in rows], [True])
+
+    def test_a_command_withheld_for_munki_is_never_handed_over(self) -> None:
+        # The light clears it (`withhold_unread_munki`), but `resolve` copied whatever a record
+        # carried onto the item, so a record holding both handed `autopkg run` over.
+        record = self.record()
+        record.update(
+            blocks=False,
+            command="autopkg run 'local.Tool.install'",
+            note=munki_managed.UNREAD_CATALOG_NOTE,
+        )
+        self.write_receipt_plist(record["receipt_path"], "4.3.0.22014")
+        self.publish([record])
+        runner = ScriptedRunner({}, {OUTSET_ID: ""})
+        for rows in (
+            pkg_receipts.resolve(self.status_path),
+            pkg_receipts.rechecked(self.status_path, runner)[0],
+        ):
+            commands = [item["command"] for row in rows for item in row["items"]]
+            self.assertTrue(commands)
+            self.assertEqual(set(commands), {""}, rows)
 
     def test_a_recheck_reapplies_the_rewritten_since_install_guard(self) -> None:
         # settle() made this unknown because a file was rewritten after the receipt's install;

@@ -29,7 +29,7 @@ enum SideQuestFixtures {
 
     static func reportData(_ findings: [String]) -> Data {
         Data("""
-        {"schema":1,"generated_utc":"2026-12-12T00:00:00Z","resolutions":[\
+        {"schema":2,"generated_utc":"2026-12-12T00:00:00Z","resolutions":[\
         \(findings.joined(separator: ","))],"verifications":[],"checked":[]}
         """.utf8)
     }

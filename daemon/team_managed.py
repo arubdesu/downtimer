@@ -170,7 +170,15 @@ def survey(
     packages: List[Package] = []
     api = HomebrewApi(variables, home_dir)
     report_items, report_error = munki_report(managed)
-    carafe_formulae, catalog_error = carafe_scripts(config, set(report_items))
+    # An unread report lists no item, which `carafe_scripts` would answer as none calling carafe;
+    # so does one never opened because the munki exemption is off, which is no reading of
+    # munki's list for the exemption's sake but leaves carafe's formulae unknown.
+    if report_error:
+        carafe_formulae, catalog_error = None, report_error
+    elif managed.get("reason") == munki_managed.EXEMPTION_OFF_REASON:
+        carafe_formulae, catalog_error = None, EXEMPTION_OFF_CARAFE
+    else:
+        carafe_formulae, catalog_error = carafe_scripts(config, set(report_items))
     carafe_present = carafe_installed()
     taken: Set[str] = set()
     # munki first: an item that drives carafe is carafe's row, never a second one under munki.
@@ -220,6 +228,14 @@ def survey(
     return packages, readings
 
 
+# Why carafe's formulae are unknown when `AutopkgExemptMunkiManaged` is off: munki's report,
+# which names the items whose scripts call carafe, is then never opened.
+EXEMPTION_OFF_CARAFE = (
+    "munki's report was not read, because the munki exemption is switched off "
+    "(AutopkgExemptMunkiManaged)"
+)
+
+
 def munki_report(managed: munki_managed.ManagedIndex) -> Tuple[Dict[str, Dict[str, Any]], str]:
     """{item: its ManagedInstalls entry, `version_to_install` from ItemsToInstall}, and an error.
 
@@ -228,8 +244,9 @@ def munki_report(managed: munki_managed.ManagedIndex) -> Tuple[Dict[str, Dict[st
     """
     report_path = managed.get("report_path", "")
     if not managed["available"]:
-        # `receipt_ids_read` is how munki_managed says "no munki here" apart from "could not look".
-        if managed["receipt_ids_read"]:
+        # `report_read` is how munki_managed says "no munki here" or "munki enforces nothing"
+        # apart from "could not look"; `receipt_ids_read` stands in for an index built before it.
+        if managed.get("report_read", managed["receipt_ids_read"]):
             return {}, ""
         return {}, "munki's report was not read ({})".format(managed["reason"] or "no reason")
     if not report_path:
@@ -291,32 +308,27 @@ def carafe_scripts(
     )
     if not items:
         return {}, ""
-    try:
-        names = sorted(os.listdir(catalog_dir))
-    except OSError as directory_error:
-        return None, "munki's catalogs at {} could not be listed ({})".format(
-            catalog_dir, directory_error.strerror or directory_error
+    # The same read `load_managed` makes, so both skip and name the same entries: names starting
+    # with `.` and anything that is not a file are skipped, and one that does not read makes the
+    # whole list unknown, since a formula carafe installs through it would be offered removal.
+    catalogs, unread = munki_managed.load_catalogs(catalog_dir)
+    if unread is None:
+        return None, "munki's catalogs at {} could not be listed".format(catalog_dir)
+    if unread:
+        return None, "munki's {} at {} did not read".format(
+            "catalog " + unread[0] if len(unread) == 1 else "catalogs " + ", ".join(unread),
+            catalog_dir,
         )
+    if not catalogs:
+        return None, "none of munki's catalogs at {} read".format(catalog_dir)
     formulae: Dict[str, str] = {}
-    read_any = False
-    for catalog_name in names:
-        catalog_path = os.path.join(catalog_dir, catalog_name)
-        try:
-            with open(catalog_path, "rb") as handle:
-                entries = plistlib.load(handle)
-        except dtcommon.PLIST_READ_ERRORS:
-            continue
-        if not isinstance(entries, list):
-            continue
-        read_any = True
+    for entries in catalogs:
         for entry in entries:
-            if not isinstance(entry, dict) or str(entry.get("name", "")) not in items:
+            if str(entry.get("name", "")) not in items:
                 continue
             for key in PKGINFO_SCRIPTS:
                 for formula in CARAFE_CALL.findall(str(entry.get(key) or "")):
                     formulae.setdefault(formula, str(entry["name"]))
-    if not read_any:
-        return None, "none of munki's catalogs at {} read".format(catalog_dir)
     return formulae, ""
 
 

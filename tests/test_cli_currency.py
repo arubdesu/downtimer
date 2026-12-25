@@ -1107,7 +1107,8 @@ class ExaminedIsNotTheSameAsEmpty(unittest.TestCase):
 
     def write(self, name: str, key: str, rows: list) -> None:
         with open(os.path.join(self.directory, name), "w") as handle:
-            json.dump({"schema": 1, key: rows}, handle)
+            schema = resolutions.ARTIFACT_SCHEMAS.get(name, 1)
+            json.dump({"schema": schema, key: rows}, handle)
 
     def test_dependencies_are_always_examined(self) -> None:
         # Verified in-process rather than read from an artifact, so there is no file to miss.

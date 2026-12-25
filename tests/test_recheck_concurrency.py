@@ -162,6 +162,37 @@ class ALightLandingMidMeasurement(ConcurrencyCase):
             self.assertEqual(scene.snapshot(), snapshot, "the last light's publish stands")
 
 
+class ARetriedRecheckSharesOneWalkBudget(ConcurrencyCase):
+    def test_the_second_attempt_spends_what_the_first_left(self) -> None:
+        # Each attempt made its own 40 seconds, so two walks could outlast the app's 60.
+        scenario = SCENARIOS["reference-clones"]
+        scene = self.scene("retry-budget")
+        budgets: List[Any] = []
+        real = resolutions.build_report
+
+        def building(*arguments: Any, **keywords: Any) -> Any:
+            budgets.append(keywords.get("walk_budget"))
+            return real(*arguments, **keywords)
+
+        with scene.isolated():
+            scenario.build(scene)
+
+            def git_lands_once(attempt: int) -> None:
+                if attempt == 1:
+                    light_publishes(scene, light("apple"))
+
+            with (
+                self.measuring_with(git_lands_once) as attempts,
+                unittest.mock.patch.object(resolutions, "build_report", building),
+            ):
+                scene.recheck("reference-clones")
+        self.assertEqual(attempts, [1, 2])
+        # The light landing rebuilds the report too, with no walk budget of its own.
+        given = [budget for budget in budgets if budget is not None]
+        self.assertEqual(len(given), 2, budgets)
+        self.assertIs(given[0], given[1])
+
+
 class ALightLandingWhileTheRecheckHoldsTheLock(ConcurrencyCase):
     def test_the_light_waits_for_the_lock_and_publishes_after(self) -> None:
         scenario = SCENARIOS["mac-app-store"]

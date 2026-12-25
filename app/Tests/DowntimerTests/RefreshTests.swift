@@ -23,7 +23,7 @@ final class RefreshTests: XCTestCase {
     }
 
     /// A report with one finding, titled so two reports differ by their bytes.
-    private func writeReport(title: String, schema: Int = 1) {
+    private func writeReport(title: String, schema: Int = 2) {
         let json = """
         {"schema":\(schema),"generated_utc":"2026-11-24T00:00:00Z","resolutions":[
          {"category":"git-repos","title":"\(title)","detail":"","count":1,"command":"",
@@ -112,7 +112,7 @@ final class RefreshTests: XCTestCase {
         func write(_ categories: [String]) {
             let rows = categories.map(finding).joined(separator: ",")
             let json = """
-            {"schema":1,"generated_utc":"2026-11-24T00:00:00Z","resolutions":[\(rows)]}
+            {"schema":2,"generated_utc":"2026-11-24T00:00:00Z","resolutions":[\(rows)]}
             """
             try? Data(json.utf8).write(to: reportURL)
         }
@@ -134,7 +134,7 @@ final class RefreshTests: XCTestCase {
                 "{\"name\":\"\($0)\",\"path\":\"/Users/me/src/\($0)\",\"command\":\"\"}"
             }.joined(separator: ",")
             let json = """
-            {"schema":1,"generated_utc":"2026-11-24T00:00:00Z","resolutions":[
+            {"schema":2,"generated_utc":"2026-11-24T00:00:00Z","resolutions":[
              {"category":"git-repos","title":"\(names.count) repo(s) have uncommitted changes",
               "detail":"","count":\(names.count),"command":"","command_note":"",
               "spends_credentials":false,"privileged":false,"tier":1,"light":"git",
@@ -211,7 +211,7 @@ final class RefreshTests: XCTestCase {
         let shown = window(showing: true)
         shown.refreshIfVisible()
         XCTAssertGreaterThan(outline?.numberOfRows ?? 0, 0)
-        writeReport(title: "1 repo(s) have uncommitted changes", schema: 2)
+        writeReport(title: "1 repo(s) have uncommitted changes", schema: 1)
         shown.refreshIfVisible()
         XCTAssertEqual(outline?.numberOfRows, 0)
         XCTAssertTrue(labels.contains { $0.hasPrefix("resolutions.json could not be read") },

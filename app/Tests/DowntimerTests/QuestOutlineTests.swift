@@ -34,7 +34,7 @@ final class QuestOutlineTests: XCTestCase {
         extra: String = ""
     ) -> ResolutionReport {
         let json = """
-        {"schema":1,"generated_utc":"2026-12-17T00:00:00Z","resolutions":[\
+        {"schema":2,"generated_utc":"2026-12-17T00:00:00Z","resolutions":[\
         \(findings.joined(separator: ","))],"verifications":\(verifications),\
         "checked":\(checked)\(extra)}
         """

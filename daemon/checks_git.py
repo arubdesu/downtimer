@@ -17,18 +17,23 @@ old or partial is reported as exactly that - "nobody ran the audit" is a differe
 refreshes it resolves, since only then is there a command that closes it.
 """
 
+import errno
 import functools
 import glob
 import json
 import os
 import re
+import stat
+import threading
 import time
+import urllib.parse
 from typing import (
     Any,
     Callable,
     Dict,
     List,
     Mapping,
+    NotRequired,
     Optional,
     Sequence,
     Set,
@@ -68,8 +73,11 @@ REPO_CATEGORIES = "git-repos,duplicate-recipe-repos"
 # What a git call or an ask returns, carried through `with_ssh_command` and `ssh_session_call`.
 Result = TypeVar("Result")
 GIT_TIMEOUT = 30
-# The shape of git-repos.json, checked by every reader rather than trusted.
-GIT_RECORDS_SCHEMA = 1
+# The shape of git-repos.json, checked by every reader rather than trusted. 2 since a record's
+# `removal_command` and walk read every submodule, retired git dir and worktree: the app copies
+# a saved command, and one a schema 1 build wrote could delete work only there, so neither
+# the app nor `reference_clone_candidates` reads a schema 1 file.
+GIT_RECORDS_SCHEMA = 2
 # Remediation classes. The point of splitting them is that the fix differs wildly in risk:
 # a pushed topic branch is safe to switch, unpushed commits must be pushed first or work is
 # lost, and a dirty tree needs a human to look at what the changes actually are.
@@ -196,6 +204,8 @@ PREFLIGHT_CONFIG_PATTERN = (
 # that say whether a repo whose question was never framed has a project remote. Without
 # `--show-scope`, because nothing here is judged by who wrote it.
 LOCAL_CONFIG_PATTERN = r"^(user\.email|remote\..*\.url|branch\..*\.remote)$"
+# A remote's URL key, as `git config` lowercases the section and key: multi-valued.
+REMOTE_URL_KEY = re.compile(r"^remote\..*\.url$")
 # Config written by the repository itself. `command` is this daemon's own `-c`, and `global` and
 # `system` are the operator's: neither is a checkout handing git something to run.
 REPO_SCOPES = ("local", "worktree")
@@ -213,8 +223,11 @@ SSH_SCHEMES = ("ssh", "git+ssh", "ssh+git")
 # A tip comes off the network, and goes back to git as a revision: hex only, so nothing a server
 # says can be read as an option.
 HEX_SHA = re.compile(r"[0-9a-f]{4,64}")
-# git's stderr can contain a URL, and a URL can contain a token.
-URL_USERINFO = re.compile(r"(://)[^/@\s]+@")
+# git's stderr can contain a URL, and a URL can contain a token. `URL_START` is a remote URL's
+# start, `[<helper>::]<scheme>://`, the only place `redact_remote_url` reads a URL from;
+# `URL_IN_TEXT` is a URL anywhere in free text, up to whitespace or a quote.
+URL_START = re.compile(r"^((?:[A-Za-z0-9][A-Za-z0-9+.-]*::)?([A-Za-z][A-Za-z0-9+.-]*)://)")
+URL_IN_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"]+")
 SECONDS_PER_DAY = 86400
 # Uncommitted changes touched inside this window are work in progress, not rot: reported, never
 # a failure. Seven days spans a weekend plus a couple of days of not getting back to something,
@@ -247,7 +260,7 @@ STATUS_UNBORN_OID = "(initial)"
 STATUS_DETACHED_HEAD = "(detached)"
 # `tree_status`'s answer: the branch, `upstream_divergence`'s (behind, ahead, note) or None for
 # a `branch.ab` line it could not read, and (dirty paths, days since the newest, submodules).
-TreeStatus = Tuple[Optional[str], Optional[Tuple[int, int, Optional[str]]], Tuple[int, int, int]]
+TreeStatus = Tuple[Optional[str], Optional[Tuple[int, int, Optional[str]]], Tuple[int, int]]
 # How long since your own last commit before a checkout stops being a working repository. A
 # year rather than a month: seasonal work on a repo is still work, and what sits on the other
 # side of this line is only ever a suggestion about disk.
@@ -262,6 +275,9 @@ LOCAL_WORK_STASH = "stash"
 LOCAL_WORK_UNCOMMITTED = "uncommitted changes"
 LOCAL_WORK_UNKNOWN = "unknown"
 LOCAL_WORK_NONE = "none"
+# What a checkout with nothing of its own holds when the submodule walk found something inside
+# a submodule: what `rm -rf` would delete, as surely as the parent's own uncommitted changes.
+LOCAL_WORK_SUBMODULES = "work in submodules"
 # `local_work` -> (`status_label`, the git arguments that show what deleting the checkout would
 # lose). One look per value rather than every look chained, so the button says what it is for.
 # `none` has nothing to show; an empty command is how the app knows to hide the button. HEAD is
@@ -276,6 +292,9 @@ LOCAL_WORK_LOOKS: Dict[str, Tuple[str, str]] = {
     LOCAL_WORK_STASH: ("See the stash", "stash list"),
     LOCAL_WORK_UNCOMMITTED: ("See the uncommitted changes", "status --short"),
     LOCAL_WORK_UNKNOWN: ("Look by hand", "status --short --branch"),
+    # No look: `submodule foreach` shows nothing for an embedded repository, a retired or
+    # deinitialized submodule, or a commit only a reflog reaches, and the detail names each.
+    LOCAL_WORK_SUBMODULES: ("", ""),
     LOCAL_WORK_NONE: ("", ""),
 }
 # Leads a linked worktree's detail, because its commands are not a clone's, and because its
@@ -892,6 +911,16 @@ def upstream_target(
             SKIP_UNSAFE_VALUE,
             ("branch.{}.remote and .merge do not name a remote and a ref".format(branch)),
         )
+    # git also takes a URL there, credential and all, which would be stored as the remote's
+    # name and echoed by every note that names it: only a configured remote's name goes on.
+    prefix = "remote.{}.".format(remote)
+    if not any(key.startswith(prefix) for key in values):
+        return (
+            "",
+            "",
+            SKIP_NO_UPSTREAM,
+            "branch.{}.remote is not a configured remote, so it is not asked".format(branch),
+        )
     return remote, ref, "", ""
 
 
@@ -1059,7 +1088,7 @@ def query_remote_tip(
     )
     if code != 0:
         lines = [line.strip() for line in stderr.splitlines() if line.strip()]
-        first = URL_USERINFO.sub(r"\1", lines[0] if lines else "")[:160]
+        first = remote_note(lines[0] if lines else "", repo_path, git_path, remote)[:160]
         exited = "ls-remote exited {}".format(code)
         if overrides:
             exited += " " + HELPERS_OVERRIDDEN_NOTE
@@ -1232,6 +1261,11 @@ def check_git_in_session(
         ),
     )
 
+    # One budget for every submodule walk this run makes, shared by the threads inspecting repos
+    # at once, so the walks together end within LIGHT_WALK_SECONDS; a checkout the budget could
+    # not finish names that and is offered no removal.
+    walk_budget = WalkBudget(LIGHT_WALK_LAUNCHES, LIGHT_WALK_SECONDS)
+
     def inspect_entry(entry: WalkEntry) -> RepoOutcome:
         """A pure function of one repo: reads only that entry, shares nothing with its siblings.
 
@@ -1254,6 +1288,7 @@ def check_git_in_session(
             sessions,
             normalized_repo_path(entry["path"]) in overridden,
             ssh_session,
+            walk_budget=walk_budget,
         )
         return {
             "path": entry["path"],
@@ -1811,8 +1846,14 @@ def inspect_repo(
     sessions: Optional[Mapping[str, float]] = None,
     override_helpers: bool = False,
     ssh_session: Optional[ssh_multiplex.Session] = None,
+    walk_submodules: bool = True,
+    walk_budget: Optional["WalkBudget"] = None,
 ) -> Tuple[List[str], str, Dict[str, Any]]:
     """Returns (problems, human description, structured record).
+
+    `walk_submodules` is the light's: a Re-check passes False, so it runs no submodule walk,
+    whose answer only the light's record keeps (`submodule_removal`, `checkout_ownership`).
+    `walk_budget` is the light run's, shared by every walk it makes; None gives each walk its own.
 
     The record exists so consumers classify on facts rather than re-parsing the description.
     resolutions.py used to regex the prose, which broke the moment the wording changed.
@@ -1849,21 +1890,45 @@ def inspect_repo(
         # `--upload-pack` for the reason `query_remote_tip` gives: a repo-local
         # `remote.<name>.uploadpack` names a command, and only the command line outranks it.
 
+        # The remote `git fetch` with no argument fetches: the answer's, else the branch's own,
+        # else origin (`fetch_remote`). Both the shared login and the note's redaction are for
+        # that remote; a note about another one's URL kept the fetched URL's path token. Named
+        # on the command line, so `fetch.all` or a submodule's remotes add no other URL to what
+        # git says; with no remote read, git picks and the note keeps only the exit status.
+        fetched, unfetchable = (
+            (answer["remote"], "") if answer["remote"] else fetch_remote(repo_path, git_path)
+        )
+        if unfetchable:
+            return stopped_record(
+                repo_path,
+                git_path,
+                answer,
+                project_remote_names,
+                "fetch not run",
+                unfetchable,
+                (SKIP_NO_UPSTREAM, unfetchable),
+                (SKIP_NO_UPSTREAM, unfetchable),
+            )
+
         def fetch(command: str) -> Tuple[int, str, str]:
             return with_ssh_command(git, command)(
                 repo_path,
-                ["fetch", "--quiet", "--prune", "--upload-pack=git-upload-pack"],
+                ["fetch", "--quiet", "--prune", "--upload-pack=git-upload-pack"]
+                + (["--no-recurse-submodules", "--", fetched] if fetched else []),
                 git_path,
                 FETCH_TIMEOUT,
                 overrides=overrides,
             )
 
+        # `.` is this repository: nothing to fetch, and the inspection goes on.
         fetch_code, _, fetch_stderr = (
-            ssh_session_call(
+            (0, "", "")
+            if fetched == LOCAL_BRANCH_REMOTE
+            else ssh_session_call(
                 ssh_session,
                 repo_path,
                 git_path,
-                answer["remote"] or "origin",
+                fetched or "origin",
                 override_helpers,
                 fetch,
             )
@@ -1872,7 +1937,13 @@ def inspect_repo(
         )
         if fetch_code != 0:
             failed_how = "fetch failed " + HELPERS_OVERRIDDEN_NOTE if overrides else "fetch failed"
-            note = failed_how + ": " + fetch_stderr.strip()[:80]
+            # With the remote unknown, git's words could name any URL, so only the exit status.
+            said = (
+                remote_note(fetch_stderr, repo_path, git_path, fetched)
+                if fetched
+                else "exit {}, which remote could not be read".format(fetch_code)
+            )
+            note = failed_how + ": " + said[:80]
             return stopped_record(
                 repo_path,
                 git_path,
@@ -1884,13 +1955,14 @@ def inspect_repo(
                 (SKIP_ASK_FAILED, note),
             )
 
-    tree = tree_status(repo_path, git_path)
+    status_said: List[str] = []
+    tree = tree_status(repo_path, git_path, status_said)
     divergence: Optional[Tuple[int, int, Optional[str]]] = None
     if tree is None:
         # A torn index fails `status` while HEAD and its upstream still read, so those are
         # asked on their own and only the tree is unknown.
         branch = current_branch(repo_path, git_path)
-        dirty: Tuple[int, int, int] = (-1, -1, 0)
+        dirty: Tuple[int, int] = (-1, -1)
     else:
         branch, divergence, dirty = tree
     if branch is None:
@@ -1914,6 +1986,11 @@ def inspect_repo(
     local = tree_findings(branch, default_branch, activity)
     problems = local["problems"]
     descriptions = local["descriptions"]
+    if status_said and status_said[0] and STATUS_UNREAD_PROBLEM in descriptions:
+        # The problem stays the constant every reader matches; the row says why.
+        descriptions[descriptions.index(STATUS_UNREAD_PROBLEM)] = "{} (git said: {})".format(
+            STATUS_UNREAD_PROBLEM, status_said[0][:200]
+        )
 
     behind, ahead, tracking_note = divergence or upstream_divergence(repo_path, git_path)
     # `fetch_first` reaching here means this pass's own fetch succeeded.
@@ -1982,6 +2059,8 @@ def inspect_repo(
         own_remotes or [],
         own_commit_stale_days,
         reference_floor_bytes,
+        walk_submodules,
+        walk_budget,
     )
     descriptions.extend(ownership["descriptions"])
     dirty_count = activity["dirty_count"]
@@ -1989,6 +2068,10 @@ def inspect_repo(
     record: Dict[str, Any] = {
         "fetch_age_days": age,
         "remote_url": ownership["remote_url"],
+        # The remote's URL had a user name or token in it, left out of `remote_url`.
+        "remote_credential": ownership["remote_credential"],
+        "remote_rewrite_local": ownership["remote_rewrite_local"],
+        "remote_github": ownership["remote_github"],
         # Days since your own last commit here; -1 for never, absent for unknown.
         "own_commit_age_days": ownership["own_commit_age_days"],
         "own_remote": ownership["own_remote"],
@@ -1998,6 +2081,14 @@ def inspect_repo(
         "submodule_history": ownership["submodule_history"],
         "shallow": ownership["shallow"],
         "reference_clone": ownership["reference_clone"],
+        **(
+            {
+                "submodule_local_work": ownership["submodule_local_work"],
+                "submodule_walked_utc": ownership.get("submodule_walked_utc", ""),
+            }
+            if "submodule_local_work" in ownership
+            else {}
+        ),
         "name": os.path.basename(repo_path.rstrip(os.sep)),
         "path": repo_path,
         "branch": branch,
@@ -2008,9 +2099,6 @@ def inspect_repo(
         "dirty_is_recent": bool(0 <= dirty_age_days < dirty_grace_days)
         and dirty_count > 0
         and not is_recipe_repo,
-        # Submodules whose contents differ. Recorded rather than counted as dirty files: the
-        # fix is a command run inside the submodule, which is a different repository.
-        "submodule_dirty": activity["submodule_dirty"],
         "commit_age_days": activity["commit_age_days"],
         "session_age_days": activity["session_age_days"],
         "work_age_days": activity["work_age_days"],
@@ -2051,7 +2139,9 @@ def inspect_repo(
             ahead,
             unmerged,
             dirty_count if dirty_count >= 0 else None,
-            activity["submodule_dirty"],
+            walk_submodules,
+            (ownership["submodule_local_work"],) if "submodule_local_work" in ownership else None,
+            walk_budget,
         ),
     }
     record["remediation_class"] = classify_repo(record)
@@ -2108,7 +2198,6 @@ class WorkActivity(TypedDict):
 
     dirty_count: int
     dirty_age_days: int
-    submodule_dirty: int
     commit_age_days: Optional[int]
     session_age_days: Optional[int]
     work_age_days: Optional[int]
@@ -2122,7 +2211,7 @@ def work_activity(
     sessions: Optional[Mapping[str, float]],
     dirty_grace_days: int,
     is_recipe_repo: bool,
-    dirty: Tuple[int, int, int],
+    dirty: Tuple[int, int],
 ) -> WorkActivity:
     """Decision *Recent uncommitted work is not rot*, widened from uncommitted changes to the repo.
 
@@ -2131,9 +2220,9 @@ def work_activity(
     having no upstream yet and having commits nobody else has are all descriptions of work in
     progress, and a light that fails while somebody works is one they learn to ignore.
 
-    `dirty` is `tree_status`'s (count, age in days, submodules) for the tree, -1s when unread.
+    `dirty` is `tree_status`'s (count, age in days) for the tree, -1s when unread.
     """
-    dirty_count, dirty_age_days, submodule_dirty = dirty
+    dirty_count, dirty_age_days = dirty
     commit_age_days = head_commit_age_days(repo_path, git_path)
     # A coding agent session launched here is somebody working here, with no edit or commit yet.
     session_epoch = agent_sessions.newest_session(sessions, repo_path)
@@ -2168,7 +2257,6 @@ def work_activity(
     return {
         "dirty_count": dirty_count,
         "dirty_age_days": dirty_age_days,
-        "submodule_dirty": submodule_dirty,
         "commit_age_days": commit_age_days,
         "session_age_days": session_age_days,
         "work_age_days": work_age_days,
@@ -2216,12 +2304,6 @@ def tree_findings(branch: str, default_branch: Optional[str], activity: WorkActi
         # this the repo fell through to `clean @ HEAD` and a re-check's cleared.
         problems.append(STATUS_UNREAD_PROBLEM)
         descriptions.append(STATUS_UNREAD_PROBLEM)
-    if activity["submodule_dirty"] > 0:
-        # Never a problem here: the remedy is inside the submodule, and this repository's own
-        # tracked content is exactly as committed.
-        descriptions.append(
-            dtcommon.counted(activity["submodule_dirty"], "submodule") + " with modified content"
-        )
     return {"problems": problems, "descriptions": descriptions}
 
 
@@ -2384,6 +2466,13 @@ class CheckoutOwnership(TypedDict):
     unknown. `descriptions` names a reference clone; neither question is ever a problem."""
 
     remote_url: str
+    # Whether `remote_url` had a credential in it, which `redact_remote_url` removed.
+    remote_credential: bool
+    # Whether git expands `remote_url` by an `insteadOf` rule kept in the checkout itself, which
+    # a clone pasted elsewhere does not see (`rewrite_is_local`): its clone is withheld.
+    remote_rewrite_local: bool
+    # The GitHub repo the remote names, `owner/name`, or "".
+    remote_github: str
     own_remote: bool
     own_commit_age_days: Optional[int]
     own_work_cold: Optional[bool]
@@ -2391,6 +2480,13 @@ class CheckoutOwnership(TypedDict):
     submodule_history: bool
     shallow: bool
     reference_clone: bool
+    # `submodule_local_work`'s answer for an already-shallow reference checkout with submodule
+    # history, the one kind whose row hands over the in-place removal; None for one it could
+    # not read, absent for every other checkout, which is never walked.
+    submodule_local_work: NotRequired[Optional[List[str]]]
+    # When that walk started: the resolver hands its command over only while this is recent and
+    # no later Git light ran without walking again (`resolvers_git.stored_walk_withheld`).
+    submodule_walked_utc: NotRequired[str]
     descriptions: List[str]
 
 
@@ -2402,12 +2498,34 @@ def checkout_ownership(
     own_remotes: List[str],
     own_commit_stale_days: int,
     reference_floor_bytes: int,
+    walk_submodules: bool = True,
+    walk_budget: Optional["WalkBudget"] = None,
 ) -> CheckoutOwnership:
     """Two local questions, neither ever a problem: a full clone of somebody else's project is a
     suggestion about disk rather than drift, and nothing here can establish push access offline.
     """
-    remote_url = tracked_remote_url(repo_path, git_path, branch, local_config)
-    mine_by_remote = any(fragment and fragment in remote_url for fragment in own_remotes)
+    # Redacted before anything else reads it: the record is written to git-repos.json and the
+    # URL handed over in a `git clone`, neither of which may contain a token.
+    # `GitOwnRemotes` is matched against the URL as read, in memory only, since a fragment
+    # such as `alice@github.com/alice` names a user the redaction removes.
+    read_url, effective_url = tracked_remote_url(repo_path, git_path, branch, local_config)
+    remote_url, remote_credential = redact_remote_url(read_url)
+    # Only when git rewrote it: one more read, on the rare checkout with a rule that applies.
+    # And only when a credential was removed: one more, since the URL handed over is then not
+    # the one git read, and a rule of the operator's own that matches it alone would send the
+    # clone to another host; it must reach the read URL's destination, credential removed.
+    rewrite_local = bool(
+        read_url
+        and effective_url
+        and (
+            (effective_url != read_url and rewrite_is_local(git_path, read_url, effective_url))
+            or (remote_credential and redacted_goes_elsewhere(git_path, remote_url, effective_url))
+        )
+    )
+    mine_by_remote = any(fragment and fragment in read_url for fragment in own_remotes)
+    # `owner/name` only, which holds no token: a GitHub shorthand rewritten by insteadOf is a
+    # GitHub repo only in the URL git uses.
+    remote_github = github_forks.github_repo(read_url) or github_forks.github_repo(effective_url)
     own_commit_age = days_since_own_commit(repo_path, git_path, local_config)
     # Nothing of yours for a year, or nothing at all. Unknown stays out: no identity configured
     # is not evidence that a repository is somebody else's.
@@ -2430,8 +2548,11 @@ def checkout_ownership(
         if reference_clone
         else []
     )
-    return {
+    ownership: CheckoutOwnership = {
         "remote_url": remote_url,
+        "remote_credential": remote_credential,
+        "remote_rewrite_local": rewrite_local,
+        "remote_github": remote_github,
         "own_remote": mine_by_remote,
         "own_commit_age_days": own_commit_age,
         # Unknown stays None rather than False: `resolvers_git.checkout_purpose` reads False as
@@ -2443,6 +2564,12 @@ def checkout_ownership(
         "reference_clone": reference_clone,
         "descriptions": descriptions,
     }
+    if reference_clone and shallow and submodule_history and walk_submodules:
+        # Walked here, once per light run, rather than on every report build: the row reads it
+        # from the record, and only its Re-check walks again.
+        ownership["submodule_walked_utc"] = dtcommon.utc_stamp()
+        ownership["submodule_local_work"] = submodule_local_work(repo_path, git_path, walk_budget)
+    return ownership
 
 
 def larger_than_needed(
@@ -2491,7 +2618,8 @@ def annotate_forks(
         fork = (
             ""
             if record.get("is_recipe_repo")
-            else github_forks.github_repo(str(record.get("remote_url", "")))
+            else str(record.get("remote_github", ""))
+            or github_forks.github_repo(str(record.get("remote_url", "")))
         )
         if not fork:
             settled[path] = github_forks.answer(github_forks.STATE_NOT_GITHUB, "")
@@ -2770,10 +2898,14 @@ def read_local_config(repo_path: str, git_path: str) -> Dict[str, str]:
         repo_path, ["config", "-z", "--get-regexp", LOCAL_CONFIG_PATTERN], git_path
     )
     values: Dict[str, str] = {}
-    # `key LF value NUL`, repeated; a later scope's value replaces an earlier one's.
+    # `key LF value NUL`, repeated; a later scope's value replaces an earlier one's, except a
+    # remote's URL, which is multi-valued: git fetches from the first and pushes to every one,
+    # so the first is the remote a clone of it reads.
     for token in stdout.split("\0") if code == 0 else []:
         key, _, value = token.partition("\n")
-        if key:
+        if key and REMOTE_URL_KEY.match(key):
+            values.setdefault(key, value)
+        elif key:
             values[key] = value
     return values
 
@@ -2796,7 +2928,9 @@ def local_work_fields(
     ahead: Optional[int],
     unmerged: Optional[int],
     dirty_count: Optional[int],
-    submodule_dirty: int = 0,
+    walk_submodules: bool = False,
+    walked: Optional[Tuple[Optional[List[str]]]] = None,
+    walk_budget: Optional["WalkBudget"] = None,
 ) -> Dict[str, Any]:
     """What a checkout has that exists nowhere else, and the commands the app hands over.
 
@@ -2808,25 +2942,69 @@ def local_work_fields(
     and `git worktree remove` keeps all of them, so they are recorded but decide nothing here:
     counted, a clean worktree read as having the main checkout's stash. What removing it loses
     is its own uncommitted changes and the commits only its HEAD reaches.
+
+    `rm -rf` on a checkout with submodule history deletes every submodule's working tree and
+    `.git/modules`, where an ignored file, a skip-worktree edit or a commit inside a submodule is
+    invisible to the parent's status. So it is handed over only when `submodule_local_work`
+    found nothing (`submodule_removal`): walked here when `walk_submodules` (the Git light, not a
+    Re-check) and the checkout has no local work of its own, or taken from `walked`, the
+    one-element tuple of a walk `checkout_ownership` already ran. Which checkouts have such
+    history is `index_marks`'s, not `submodule_history_present`'s. A checkout with
+    nothing of its own whose removal that withholds reads `LOCAL_WORK_SUBMODULES` when the walk
+    found something and `unknown` otherwise, so the duplicate-recipe row, the light and every
+    other reader of `local_work` take it as work, not as safely reproducible.
     """
     worktree_of = linked_worktree_of(repo_path, git_path)
-    branch_commits = local_branch_commits(repo_path, git_path)
+    # Once for the checkout: every read below takes the same shared refs.
+    refs_unread = refs_unreadable(common_git_dir(repo_path))
+    branch_commits = local_branch_commits(repo_path, git_path, refs_unread)
     stash = stash_present(repo_path, git_path)
-    reflog, reflog_tips = reflog_only_commits(repo_path, git_path, stash)
+    reflog, reflog_tips = reflog_only_commits(repo_path, git_path, stash, refs_unread=refs_unread)
     head_commits: Optional[int] = 0
     if worktree_of:
-        head_commits, reflog_tips = reflog_only_commits(repo_path, git_path, stash, "HEAD")
-        local_work, detail = local_work_summary(
-            0, 0, 0, False, dirty_count, submodule_dirty, 0, head_commits
+        head_commits, reflog_tips = reflog_only_commits(
+            repo_path, git_path, stash, "HEAD", refs_unread
         )
+        local_work, detail = local_work_summary(0, 0, 0, False, dirty_count, 0, head_commits)
     else:
         local_work, detail = local_work_summary(
-            ahead, unmerged, branch_commits, stash, dirty_count, submodule_dirty, reflog
+            ahead, unmerged, branch_commits, stash, dirty_count, reflog
         )
-    if submodule_history_present(repo_path):
-        # Their history lives under this repo's `.git/modules`, so removing it removes theirs,
-        # and neither read above looks inside another repository.
-        detail.insert(len(detail) - 1, "commits and stashes inside submodules are not checked")
+    removable = True
+    withheld: List[str] = []
+    marks = index_marks(repo_path, git_path) if worktree_of is not None else (False, False, "")
+    if marks is None:
+        withheld.append("whether submodules or hidden paths are listed could not be read")
+    elif marks[1]:
+        withheld.append("paths marked skip-worktree or assume-unchanged")
+    if marks and marks[0] and worktree_of:
+        # `git worktree remove` empties a submodule folder that was never initialized, whatever
+        # was put in it, and refuses only an initialized one: a linked worktree is not walked.
+        withheld.append("submodules listed, whose folders git worktree remove would empty unread")
+    # The checkout's own paused merge, rebase, cherry-pick, revert or bisect: its autostash is
+    # the only copy of an edit, and `rm -rf` deletes it with the rest.
+    paused = state_phrase(own_git_dir(repo_path)) if worktree_of is not None else ""
+    if paused:
+        withheld.append(paused)
+    # A linked worktree's index, HEAD and paused autostash live in `.git/worktrees/<name>`,
+    # which `rm -rf` of this checkout deletes and nothing read here looks at.
+    linked = worktree_phrase(own_git_dir(repo_path)) if worktree_of == "" else ""
+    if linked:
+        withheld.append(linked + LINKED_WORKTREES_LOOK)
+    for phrase in withheld:
+        removable = False
+        detail.insert(len(detail) - 1, phrase)
+        if local_work == LOCAL_WORK_NONE:
+            local_work = LOCAL_WORK_UNKNOWN
+    # Walked only when nothing above already withholds the removal, which the walk could not
+    # give back: a walk is up to hundreds of launches.
+    if removable and marks and marks[0] and worktree_of == "":
+        removable, said, found = submodule_removal(
+            repo_path, git_path, local_work, walk_submodules, walked, walk_budget, marks[2]
+        )
+        detail.insert(len(detail) - 1, said)
+        if not removable and local_work == LOCAL_WORK_NONE:
+            local_work = LOCAL_WORK_SUBMODULES if found else LOCAL_WORK_UNKNOWN
     if worktree_of:
         detail.insert(0, WORKTREE_DETAIL.format(worktree_of))
     elif worktree_of is None:
@@ -2841,8 +3019,85 @@ def local_work_fields(
         "stash_present": stash,
         "local_work": local_work,
         "local_work_detail": detail,
-        **local_work_commands(repo_path, local_work, worktree_of, reflog_tips),
+        **local_work_commands(
+            repo_path, local_work, worktree_of if removable else None, reflog_tips
+        ),
     }
+
+
+def submodule_removal(
+    repo_path: str,
+    git_path: str,
+    local_work: str,
+    walk_submodules: bool,
+    walked: Optional[Tuple[Optional[List[str]]]],
+    walk_budget: Optional["WalkBudget"] = None,
+    listing: Optional[str] = None,
+) -> Tuple[bool, str, bool]:
+    """(whether the removal command may be handed over, the detail line saying why, whether a
+    walk found something) for a checkout with submodule history.
+
+    A linked worktree's `git worktree remove` leaves `.git/modules` with the main checkout, so
+    it is unaffected. Otherwise only a walk that found nothing hands `rm -rf` over. The walk
+    runs only for a checkout with no local work of its own, the one where *Remove from disk* is
+    the next step, so the light walks no checkout somebody is working in; one with local work
+    is looked at first, and the next light run walks it once it has none.
+    """
+    if walked is not None:
+        found = walked[0]
+    elif not walk_submodules:
+        return (
+            False,
+            "submodules are read only by the Git light, so Remove from disk waits for it",
+            False,
+        )
+    elif local_work != LOCAL_WORK_NONE:
+        return (
+            False,
+            "submodules are read once the checkout has no local work of its own, "
+            "so Remove from disk waits for that",
+            False,
+        )
+    else:
+        found = submodule_local_work(repo_path, git_path, walk_budget, listing)
+    if found == []:
+        return True, "every submodule was read on its own and holds nothing only here", False
+    if found is None:
+        return False, "submodules could not be read, so Remove from disk is not offered", False
+    # The walk's own entry is `.`; named by its phrase alone, since it is no submodule.
+    shown = "; ".join(
+        entry[len(". (") : -1] if entry.startswith(". (") else entry for entry in found
+    )
+    known = holds_known_work(found)
+    if known:
+        lead = "submodules hold work"
+    elif any(entry.startswith(". (") for entry in found):
+        lead = "the submodule walk did not finish"
+    else:
+        lead = "not every submodule could be read"
+    return False, lead + ", so Remove from disk is not offered: " + shown, known
+
+
+# A phrase the walk writes when it could not read something, rather than when it found work: a
+# failed read, the depth limit, or the budget (`WalkBudget.spent_phrase`, which holds a comma).
+UNREAD_WALK_PHRASE = re.compile(
+    r"the walk stopped at its budget of [^)]*?before every submodule was read"
+    r"|[^,()]*could not be read|submodules nested deeper than were read"
+    # A retired git dir's folder with files in it: nothing read their status, so what they are
+    # is unknown rather than work.
+    r"|files in its work tree, which no listed submodule reads"
+)
+
+
+def holds_known_work(found: Sequence[str]) -> bool:
+    """Whether a walk's findings name anything other than what it could not read: only then is
+    a checkout's `local_work` `work in submodules` rather than `unknown`."""
+    for entry in found:
+        # The last ` (`: a folder's name may hold one, and no phrase does.
+        _, _, phrases = entry.rpartition(" (")
+        if re.search(r"\w", UNREAD_WALK_PHRASE.sub("", phrases.rstrip(")"))):
+            return True
+    return False
 
 
 def linked_worktree_of(repo_path: str, git_path: str) -> Optional[str]:
@@ -2869,12 +3124,17 @@ def linked_worktree_of(repo_path: str, git_path: str) -> Optional[str]:
     return os.path.dirname(shared) if os.path.basename(shared) == ".git" else shared
 
 
-def local_branch_commits(repo_path: str, git_path: str) -> Optional[int]:
+def local_branch_commits(
+    repo_path: str, git_path: str, refs_unread: Optional[bool] = None
+) -> Optional[int]:
     """Commits on any local branch that no remote-tracking ref has, or None when unreadable.
 
     Wider than `ahead`, which compares one branch with one upstream: this sees every branch,
     including ones that never had an upstream, and a repo with no remote counts every commit.
+    `refs_unread` is `refs_unreadable` of the shared git dir when the caller read it already.
     """
+    if refs_unreadable(common_git_dir(repo_path)) if refs_unread is None else refs_unread:
+        return None
     code, stdout, _ = git(
         repo_path, ["rev-list", "--count", "--branches", "--not", "--remotes"], git_path
     )
@@ -2883,7 +3143,11 @@ def local_branch_commits(repo_path: str, git_path: str) -> Optional[int]:
 
 
 def reflog_only_commits(
-    repo_path: str, git_path: str, stash: Optional[bool], reaching: str = "--reflog"
+    repo_path: str,
+    git_path: str,
+    stash: Optional[bool],
+    reaching: str = "--reflog",
+    refs_unread: Optional[bool] = None,
 ) -> Tuple[Optional[int], List[str]]:
     """Commits only a local reflog reaches and no remote has, and their tips; None if unread.
 
@@ -2893,11 +3157,21 @@ def reflog_only_commits(
     `refs/stash`'s, which is reported as a stash. Every commit either reflog ever pointed at is
     excluded with its ancestry, and so is a commit whose patch a remote has, such as the original
     `pull --rebase` replaced. An unread stash leaves the two inseparable, so the count is unknown.
-    `reaching` "HEAD" counts a linked worktree's own HEAD instead, which is what removing it
-    loses: a detached commit, and with the same exclusions. Two git calls, six if any counts.
+    `reaching` "HEAD" counts a linked worktree's own instead, which is what removing it loses:
+    its HEAD, every commit its own reflogs name (`worktree_reflog_commits`) and its
+    `refs/worktree/*`, all deleted with `.git/worktrees/<name>`, with the same exclusions. Two
+    git calls, six if any counts.
     """
-    if stash is None:
+    if refs_unread is None:
+        refs_unread = refs_unreadable(common_git_dir(repo_path))
+    if stash is None or refs_unread:
         return None, []
+    own: List[str] = []
+    if reaching == "HEAD":
+        listed = worktree_reflog_commits(own_git_dir(repo_path))
+        if listed is None:
+            return None, []
+        own = listed
     walked = ["--remotes"] + (["refs/stash"] if stash else [])
     code, stdout, _ = git(
         repo_path, ["log", "--walk-reflogs", "--format=%gD%x09%H"] + walked, git_path
@@ -2912,11 +3186,16 @@ def reflog_only_commits(
             excluded.update(("^" + commit, "^" + ref + BEFORE_ANY_REFLOG_ENTRY))
     # On stdin: a busy remote's reflogs name thousands of commits. Stdin has its own `^`, which
     # the `--not` in argv does not flip.
+    positives = [reaching, "--glob=refs/worktree/*"] if reaching == "HEAD" else [reaching]
     code, stdout, _ = git(
         repo_path,
-        ["rev-list", "--parents", "--stdin", reaching, "--not", "--branches", "--remotes"],
+        ["rev-list", "--parents", "--ignore-missing", "--stdin"]
+        + positives
+        + ["--not", "--branches", "--remotes"],
         git_path,
-        stdin_text="".join(entry + "\n" for entry in sorted(excluded)),
+        # The worktree's reflog commits ahead of the exclusions: `--not` in argv does not flip
+        # stdin, where each exclusion carries its own `^`.
+        stdin_text="".join(entry + "\n" for entry in own + sorted(excluded)),
     )
     if code != 0:
         return None, []
@@ -2927,6 +3206,43 @@ def reflog_only_commits(
     # A set comprehension: every parent of a commit still counted, so the rest are the tips.
     inner = {parent for listed in parents.values() for parent in listed}
     return len(parents), sorted(commit for commit in parents if commit not in inner)
+
+
+def worktree_reflog_commits(git_dir: str) -> Optional[List[str]]:
+    """Every commit a linked worktree's own reflogs name, old and new side of each entry, read
+    as text with no launch; [] when it has none, None when one does not read or a refs or logs
+    file under the worktree's git dir does not open (`refs_unreadable`). Every file under
+    `<git dir>/logs/`, not only `logs/HEAD`: with `core.logAllRefUpdates=always` a
+    `refs/worktree/*` ref keeps its reflog at `logs/refs/worktree/`, deleted with the worktree
+    too. `--reflog` from a worktree is not this: it walks every worktree's reflogs and the
+    shared ones."""
+    if refs_unreadable(git_dir):
+        return None
+    logs = os.path.join(git_dir, "logs")
+    if not os.path.isdir(logs):
+        return []
+    walk_failed: List[OSError] = []
+    lines: List[str] = []
+    for folder, _, files in os.walk(logs, onerror=walk_failed.append):
+        for name in sorted(files):
+            try:
+                with open(os.path.join(folder, name), "rb") as handle:
+                    lines.extend(handle.read().decode("utf-8", "replace").splitlines())
+            except FileNotFoundError:
+                continue  # pruned between the listing and the read
+            except OSError:
+                return None
+    if walk_failed:
+        return None
+    commits: List[str] = []
+    for line in lines:
+        fields = line.split(" ", 2)
+        commits.extend(
+            field
+            for field in fields[:2]
+            if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", field) and field.strip("0")
+        )
+    return list(dict.fromkeys(commits))
 
 
 def patches_a_remote_has(repo_path: str, git_path: str, commits: List[str]) -> Set[str]:
@@ -3003,7 +3319,6 @@ def local_work_summary(
     branch_commits: Optional[int],
     stash: Optional[bool],
     dirty_count: Optional[int],
-    submodule_dirty: int = 0,
     reflog_commits: Optional[int] = 0,
     head_commits: Optional[int] = 0,
 ) -> Tuple[str, List[str]]:
@@ -3013,9 +3328,8 @@ def local_work_summary(
     and a commit on a branch nobody pushed is not. Unknown comes after every finding and before
     none: a read that failed is the one way to arrive at "none" without having looked.
 
-    A submodule with modified content counts as uncommitted changes here, though `dirty_count`
-    leaves it out: the light leaves it out because the remedy is inside the submodule, and this
-    counts it because removing the checkout removes the submodule's working tree with it.
+    What a submodule holds is not here: `tree_status` reads no submodule's work tree, and
+    `submodule_removal`, from the walk, decides `LOCAL_WORK_SUBMODULES`.
     """
     detail: List[str] = []
     if branch_commits:
@@ -3040,8 +3354,6 @@ def local_work_summary(
         detail.append("a stash")
     if dirty_count:
         detail.append(dtcommon.counted(dirty_count, "uncommitted file"))
-    if submodule_dirty:
-        detail.append(dtcommon.counted(submodule_dirty, "submodule") + " with modified content")
     # A list comprehension naming each read that came back None, in the order they are taken.
     unread = [
         label
@@ -3063,7 +3375,7 @@ def local_work_summary(
         return LOCAL_WORK_UNPUSHED, detail
     if stash:
         return LOCAL_WORK_STASH, detail
-    if (dirty_count or 0) > 0 or submodule_dirty > 0:
+    if (dirty_count or 0) > 0:
         return LOCAL_WORK_UNCOMMITTED, detail
     if unread:
         return LOCAL_WORK_UNKNOWN, detail
@@ -3256,7 +3568,22 @@ def compare_with_tip(
 # until the timeout - or, over SSH, raise a passphrase dialog nobody asked for. Refusing the
 # prompt turns that into a fast failure, and an unreachable remote is already handled: it means
 # *unknown*, never "behind".
-NON_INTERACTIVE_GIT = {"GIT_TERMINAL_PROMPT": "0"}
+#
+# Nor take a lock it can do without: `status` refreshes the index and writes it back under
+# `index.lock` when it can, and a background one holding that lock made the person's own
+# `git commit` fail (`GIT_OPTIONAL_LOCKS=0`, measured).
+NON_INTERACTIVE_GIT = {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+# git's tracing variables, removed from every child's environment by `hardened_command`; any
+# other `GIT_TRACE*` inherited is removed too.
+TRACE_VARIABLES = (
+    "GIT_TRACE",
+    "GIT_TRACE2",
+    "GIT_TRACE2_EVENT",
+    "GIT_TRACE2_PERF",
+    "GIT_TRACE_CURL",
+    "GIT_TRACE_PACKET",
+    "GIT_CURL_VERBOSE",
+)
 # What ssh git may run, for every call: batch mode, so a missing key fails rather than prompting,
 # and this exact command, so a repo-local `core.sshCommand` - which executes on any ssh remote,
 # measured, and is invisible to anything that only reads URLs - never runs.
@@ -3304,6 +3631,10 @@ def git(
     )
 
 
+# Trace2's three targets, each of which a config file can also set.
+TRACE2_TARGETS = ("GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF")
+
+
 def hardened_command(
     arguments: List[str], git_path: str, overrides: Sequence[str] = (), ssh_command: str = ""
 ) -> Tuple[List[str], Dict[str, str]]:
@@ -3313,18 +3644,229 @@ def hardened_command(
     runner with exactly this hardening: no prompt, ssh in batch mode, https and ssh only.
     """
     ssh_command = ssh_command or SSH_COMMAND
-    hardening = ["-c", "core.sshCommand=" + ssh_command, "-c", "protocol.allow=never"]
+    # `core.fsmonitor=false`: a repo-local `core.fsmonitor` names a program, and every status
+    # ran it (measured on git 2.54, where `-c` outranks the repo's value).
+    hardening = [
+        "-c",
+        "core.sshCommand=" + ssh_command,
+        "-c",
+        "protocol.allow=never",
+        "-c",
+        "core.fsmonitor=false",
+    ]
     for protocol in ALLOWED_PROTOCOLS:
         hardening += ["-c", "protocol.{}.allow=always".format(protocol)]
     hardening += list(overrides)
     environment = dict(NON_INTERACTIVE_GIT)
+    # Inherited tracing writes the request, credential included, to stderr or a file, and
+    # stderr is stored and logged here: every one is removed for the child.
+    for name in TRACE_VARIABLES + tuple(
+        name for name in os.environ if name.startswith("GIT_TRACE")
+    ):
+        environment[name] = dtcommon.UNSET_ENV
+    # Trace2 also reads its targets from the operator's global and system config
+    # (`trace2.eventTarget` and the rest), which an unset variable leaves on; "0" set here
+    # turns each off, since git reads the variable before that config.
+    for name in TRACE2_TARGETS:
+        environment[name] = "0"
     environment["GIT_SSH_COMMAND"] = ssh_command
     environment["GIT_ALLOW_PROTOCOL"] = ":".join(ALLOWED_PROTOCOLS)
+    # A partial clone fetches a missing object whenever a read needs one, `status`'s rename
+    # detection included, and git names the remote's URL, rewritten and token included, on
+    # stderr (a reviewer's reproduction). Only what is meant to reach a remote may.
+    if subcommand(arguments) not in LAZY_FETCH_SUBCOMMANDS:
+        environment["GIT_NO_LAZY_FETCH"] = "1"
     return [git_path] + hardening + arguments, environment
 
 
-def tree_status(repo_path: str, git_path: str) -> Optional[TreeStatus]:
-    """(branch, (behind, ahead, note), (dirty paths, days since the newest, submodules)) from
+# The git commands that may fetch a partial clone's missing objects: a pull checks out what it
+# fetched, which needs them. Every other call here only reads.
+LAZY_FETCH_SUBCOMMANDS = ("fetch", "pull", "clone")
+
+
+def subcommand(arguments: Sequence[str]) -> str:
+    """The git command in `arguments`: the first word after any `-c <pair>`, `-C <dir>` and options
+    given before it, such as `--git-dir=<dir>`; "" for none."""
+    words = iter(arguments)
+    for word in words:
+        if word in ("-c", "-C"):
+            next(words, "")
+        elif not word.startswith("-"):
+            return word
+    return ""
+
+
+def status_entries(
+    stdout: str, headers: Optional[Dict[str, str]] = None
+) -> List[Tuple[str, str, str, str]]:
+    """(kind, `<XY>`, `<sub>`, path) for each changed entry of `git status --porcelain=v2 -z`.
+
+    `kind` is `1`, `2` or `u`, or `?` for an untracked path and `!` for an ignored one, whose
+    `<XY>` and `<sub>` are "".
+    `<XY>` is the index letter then the worktree letter, `.` for unchanged. The `# `
+    header lines go into `headers` when it is given. A path may contain spaces, so it is the
+    remainder after the fields `STATUS_PATH_FIELD` counts.
+    """
+    found: List[Tuple[str, str, str, str]] = []
+    entries = iter(stdout.split("\0"))
+    for entry in entries:
+        kind = entry[:1]
+        if entry.startswith("# "):
+            if headers is not None:
+                name, _, value = entry[2:].partition(" ")
+                headers[name] = value
+        elif kind in ("?", "!"):
+            found.append((kind, "", "", entry[2:]))
+        elif kind in STATUS_PATH_FIELD:
+            fields = entry.split(" ", STATUS_PATH_FIELD[kind])
+            if kind == "2":
+                # `-z` gives a rename's original path a record of its own; the destination,
+                # what exists on disk, is the one in this entry.
+                next(entries, "")
+            if len(fields) <= STATUS_PATH_FIELD[kind]:
+                continue
+            found.append((kind, fields[1], fields[2], fields[STATUS_PATH_FIELD[kind]]))
+    return found
+
+
+def submodule_pointer_unchanged(kind: str, changed: str, submodule: str) -> bool:
+    """Whether an entry is a submodule whose recorded commit this repository has not changed:
+    nothing staged (`<XY>` starts with `.`), a work tree side of `.` or `M`, and no `C`. Its
+    content can still differ, which git reports as `.M` with `S.M.` or `S..U` when asked, and
+    which is the submodule's business and the walk's (`submodule_local_work`); a staged pointer
+    (`M. S...`), an added submodule (`A. S...`), a moved one (`SC..`), a deleted folder (`.D`)
+    or a file or link in its place (`.T`) is this repository's own change."""
+    return (
+        kind == "1"
+        and changed[:1] == "."
+        and changed[1:2] in SUBMODULE_UNCHANGED_WORKTREE
+        and submodule.startswith(SUBMODULE_FIELD_PREFIX)
+        and submodule[1:2] != SUBMODULE_COMMIT_CHANGED
+    )
+
+
+# The work tree letters `submodule_pointer_unchanged` allows: nothing, or content (`M`).
+SUBMODULE_UNCHANGED_WORKTREE = (".", "M")
+
+
+# `git status` stderr lines measured on git 2.54 to come with every entry printed and exit 0: a
+# checkout whose untracked cache git turns off where it was moved or copied to, and an optional
+# index extension (uppercase first letter) this git skips. Matched whole and in English only, so
+# a localized or reworded one reads as unread.
+COMPLETE_STATUS_WARNINGS = (
+    re.compile(r"warning: untracked cache is disabled on this system or location"),
+    re.compile(r"ignoring [A-Z][^ ]{3} extension"),
+)
+
+
+def status_complaint(stderr: str) -> str:
+    """The first line of a `git status`'s stderr that `COMPLETE_STATUS_WARNINGS` does not
+    match, every URL in it replaced by `<a URL>`; "" when every line matches or there is none.
+    Not `without_userinfo`: a URL an `insteadOf` rule rewrote can hold a token in its path,
+    which no redaction finds, and the line is stored in a description."""
+    for line in stderr.splitlines():
+        line = line.strip()
+        if line and not any(warning.fullmatch(line) for warning in COMPLETE_STATUS_WARNINGS):
+            return URL_IN_TEXT.sub("<a URL>", line)
+    return ""
+
+
+def omitted_content(stderr: str) -> bool:
+    """Whether a `git status` that exited 0 said anything on stderr beyond the warnings
+    measured to leave its answer whole (`status_complaint`). git warns when it leaves part of
+    the tree out: `warning: could not open directory '<path>/': Permission denied`. Any other
+    words count, since git prints them in the operator's language. An unreadable global ignore
+    file (`warning: unable to access '<HOME>/.config/git/ignore'`) counts too: what it would
+    ignore then reads as untracked, which hides nothing, but whatever else git could not open
+    is not known, and the row names the line so it can be fixed. Not for `log -g` or
+    `rev-list`, which warn about a reflog that is merely short; `refs_unreadable` opens their
+    files instead."""
+    return bool(status_complaint(stderr))
+
+
+def refs_unreadable(git_dir: str, budget: Optional["WalkBudget"] = None) -> bool:
+    """Whether anything under `git_dir`'s `refs`, `logs` or `reftable`, or its `packed-refs`,
+    does not open: a folder that does not list or a file that does not open. `rev-list --all`
+    and `--branches` pass over a refs folder, ref file or reftable table they cannot open with no
+    word and exit 0, so a branch in it reads as no branch; `--reflog` and `log -g` do the same
+    for a reflog, with at most a warning. Each file is opened and closed, nothing read. A linked
+    folder is followed, as git follows it, each real folder once. With `budget`, a spent one
+    stops the scan, checked at each folder and every `REFS_SCAN_CLOCK_FILES` files, and answers
+    unread, since what is left was not opened. Anything but a regular file is unread
+    (`open_as_file`)."""
+    unopened: List[OSError] = []
+    seen: Set[str] = set()
+    opened = 0
+    for name in ("refs", "logs", "reftable"):
+        for folder, folders, files in os.walk(
+            os.path.join(git_dir, name), onerror=unopened.append, followlinks=True
+        ):
+            if budget is not None and budget.expired():
+                return True
+            real = os.path.realpath(folder)
+            if real in seen:
+                folders[:] = []
+                continue
+            seen.add(real)
+            for file_name in files:
+                opened += 1
+                if budget is not None and opened % REFS_SCAN_CLOCK_FILES == 0 and budget.expired():
+                    return True
+                try:
+                    open_as_file(os.path.join(folder, file_name))
+                except OSError as error:
+                    unopened.append(error)
+    try:
+        open_as_file(os.path.join(git_dir, "packed-refs"))
+    except OSError as error:
+        unopened.append(error)
+    return any(not isinstance(error, FileNotFoundError) for error in unopened)
+
+
+def open_as_file(path: str) -> None:
+    """Open and close `path` without blocking, raising OSError unless it is a regular file
+    (`open_regular_file`)."""
+    os.close(open_regular_file(path))
+
+
+def open_regular_file(path: str) -> int:
+    """A descriptor for `path`, opened without blocking, raising OSError unless it is a regular
+    file; the caller closes it.
+
+    `O_NONBLOCK` because a blocking open of a named pipe waits for a writer, past any budget and
+    on the main checkout's scan, which has none; a pipe, socket or device is no ref git reads,
+    so it is unread rather than passed over."""
+    handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", path)
+    except BaseException:
+        os.close(handle)
+        raise
+    return handle
+
+
+# How many files `refs_unreadable` opens between two reads of the budget's clock: a folder of
+# 12,000 loose refs ran 43 ms on a 15 ms budget when the clock was read only per folder.
+REFS_SCAN_CLOCK_FILES = 256
+
+
+# `dtcommon.run`'s exit code for a child it stopped at its timeout.
+STATUS_TIMEOUT_CODE = 124
+# What a row says when `tree_status` timed out. Every status here runs with
+# `GIT_OPTIONAL_LOCKS=0`, so it never writes back the index it refreshed: a tree restored or
+# copied, whose every file's stat data changed, is read in full again on every run (0.50 s
+# against 0.04 s on 20,000 files), until a git that may write the index runs there once.
+STATUS_TIMED_OUT = (
+    "it did not finish in {}s; if this checkout was restored or copied, run git status in it "
+    "once so git records its files again".format(GIT_TIMEOUT)
+)
+
+
+def tree_status(
+    repo_path: str, git_path: str, said: Optional[List[str]] = None
+) -> Optional[TreeStatus]:
+    """(branch, (behind, ahead, note), (dirty paths, days since the newest)) from
     one `git status`, or None when it exits non-zero and nothing it says can be believed.
 
     One launch answers what `current_branch`, `upstream_divergence` and a status call did
@@ -3340,53 +3882,46 @@ def tree_status(repo_path: str, git_path: str) -> Optional[TreeStatus]:
     modified file, because the lowercase `m` and `?` codes are a `--short` nicety. v2's `<sub>`
     field says it outright, and **a dirty submodule is not a dirty repository**: `S.M.` means
     the parent's index has exactly the commit it always had and `git checkout <path>` there
-    updates nothing, so those entries are counted apart. `-z` so a path is never C-quoted.
+    updates nothing, so such an entry is no dirty path. With `--ignore-submodules=dirty` git
+    prints no submodule's content at all, so the third part of the answer that once counted it
+    is gone: what a submodule holds is the walk's. `-z` so a path is never C-quoted.
 
     The age is the heuristic that keeps work in progress from reading as rot, measured from the
     dirty paths themselves rather than the repo directory, which build output and `.git` churn
     would keep fresh. Decision *Recent uncommitted work is not rot*.
+
+    When it returns None, `said` gets what git said (`status_complaint`), "" for nothing.
     """
-    code, stdout, _ = git(
+    code, stdout, stderr = git(
         repo_path,
         [
+            # This folder as the work tree, whatever `core.worktree` names (`own_work_tree`).
+            *own_work_tree(repo_path),
             "status",
             "--porcelain=v2",
             "--branch",
+            # Pointers only, whatever `ignore` a submodule or `diff.ignoreSubmodules` sets: the
+            # command line outranks both, and `dirty` reads no submodule's work tree, which
+            # `none` did for every submodule on every inspection. What a submodule holds is read
+            # by `submodule_local_work`, where a removal depends on it.
+            "--ignore-submodules=dirty",
             "--untracked-files=normal",
             "-z",
         ],
         git_path,
     )
-    if code != 0:
+    if code != 0 or omitted_content(stderr):
+        if said is not None:
+            said.append(
+                STATUS_TIMED_OUT if code == STATUS_TIMEOUT_CODE else status_complaint(stderr)
+            )
         return None
     headers: Dict[str, str] = {}
     dirty: List[str] = []
-    submodule_content = 0
-    entries = iter(stdout.split("\0"))
-    for entry in entries:
-        kind = entry[:1]
-        if entry.startswith("# "):
-            name, _, value = entry[2:].partition(" ")
-            headers[name] = value
-        elif kind == "?":
-            dirty.append(entry[2:])
-        elif kind in STATUS_PATH_FIELD:
-            fields = entry.split(" ", STATUS_PATH_FIELD[kind])
-            if kind == "2":
-                # `-z` gives a rename's original path a record of its own; the destination,
-                # what exists on disk, is the one in this entry.
-                next(entries, "")
-            if len(fields) <= STATUS_PATH_FIELD[kind]:
-                continue
-            submodule = fields[2]
-            if (
-                kind != "u"
-                and submodule.startswith(SUBMODULE_FIELD_PREFIX)
-                and submodule[1:2] != SUBMODULE_COMMIT_CHANGED
-            ):
-                submodule_content += 1
-                continue
-            dirty.append(fields[STATUS_PATH_FIELD[kind]])
+    for kind, changed, submodule, path in status_entries(stdout, headers):
+        if submodule_pointer_unchanged(kind, changed, submodule):
+            continue
+        dirty.append(path)
     head = headers.get("branch.head", "")
     unborn = headers.get("branch.oid") == STATUS_UNBORN_OID
     branch = None if unborn or head in ("", "HEAD", STATUS_DETACHED_HEAD) else head
@@ -3403,9 +3938,9 @@ def tree_status(repo_path: str, git_path: str) -> Optional[TreeStatus]:
         except OSError:
             continue  # deleted, or a directory entry git names but stat cannot follow
     if not dirty or newest <= 0:
-        return branch, divergence, (len(dirty), -1, submodule_content)
+        return branch, divergence, (len(dirty), -1)
     age = max(0, int((time.time() - newest) // SECONDS_PER_DAY))
-    return branch, divergence, (len(dirty), age, submodule_content)
+    return branch, divergence, (len(dirty), age)
 
 
 def current_branch(repo_path: str, git_path: str) -> Optional[str]:
@@ -3435,19 +3970,309 @@ def default_branch_name(repo_path: str, git_path: str) -> Optional[str]:
     return None
 
 
+def without_userinfo(text: str) -> str:
+    """git's stderr, stripped, with every URL in it passed through `redact_remote_url`: a failed
+    fetch, ask or pull names its URL, and the note it becomes is written to an artifact."""
+    return URL_IN_TEXT.sub(lambda found: redact_remote_url(found.group(0))[0], text.strip())
+
+
+def remote_note(text: str, repo_path: str, git_path: str, remote: str) -> str:
+    """git's stderr for a failed ask or fetch of `remote`, fit to be stored: the URL git used is
+    replaced by the configured one, redacted, and every URL left goes through `without_userinfo`
+    (`without_rewritten_url`).
+
+    An `insteadOf` rewrite can put a token in the path, which no redaction finds, and git names
+    the rewritten URL when it fails. Two reads that execute nothing, spent only on a failure.
+    """
+    code, stdout, _ = git(repo_path, ["remote", "get-url", "--", remote], git_path)
+    effective = stdout.strip() if code == 0 else ""
+    code, stdout, _ = git(
+        repo_path, ["config", "--get-all", "remote.{}.url".format(remote)], git_path
+    )
+    return without_rewritten_url(text, first_line(stdout) if code == 0 else "", effective)
+
+
+def first_line(text: str) -> str:
+    """The first line of `text`, stripped; "" for none. `git config --get-all` lists a remote's
+    URLs in order, and git fetches from the first, where `--get` answers the last."""
+    lines = text.strip().splitlines()
+    return lines[0].strip() if lines else ""
+
+
+# Where `rewrite_is_local` expands a URL as a clone pasted anywhere else would: no repository's
+# config, and no `includeIf "gitdir:..."` or `onbranch:` condition, applies there.
+OUTSIDE_EVERY_REPOSITORY = os.sep
+
+
+def without_rewritten_url(text: str, configured: str, effective: str) -> str:
+    """`text` with every form of `effective`, the URL git used, replaced by `configured`
+    redacted, then every URL passed through `without_userinfo`. A configured URL that did not
+    read is named as the remote's URL rather than shown. Replaced when the two are the same
+    too: `URL_IN_TEXT` stops at an apostrophe, so `?access_token=a'b` in a URL git quotes
+    left `b` behind for the scrubber alone.
+
+    The forms are the URL as git was given it and redacted, each also without a trailing `/`
+    and without a trailing `.git` (`url_forms`): a fetch's `From <url>` line names the URL
+    without its userinfo, its trailing slash or `.git`, so a token in a rewritten path would
+    otherwise reach the stored note through that line. One pass over `text`, longest form
+    first, so no shorter form is replaced inside a longer one or inside a replacement."""
+    if effective:
+        shown = redact_remote_url(configured)[0] if configured else "<the remote's URL>"
+        forms = url_forms(effective) | url_forms(redact_remote_url(effective)[0])
+        pattern = "|".join(re.escape(form) for form in sorted(forms, key=len, reverse=True))
+        text = re.sub(pattern, lambda found: shown, text)
+    return without_userinfo(text)
+
+
+def url_forms(url: str) -> Set[str]:
+    """`url`, without a trailing `/`, and without a trailing `.git` after that, each also
+    without its user (`without_user`): the forms git prints the same remote in, since a fetch's
+    `From` line names an ssh or scp-like URL without its user. Empty forms are left out."""
+    bare = url.rstrip("/")
+    forms = {url, bare}
+    if bare.endswith(".git"):
+        forms.add(bare[: -len(".git")])
+    forms |= {without_user(form) for form in forms}
+    return {form for form in forms if form}
+
+
+# A URL's user, `ssh://git@host/...` or scp-like `git@host:path`: the scheme or nothing, then the
+# user up to the `@` before the host.
+URL_USER = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*://)?[^/@:]+(?::[^/@]*)?@(?=[^/@]+[:/])")
+
+
+def without_user(url: str) -> str:
+    """`url` with its user, and any password with it, removed: what git prints for it."""
+    return URL_USER.sub(lambda found: found.group(1) or "", url, count=1)
+
+
+def redact_remote_url(url: str) -> Tuple[str, bool]:
+    """(the URL with any credential removed, whether anything was).
+
+    Only a URL at the start of the string, `[<helper>::]<scheme>://`, is read as one, so a local
+    path that merely contains `https://` is returned as it is. The authority runs to the first
+    `/`, `?` or `#`, and its userinfo to the *last* `@` in it: a password may hold a raw `@`, and
+    `https://user:A@user:B@host/` is sent by git as user `user:A@user`, password `B`. Over https
+    and every other scheme the whole userinfo goes, because a token is as often the user part as
+    the password. Over ssh only the user up to its first `:` or `@` stays: `ssh://git@host/...`
+    names the account the key logs in to. Over http and https a query or fragment goes too, since
+    `?access_token=...` is a token by another name. An scp-like `git@host:path` has no place for
+    a password and is returned as it is.
+    """
+    found = URL_START.match(url)
+    if not found:
+        return url, False
+    head, scheme, rest = found.group(1), found.group(2), url[found.end() :]
+    authority_end = len(rest)
+    for stop in "/?#":
+        position = rest.find(stop)
+        if position >= 0:
+            authority_end = min(authority_end, position)
+    authority, tail = rest[:authority_end], rest[authority_end:]
+    removed = False
+    userinfo, at, host = authority.rpartition("@")
+    if at:
+        removed = True
+        user = re.split(r"[:@]", userinfo, maxsplit=1)[0]
+        if scheme.lower() in SSH_SCHEMES and user:
+            removed = user != userinfo
+            authority = user + "@" + host
+        else:
+            authority = host
+    # Only over http and https, where `?` and `#` cannot be part of the path git asks for: in a
+    # `file://` or ssh URL they are literal, and `archive#mirror.git` is a repository's name.
+    query = re.search(r"[?#]", tail) if scheme.lower() in ("http", "https") else None
+    if query:
+        removed = True
+        tail = tail[: query.start()]
+    return head + authority + tail, removed
+
+
+# `branch.<name>.remote` for a branch tracking another local branch: this repository.
+LOCAL_BRANCH_REMOTE = "."
+
+
+def fetch_remote(repo_path: str, git_path: str) -> Tuple[str, str]:
+    """(the remote `git fetch` with no argument fetches, why it is not fetched): the current
+    branch's `branch.<name>.remote`, else `origin`, as git falls back; ("", "") when a read
+    fails. A `branch.<name>.remote` that names no configured remote, a URL included, is
+    ("", <why>): git would fetch the URL itself, and the note a failure leaves, which
+    `remote_note` resolves only for a remote's name, would keep any token in it. Two launches,
+    three with a branch remote, run only for `GitFetchFirst` when no upstream answer named one."""
+    code, stdout, _ = git(repo_path, ["symbolic-ref", "--quiet", "--short", "HEAD"], git_path)
+    if code == 1:
+        return "origin", ""  # detached: git fetches origin
+    if code != 0 or not stdout.strip():
+        return "", ""
+    branch = stdout.strip()
+    code, stdout, _ = git(
+        repo_path, ["config", "--get", "branch.{}.remote".format(branch)], git_path
+    )
+    if code == 1:
+        return "origin", ""
+    remote = stdout.strip() if code == 0 else ""
+    # A name that reads as an option is not asked about; `remote_note` passes it after `--`.
+    if not remote or remote.startswith("-"):
+        return "", ""
+    if remote == LOCAL_BRANCH_REMOTE:
+        # A branch tracking another local branch: nothing to fetch, as `upstream_target` asks
+        # nothing for it.
+        return LOCAL_BRANCH_REMOTE, ""
+    code, _, _ = git(repo_path, ["config", "--get-all", "remote.{}.url".format(remote)], git_path)
+    if code == 1:
+        return "", "branch.{}.remote is not a configured remote, so it is not fetched".format(
+            branch
+        )
+    return (remote, "") if code == 0 else ("", "")
+
+
 def tracked_remote_url(
     repo_path: str, git_path: str, branch: str, local_config: Dict[str, str]
-) -> str:
-    """The URL of the remote this branch pushes to, or origin's, or "".
+) -> Tuple[str, str]:
+    """(the URL as configured, the URL git uses) of the remote this branch pushes to, or
+    origin's; "" for either that does not read.
 
     The branch's own remote rather than always `origin`, because a fork inverts the question
     this is asked for: `origin` on a fork *is* writable while the upstream project is not, and
     judging the project instead of the remote would call a repo you push to every day somebody
     else's.
+
+    Two URLs because `url.<base>.insteadOf` rewrites one into the other, and the rewrite can put
+    a token where no redaction can find it, in the path: `https://example.invalid/oauth2/<token>/`.
+    The configured one is what is stored and handed over, since the clone it is pasted into
+    applies the same rewrite; the one git uses is only read in memory, to name a GitHub repo.
+    With no configured URL the first is "" rather than the one git uses, so a rewritten URL is
+    never stored: the row then hands over no clone.
     """
     remote = (local_config.get("branch.{}.remote".format(branch), "") if branch else "").strip()
-    code, stdout, _ = git(repo_path, ["remote", "get-url", remote or "origin"], git_path)
-    return stdout.strip() if code == 0 else ""
+    remote = remote or "origin"
+    code, stdout, _ = git(repo_path, ["remote", "get-url", "--", remote], git_path)
+    effective = stdout.strip() if code == 0 else ""
+    configured = local_config.get("remote.{}.url".format(remote), "").strip()
+    return configured, effective
+
+
+def rewrite_is_local(git_path: str, configured: str, effective: str) -> bool:
+    """Whether the `url.<base>.insteadOf` rewrite that turned `configured` into `effective` in
+    this checkout is one a clone pasted elsewhere would not apply, or could not be read.
+
+    A clone pasted outside this checkout reads only the operator's config as it applies there,
+    so a rule kept in the checkout, or a global one under `includeIf "gitdir:..."` that matches
+    only here, leaves the configured URL unexpanded: `review:sample` clones nothing. Which scope
+    a rule comes from cannot say that, since an included file reports the scope of the file that
+    includes it, so the same URL is expanded again from `/`, outside every repository, by
+    `git ls-remote --get-url`, which only applies the rules and contacts nothing. True when the
+    two expansions differ or the read fails, since the command it decides is withheld either way.
+    """
+    code, stdout, _ = git(
+        OUTSIDE_EVERY_REPOSITORY, ["ls-remote", "--get-url", "--", configured], git_path
+    )
+    return code != 0 or stdout.strip() != effective
+
+
+def redacted_goes_elsewhere(git_path: str, redacted: str, effective: str) -> bool:
+    """Whether a clone of `redacted`, pasted outside this checkout, would reach another
+    repository than `effective`, the URL git expands the one with its credential to: the
+    operator's own `insteadOf` rules can match the URL only once the credential is gone.
+
+    Expanded from `/` as `rewrite_is_local` does. The same host and path is the same repository
+    whatever the scheme, so a rule sending https to ssh on that host is not a difference
+    (`url_destination`); anything that does not parse is compared as text. True when the read
+    fails.
+    """
+    code, stdout, _ = git(
+        OUTSIDE_EVERY_REPOSITORY, ["ls-remote", "--get-url", "--", redacted], git_path
+    )
+    if code != 0:
+        return True
+    expanded = stdout.strip()
+    expected = redact_remote_url(effective)[0]
+    there, here = url_destination(expanded), url_destination(expected)
+    if there is not None and here is not None:
+        return there != here
+    return expanded != expected
+
+
+# `scheme://...`, which `urllib.parse.urlsplit` reads, and scp-like `[user@]host:path`, whose
+# host has no `[` (a bracketed IPv6 host is never scp-like here, so it is compared as text).
+DESTINATION_SCHEME_URL = re.compile(r"^[a-z][a-z0-9+.-]*://", re.I)
+DESTINATION_SCP_URL = re.compile(r"^(?:[^@/:\[]*@)?([^/:\[\]]+):(?!//)(.*)$")
+# The schemes `url_destination` reads by host and path; any other, `file://` included, is text.
+DESTINATION_SCHEMES = ("http", "https", "git", "ssh", "git+ssh", "ssh+git")
+
+
+# Schemes that carry a clone in the clear: a rule rewriting to one of these is another
+# destination even on the same host and path, since anybody on the way can answer it.
+PLAINTEXT_SCHEMES = ("http", "git")
+
+
+def url_destination(url: str) -> Optional[Tuple[str, str, str, str]]:
+    """(transport, host, port, path) of a remote URL: "plaintext" for `PLAINTEXT_SCHEMES`, else
+    "" (https, ssh and scp-like alike); the host lowercased, an IPv6 host without its brackets;
+    the port as written or "" when none is; and the path without its trailing `/`, and without
+    a trailing `.git` only on `DOT_GIT_ALIASING_HOSTS`. The leading `/` stays: a scheme URL's
+    path is absolute, and an scp-like `host:srv/repo` names `srv/repo` under the login's home
+    folder, which an https URL for `/srv/repo` does not reach, so the two compare as different
+    and the command waits. A forge such as GitHub answers both alike, which nothing here can
+    tell from a login's home folder. None for a scheme other than `DESTINATION_SCHEMES`,
+    `file://` included, a local path, a port that does not parse, a `#` or
+    `?` in a URL that is not http or https, where git reads both as part of the path, or
+    anything else, which `redacted_goes_elsewhere` then compares as text.
+
+    Over ssh, a path in a home folder is named with whose (`home_folder_path`): git passes
+    `~/repo.git` to the login, so `ssh://bob@host/~/repo.git` is under bob's home, which no
+    https URL for `/~/repo.git` and no other login reaches."""
+    transport = ""
+    if DESTINATION_SCHEME_URL.match(url):
+        scheme = url.split(":", 1)[0].lower()
+        # Only the network transports git clones over compare by host and path: `file://`, or
+        # any other scheme, reaches what its own rules say, so it is compared as text.
+        if scheme not in DESTINATION_SCHEMES:
+            return None
+        if scheme not in ("http", "https") and ("#" in url or "?" in url):
+            return None
+        try:
+            parts = urllib.parse.urlsplit(url)
+            port = parts.port
+        except ValueError:
+            return None
+        if not parts.hostname:
+            return None
+        host, path = parts.hostname, parts.path
+        port_text = "" if port is None else str(port)
+        transport = "plaintext" if scheme in PLAINTEXT_SCHEMES else ""
+        if scheme in SSH_SCHEMES and path.startswith("/~"):
+            path = home_folder_path(path[1:], parts.username or "")
+    else:
+        matched = DESTINATION_SCP_URL.match(url)
+        if not matched or "#" in url or "?" in url:
+            return None
+        host, port_text, path = matched.group(1), "", matched.group(2)
+        if not path.startswith("/"):
+            login = url.partition("@")[0] if "@" in url.split(":", 1)[0] else ""
+            path = home_folder_path(path if path.startswith("~") else "~/" + path, login)
+    path = path.rstrip("/")
+    # Only where the forge answers both alike: another server may serve `/team/demo` and
+    # `/team/demo.git` as two repositories.
+    if host.lower() in DOT_GIT_ALIASING_HOSTS and path.endswith(".git"):
+        path = path[: -len(".git")]
+    return transport, host.lower(), port_text, path
+
+
+# Forges that serve `<path>.git` and `<path>` as the same repository, where `url_destination`
+# drops a trailing `.git`; any other host's path is compared as written.
+DOT_GIT_ALIASING_HOSTS = ("github.com", "gitlab.com", "bitbucket.org")
+
+
+# The schemes git reaches over ssh, where a path starting `~` is in a home folder.
+SSH_SCHEMES = ("ssh", "git+ssh", "ssh+git")
+
+
+def home_folder_path(path: str, login: str) -> str:
+    """An ssh path starting with `~`, named with whose home it is in: `~/x` is the login's own,
+    written `~<login>/x`, and `~ann/x` is ann's whoever logs in."""
+    named, _, rest = path[1:].partition("/")
+    return "~{}/{}".format(named or login, rest)
 
 
 def days_since_own_commit(
@@ -3504,6 +4329,39 @@ def pack_bytes(repo_path: str) -> int:
     return total
 
 
+def index_marks(repo_path: str, git_path: str) -> Optional[Tuple[bool, bool, str]]:
+    """(whether `rm -rf` of this checkout would delete submodule history, whether its index
+    marks any path skip-worktree or assume-unchanged, the listing itself, which the walk reads
+    rather than listing the same index again); None when the index does not read.
+
+    Submodule history is a `.git/modules` folder, which a retired submodule or a branch
+    without `.gitmodules` leaves, or any gitlink in the index, an embedded repository with no
+    `.gitmodules` included. Not `submodule_history_present`, which asks what migrating
+    reclaims and so needs both `.gitmodules` and `.git/modules`.
+
+    A marked path is one `git status` does not look at, so an edit to it is in no status, and
+    `rm -rf` or `git worktree remove` deletes it unseen. A sparse checkout marks every path it
+    leaves out, so it reads as marked too: unknown, which only withholds a command.
+
+    One `ls-files --stage -v -z`, the only launch this adds to a checkout with no submodules.
+    """
+    code, stdout, _ = git(
+        repo_path, own_work_tree(repo_path) + ["ls-files", "--stage", "-v", "-z"], git_path
+    )
+    if code != 0:
+        return None
+    gitlinks = os.path.isdir(os.path.join(repo_path, ".git", "modules"))
+    marked = False
+    # `<tag> <mode> <object> <stage>\t<path>`: `S` or a lowercase tag marks the path.
+    for entry in stdout.split("\0"):
+        tag, _, rest = entry.partition(" ")
+        if not rest:
+            continue
+        gitlinks = gitlinks or rest.startswith(GITLINK_MODE + " ")
+        marked = marked or tag == SKIP_WORKTREE_TAG or tag.islower()
+    return gitlinks, marked, stdout
+
+
 def submodule_history_present(repo_path: str) -> bool:
     """Declared submodules *and* history on disk for them, which is what migrating reclaims."""
     return os.path.isfile(os.path.join(repo_path, ".gitmodules")) and os.path.isdir(
@@ -3538,59 +4396,705 @@ def shallow_checkout(repo_path: str) -> bool:
         return False
 
 
-def submodule_git_dirs(repo_path: str) -> List[str]:
+def submodule_git_dirs(
+    repo_path: str,
+    budget: Optional["WalkBudget"] = None,
+    unread: Optional[List[Tuple[str, str]]] = None,
+) -> List[str]:
     """Every submodule's git dir under this checkout's `.git/modules`, nested ones included.
 
     A submodule's name may contain slashes, so its git dir can sit several directories down;
     each is recognized by its own `HEAD` and `objects`, and only its `modules` is walked on
-    from there, so no object directory is ever listed.
+    from there, so no object directory is ever listed. With a `budget`, the listing stops once
+    its time is spent, and the budget says so.
+
+    Appended to `unread`, as (folder, phrase): each folder that could not be listed, and each
+    that has `HEAD` or `objects` without the other, or files with neither, which is a damaged
+    git dir rather than a folder a slash in a name makes. `rm -rf` deletes both, so neither may
+    be passed over.
     """
+
+    def unlisted(error: OSError) -> None:
+        # A folder gone since it was listed holds nothing to lose; any other failure may.
+        if unread is not None and not isinstance(error, (FileNotFoundError, NotADirectoryError)):
+            unread.append((str(error.filename), "its git dir could not be read"))
+
     found: List[str] = []
-    for directory, subdirectories, _ in os.walk(os.path.join(repo_path, ".git", "modules")):
-        if os.path.isfile(os.path.join(directory, "HEAD")) and os.path.isdir(
-            os.path.join(directory, "objects")
-        ):
+    walk = os.walk(os.path.join(repo_path, ".git", "modules"), onerror=unlisted)
+    for directory, subdirectories, files in walk:
+        if budget is not None and budget.expired():
+            break
+        head = os.path.isfile(os.path.join(directory, "HEAD"))
+        objects = os.path.isdir(os.path.join(directory, "objects"))
+        if head and objects:
             found.append(directory)
             subdirectories[:] = [name for name in subdirectories if name == "modules"]
+        elif head or objects or files:
+            if unread is not None:
+                unread.append((directory, "its damaged git dir could not be read"))
+            subdirectories[:] = []
     return sorted(found)
 
 
-def submodule_local_work(repo_path: str, git_path: str) -> Optional[bool]:
-    """Whether removing this checkout's submodule history would lose anything only here.
+# A gitlink's mode in `git ls-files --stage`: the entry is a submodule.
+GITLINK_MODE = "160000"
+# How deep `submodule_local_work` follows submodules inside submodules.
+SUBMODULE_DEPTH_LIMIT = 8
+# What one walk may spend before it stops and withholds: git launches and seconds. A fixture of
+# 49 submodules each with one nested takes 296 launches; osquery's 49 are under 160.
+SUBMODULE_WALK_LAUNCHES = 600
+SUBMODULE_WALK_SECONDS = 60.0
+# What every walk one Git light run makes may spend together, its threads sharing it.
+LIGHT_WALK_LAUNCHES = 1200
+LIGHT_WALK_SECONDS = 90.0
+# `git ls-files -v` tags: `S` is skip-worktree, a lowercase letter assume-unchanged. Either way
+# `git status` does not look at the file, so an edit to it is invisible to every other read.
+SKIP_WORKTREE_TAG = "S"
+# Said after `worktree_phrase` for a checkout's own linked worktrees: where to look, and how a
+# registration whose folder is gone goes away.
+LINKED_WORKTREES_LOOK = (
+    " (git worktree list names them; git worktree prune drops any whose folder is gone)"
+)
+# How many `ls-files` entries `submodule_findings` parses between two looks at the clock.
+INDEX_ENTRIES_PER_CLOCK_LOOK = 1024
 
-    Two reads, both local. The parent's porcelain v2 status says whether any initialized
-    submodule has modified or untracked content (`tree_status`), which `submodule deinit
-    --force` deletes. Then each submodule git dir is asked for commits that no remote-tracking
-    ref reaches, from every ref and every reflog entry: a local branch, a tag, a stash, a
-    detached commit or one reset away, all of which removing `.git/modules` deletes. That is
-    deliberately wider than "unpushed": an upstream tag off every branch, or an upstream tip
-    since force-pushed, also counts, and a false *yes* only withholds a command. None when any
-    read fails, which is not the same as nothing found.
+
+# What `WalkBudget.git` answers on stderr, with exit 1, once the budget is gone: no git ran, so
+# no exit status means what git's would.
+BUDGET_REFUSAL = "budget"
+
+
+class WalkBudget:
+    """The launches and seconds left to one `submodule_local_work`; `spent` once either ran out,
+    after which every read answers as failed and the row says why."""
+
+    def __init__(
+        self, launches: int = SUBMODULE_WALK_LAUNCHES, seconds: float = SUBMODULE_WALK_SECONDS
+    ) -> None:
+        self.lock = threading.Lock()
+        self.launches = launches
+        self.given = launches
+        self.seconds = seconds
+        # Set at the first `expired` or launch, so time spent before any walk (the light's
+        # fetches) is not the walks' (`remaining`).
+        self.deadline: Optional[float] = None
+        self.spent = False
+
+    def remaining(self) -> float:
+        """Seconds left, the clock started by the first call. Under `lock`."""
+        now = time.monotonic()
+        if self.deadline is None:
+            self.deadline = now + self.seconds
+        return self.deadline - now
+
+    def spent_phrase(self) -> str:
+        """What a row says once this budget ran out, naming what it was given."""
+        return (
+            "the walk stopped at its budget of {} git launches or {:.0f}s, before every "
+            "submodule was read".format(self.given, self.seconds)
+        )
+
+    def expired(self) -> bool:
+        """Whether the time is gone, which spends the budget."""
+        with self.lock:
+            if self.remaining() <= 0:
+                self.spent = True
+            return self.spent
+
+    def git(self, repo_path: str, arguments: List[str], git_path: str) -> Tuple[int, str, str]:
+        """`git`, counted, with no longer than the time left as its timeout; (1, "", "budget")
+        without running anything once the budget is gone. A child the timeout stops fails, so
+        its read is named as unread."""
+        if self.expired():
+            return 1, "", BUDGET_REFUSAL
+        # Counted under the lock: the light's threads share one budget, and two taking the last
+        # launch at once would run one more than it allows.
+        with self.lock:
+            if self.launches <= 0:
+                self.spent = True
+                return 1, "", BUDGET_REFUSAL
+            self.launches -= 1
+            remaining = self.remaining()
+        return git(repo_path, arguments, git_path, timeout=max(1, min(GIT_TIMEOUT, int(remaining))))
+
+
+def submodule_local_work(
+    repo_path: str,
+    git_path: str,
+    budget: Optional[WalkBudget] = None,
+    listing: Optional[str] = None,
+) -> Optional[List[str]]:
+    """What removing this checkout's submodule history would lose, one phrase per submodule
+    naming it and what it holds: [] when nothing, None when the parent's own status failed.
+
+    `submodule deinit --all --force` deletes every submodule's working tree, and `rm -rf
+    .git/modules` every git dir under it, so each submodule the parent's index lists, initialized
+    or not and recursively, is read on its own (`submodule_findings`). The parent's porcelain v2
+    status adds what only the parent knows: a checked-out commit other than the recorded one
+    (`C`), and a staged or unmerged pointer, which `deinit` forgets. `--ignore-submodules=dirty`
+    there and in each submodule's status, because content is read by the submodule's own status
+    and asking for it again from above makes git walk every submodule once per level. Then every
+    git dir under `.git/modules` that no listed submodule uses is asked for commits no
+    remote-tracking ref reaches, since removing it deletes them too. Every read that fails is
+    named as unread, so it withholds the command like anything found, and a walk that spends
+    `budget` names that too.
+
+    Run by the Git light for an already-shallow reference checkout and stored on its record, and
+    live only by the reference-clones Re-check (`resolvers_git.resolve_reference_clones`), never
+    on every report build.
+
+    That is deliberately wider than "unpushed": an upstream tag off every branch, or an ignored
+    build folder, also counts, and a false *yes* only withholds a command.
     """
-    status = tree_status(repo_path, git_path)
-    if status is None:
+    budget = budget or WalkBudget()
+    code, stdout, stderr = budget.git(
+        repo_path,
+        [
+            *own_work_tree(repo_path),
+            "status",
+            "--porcelain=v2",
+            "--ignore-submodules=dirty",
+            "--untracked-files=normal",
+            "-z",
+        ],
+        git_path,
+    )
+    if (code != 0 and not budget.spent) or (code == 0 and omitted_content(stderr)):
         return None
-    if status[2][2] > 0:
-        return True
-    for git_dir in submodule_git_dirs(repo_path):
-        code, stdout, _ = git(
-            git_dir,
+    held: Dict[str, List[str]] = {}
+    for kind, changed, submodule, path in status_entries(stdout if code == 0 else ""):
+        if not submodule.startswith(SUBMODULE_FIELD_PREFIX):
+            continue
+        phrases = held.setdefault(path, [])
+        if submodule[1:2] == SUBMODULE_COMMIT_CHANGED:
+            phrases.append("a checked-out commit other than the recorded one")
+        if kind != "1" or changed[:1] != ".":
+            phrases.append("a staged or unmerged change to its commit")
+        elif changed[1:2] not in SUBMODULE_UNCHANGED_WORKTREE:
+            phrases.append("its folder deleted or replaced")
+    modules = os.path.join(repo_path, ".git", "modules")
+    used: Set[str] = set()
+    if listing is None:
+        # Read here rather than in `submodule_findings`, which reads the same, so the retired
+        # git dirs below can tell the parent's own files from a submodule's.
+        listed, listing_out, _ = budget.git(
+            repo_path, own_work_tree(repo_path) + ["ls-files", "--stage", "-v", "-z"], git_path
+        )
+        listing = listing_out if listed == 0 else None
+    submodule_findings(repo_path, "", git_path, modules, held, used, 0, budget, listing)
+    tracked = tracked_by_index(listing, budget)
+    unread: List[Tuple[str, str]] = []
+    for git_dir in submodule_git_dirs(repo_path, budget, unread):
+        # Spent: every read below would answer as failed, and the row already says why.
+        if budget.expired():
+            break
+        if os.path.realpath(git_dir) in used:
+            continue
+        name = os.path.relpath(git_dir, modules)
+        # A deinitialized submodule's git dir keeps its index, and with it anything staged
+        # there, which `rm -rf .git/modules` deletes with no work tree left to show it; and
+        # the index of every linked worktree registered in it.
+        for phrase in (
+            worktree_phrase(git_dir),
+            state_phrase(git_dir),
+            retired_work_tree_phrase(git_dir, git_path, budget, repo_path, tracked),
+            staged_phrase(git_dir, git_path, budget),
+            unreached_phrase(git_dir, git_path, budget),
+        ):
+            if phrase:
+                held.setdefault(name, []).append(phrase)
+    for folder, phrase in unread:
+        held.setdefault(os.path.relpath(folder, modules), []).append(phrase)
+    if budget.spent or budget.expired():
+        held.setdefault(".", []).append(budget.spent_phrase())
+    # A list comprehension naming each submodule once, its phrases in the order found.
+    return [
+        "{} ({})".format(path, ", ".join(dict.fromkeys(phrases)))
+        for path, phrases in held.items()
+        if phrases
+    ]
+
+
+def submodule_findings(
+    directory: str,
+    prefix: str,
+    git_path: str,
+    modules: str,
+    held: Dict[str, List[str]],
+    used: Set[str],
+    depth: int,
+    budget: WalkBudget,
+    listing: Optional[str] = None,
+    git_dir: str = "",
+) -> None:
+    """Add to `held` what each submodule `directory`'s index lists holds, and recurse into it.
+
+    `git_dir` is `directory`'s own, for a submodule: its `ls-files` names it and `directory` as
+    `--git-dir` and `--work-tree`, since a `core.worktree` naming the parent checkout made the
+    listing, run from the submodule's folder, the parent's index below that folder, nothing.
+
+    One `ls-files --stage -v` per repository, the parent's included, lists its gitlinks, each
+    once however many stages an unmerged one has, and, inside a submodule, its paths marked
+    skip-worktree or assume-unchanged, whose edits no status shows and `deinit --force` deletes.
+    Then per submodule at most one `status` and one `rev-list`:
+
+    - not initialized (no `.git` in its folder): anything in the folder, which `deinit --force`
+      empties though git reports nothing for it;
+    - a `.git` directory in its folder, or a `.git` file naming a git dir outside `.git/modules`:
+      `deinit` moves that git dir under `.git/modules`, and the command's `rm -rf` then deletes
+      it, so it is named rather than counted on;
+    - its own status, which outranks its own `.gitmodules` `ignore` settings as the parent's
+      cannot, with `--ignored=matching`, since `deinit --force` deletes ignored files as well:
+      modified content, untracked files, ignored files; its git dir and folder are named on the
+      command line, since a `core.worktree` naming another folder would read that one;
+    - its git dir's commits that no remote-tracking ref reaches (`unreached_phrase`).
+
+    At `SUBMODULE_DEPTH_LIMIT` a repository that still lists gitlinks is named and not entered.
+    """
+    # `listing` is the parent's, already read by `index_marks`: the same command, not run twice.
+    code, stdout, _ = (
+        (0, listing, "")
+        if listing is not None
+        else budget.git(
+            directory,
+            (
+                [*CASE_EXACT_READ, "--git-dir=" + git_dir, "--work-tree=" + directory]
+                if git_dir
+                else []
+            )
+            + ["ls-files", "--stage", "-v", "-z"],
+            git_path,
+        )
+    )
+    if code != 0:
+        held.setdefault(prefix or ".", []).append("its index could not be read")
+        return
+    # A dict for its order and its constant-time lookup: an unmerged gitlink is listed once per
+    # stage, and a listing can hold tens of thousands of entries.
+    gitlinks: Dict[str, None] = {}
+    # Gitlinks whose own entry is skip-worktree or assume-unchanged: the parent's status then
+    # never compares the checked-out commit with the recorded one.
+    flagged: Set[str] = set()
+    hidden = False
+    for position, entry in enumerate(stdout.split("\0")):
+        # The clock, every `INDEX_ENTRIES_PER_CLOCK_LOOK` entries: the budget names the stop.
+        if position % INDEX_ENTRIES_PER_CLOCK_LOOK == 0 and position and budget.expired():
+            return
+        fields, _, relative = entry.partition("\t")
+        tag, _, rest = fields.partition(" ")
+        if not relative:
+            continue
+        marked = tag == SKIP_WORKTREE_TAG or tag.islower()
+        if rest.split(" ")[0] == GITLINK_MODE:
+            gitlinks[relative] = None
+            if marked:
+                flagged.add(relative)
+        elif marked:
+            hidden = True
+    if prefix and hidden:
+        held.setdefault(prefix, []).append("paths marked skip-worktree or assume-unchanged")
+    if gitlinks and depth >= SUBMODULE_DEPTH_LIMIT:
+        held.setdefault(prefix or ".", []).append("submodules nested deeper than were read")
+        return
+    for relative in gitlinks:
+        if budget.expired():
+            return
+        name = os.path.join(prefix, relative) if prefix else relative
+        folder = os.path.join(directory, relative)
+        phrases = held.setdefault(name, [])
+        if relative in flagged:
+            phrases.append("its own entry marked skip-worktree or assume-unchanged")
+        dot_git = os.path.join(folder, ".git")
+        if not os.path.lexists(dot_git):
+            try:
+                left = os.listdir(folder)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                phrases.append("its folder could not be read")
+                continue
+            if left:
+                phrases.append("files in its folder, which is not initialized")
+            continue
+        git_dir = submodule_git_dir(folder)
+        if not git_dir:
+            phrases.append("its .git file could not be read")
+            continue
+        if os.path.isdir(dot_git) and not os.path.islink(dot_git):
+            phrases.append("its git dir inside its folder, not under .git/modules")
+        elif not path_within(os.path.realpath(git_dir), os.path.realpath(modules)):
+            phrases.append("its git dir outside .git/modules")
+        used.add(os.path.realpath(git_dir))
+        phrases.extend(
+            phrase for phrase in (worktree_phrase(git_dir), state_phrase(git_dir)) if phrase
+        )
+        # The folder as the work tree, named on the command line: a `core.worktree` in the git
+        # dir naming any other folder made the status read that one, and `deinit --force`
+        # deletes this one. `core.fileMode=true` over the submodule's own `false`, which read
+        # a 0644 to 0755 change as clean, and `core.ignorecase=false` (`CASE_EXACT_READ`).
+        code, stdout, stderr = budget.git(
+            folder,
             [
+                "-c",
+                "core.fileMode=true",
+                *CASE_EXACT_READ,
                 "--git-dir=" + git_dir,
-                "rev-list",
-                "--count",
-                "--all",
-                "--reflog",
-                "--not",
-                "--remotes",
+                "--work-tree=" + folder,
+                "status",
+                "--porcelain=v2",
+                "--ignore-submodules=dirty",
+                "--untracked-files=normal",
+                "--ignored=matching",
+                "-z",
             ],
             git_path,
         )
-        if code != 0 or not stdout.strip().isdigit():
+        if code != 0 or omitted_content(stderr):
+            phrases.append("its status could not be read")
+        else:
+            kinds = {kind for kind, _, _, _ in status_entries(stdout)}
+            if kinds & set(STATUS_PATH_FIELD):
+                phrases.append("modified content")
+            if "?" in kinds:
+                phrases.append("untracked files")
+            if "!" in kinds:
+                phrases.append("ignored files")
+        unreached = unreached_phrase(git_dir, git_path, budget)
+        if unreached:
+            phrases.append(unreached)
+        submodule_findings(
+            folder, name, git_path, modules, held, used, depth + 1, budget, git_dir=git_dir
+        )
+
+
+# Every read of a work tree a removal depends on compares names exactly: a stale
+# `core.ignorecase=true` on a case-sensitive volume, copied or restored there, hid an untracked
+# `README` beside a tracked `Readme`, and the walk read clean. On a case-insensitive volume a
+# name differing from the index only in case then reads as a deleted file and an untracked one,
+# which only withholds.
+CASE_EXACT_READ = ["-c", "core.ignorecase=false"]
+
+
+def own_work_tree(repo_path: str) -> List[str]:
+    """`-c core.ignorecase=false --work-tree=<repo_path>` for a read of a checkout's own work
+    tree (`CASE_EXACT_READ`): git still finds the git dir from the folder, with its ownership
+    check, but reads this folder rather than one a `core.worktree` in its config names, which
+    `rm -rf` of this folder would not touch."""
+    return [*CASE_EXACT_READ, "--work-tree=" + repo_path]
+
+
+def submodule_git_dir(folder: str) -> str:
+    """A submodule's git dir: its `.git` directory, or the one its `.git` file names, relative
+    to the folder; "" when the file does not read or names none. Unlike `own_git_dir`, nothing
+    unreadable falls back to a guess, because the answer decides whether history is deleted."""
+    dot_git = os.path.join(folder, ".git")
+    if os.path.isdir(dot_git):
+        return dot_git
+    try:
+        with open(dot_git) as handle:
+            first = handle.readline().strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    if not first.startswith(GITDIR_PREFIX) or not first[len(GITDIR_PREFIX) :].strip():
+        return ""
+    return os.path.normpath(os.path.join(folder, first[len(GITDIR_PREFIX) :].strip()))
+
+
+def path_within(path: str, directory: str) -> bool:
+    """Whether `path` is `directory` or under it, compared as normalized text."""
+    return path == directory or path.startswith(directory.rstrip(os.sep) + os.sep)
+
+
+# What git leaves in a git dir while an operation is paused, and what each is called. A paused
+# rebase's autostash is `rebase-merge/autostash` or `rebase-apply/autostash`, a merge's is
+# `MERGE_AUTOSTASH`: the only copy of an edit, reached by no ref, reflog or status.
+IN_PROGRESS_STATES = (
+    ("MERGE_HEAD", "a merge in progress"),
+    ("MERGE_AUTOSTASH", "an autostash a merge has not applied yet"),
+    ("rebase-merge", "a rebase in progress"),
+    ("rebase-apply", "a rebase or am in progress"),
+    ("CHERRY_PICK_HEAD", "a cherry-pick in progress"),
+    ("REVERT_HEAD", "a revert in progress"),
+    ("sequencer", "a cherry-pick or revert sequence in progress"),
+    ("BISECT_START", "a bisect in progress"),
+)
+
+
+def state_phrase(git_dir: str) -> str:
+    """What a git dir has in progress, from the files git leaves there (`IN_PROGRESS_STATES`),
+    joined; "" for nothing; "its in-progress state could not be read" when a lookup fails for any
+    reason but the file being absent. No git launch: one `lstat` per state."""
+    found: List[str] = []
+    for name, phrase in IN_PROGRESS_STATES:
+        try:
+            os.lstat(os.path.join(git_dir, name))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            return "its in-progress state could not be read"
+        found.append(phrase)
+    return ", ".join(found)
+
+
+def worktree_phrase(git_dir: str) -> str:
+    """ "linked worktrees registered in its git dir" when a submodule's git dir lists any under
+    `worktrees/`; "" for none; "its linked worktrees could not be read" when the listing fails.
+
+    A linked worktree keeps its index and HEAD in `<git dir>/worktrees/<name>`, so `rm -rf
+    .git/modules` deletes what is staged there, and no status of the submodule's own work tree
+    shows it. No git launch: the folder is read directly.
+    """
+    try:
+        names = os.listdir(os.path.join(git_dir, "worktrees"))
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    except OSError:
+        return "its linked worktrees could not be read"
+    return "linked worktrees registered in its git dir" if names else ""
+
+
+def retired_work_tree_phrase(
+    git_dir: str,
+    git_path: str,
+    budget: WalkBudget,
+    repo_path: str = "",
+    tracked: Optional[Callable[[str], str]] = None,
+) -> str:
+    """ "files in its work tree, which no listed submodule reads" when a git dir no listed
+    submodule uses names, in `core.worktree`, a folder that still holds anything; "" for an
+    unset one, or a folder that is gone or empty, as `deinit` leaves it; "its work tree could not
+    be read" when the setting or the folder does not read.
+
+    With `tracked` (`tracked_by_index` on the parent's index) and the folder inside `repo_path`,
+    a file the parent's index lists is the parent's own, which its status reads, and a folder of
+    the parent's is walked for anything else (`untracked_left`): a submodule's path now holding
+    the checkout's own files is not named, and an ignored file beside them is.
+
+    A submodule retired with its folder kept, ignored by the parent, still has its edits there,
+    which no status the walk runs reads and `rm -rf` deletes. Withheld rather than read: one
+    `git config --file` launch, from `/`, which reads the file alone.
+    """
+    # From outside every repository: inside the git dir, git first sets up the work tree the
+    # setting names, and fails where that folder is gone.
+    code, stdout, _ = budget.git(
+        OUTSIDE_EVERY_REPOSITORY,
+        ["config", "--file", os.path.join(git_dir, "config"), "--get", "core.worktree"],
+        git_path,
+    )
+    if code == 1 and not budget.spent:
+        return ""
+    if code != 0 or not stdout.strip():
+        return "its work tree could not be read"
+    folder = os.path.normpath(os.path.join(git_dir, stdout.strip()))
+    try:
+        left = os.listdir(folder)
+    except (FileNotFoundError, NotADirectoryError):
+        return ""
+    except OSError:
+        return "its work tree could not be read"
+    # The submodule's own `.git` file alone is no work.
+    entries = sorted(set(left) - {".git"})
+    relative = os.path.relpath(folder, repo_path) if repo_path else os.pardir
+    inside = relative != os.pardir and not relative.startswith(os.pardir + os.sep)
+    if tracked is None or not inside:
+        return LEFT_IN_RETIRED_WORK_TREE if entries else ""
+    for entry in entries:
+        found = untracked_left(folder, entry, relative, tracked, budget)
+        if found:
+            return found
+    return ""
+
+
+# Said of a retired git dir's work tree holding what no listed submodule and no parent's index
+# entry accounts for; `UNREAD_WALK_PHRASE` reads it as unknown rather than work.
+LEFT_IN_RETIRED_WORK_TREE = "files in its work tree, which no listed submodule reads"
+
+
+def untracked_left(
+    folder: str, entry: str, relative: str, tracked: Callable[[str], str], budget: WalkBudget
+) -> str:
+    """`LEFT_IN_RETIRED_WORK_TREE` when `entry` in a retired work tree at `folder` (`relative`
+    to the checkout) is, or holds, anything the parent's index does not list as a file; "its work
+    tree could not be read" when a folder under it does not list or the budget's time is gone;
+    "" when every file in it is the parent's. A folder of the parent's is walked, because one
+    tracked file in it says nothing of an ignored one beside it."""
+    kind = tracked(os.path.join(relative, entry))
+    path = os.path.join(folder, entry)
+    if kind == INDEX_UNREAD:
+        return "its work tree could not be read"
+    if kind == INDEX_FILE:
+        return ""
+    if kind != INDEX_FOLDER or os.path.islink(path) or not os.path.isdir(path):
+        return LEFT_IN_RETIRED_WORK_TREE
+    unlisted: List[OSError] = []
+    # The clock at each folder and every REFS_SCAN_CLOCK_FILES names: one folder can hold more
+    # files than the whole budget has time to look up.
+    looked = 0
+    for directory, subdirectories, files in os.walk(path, onerror=unlisted.append):
+        if budget.expired():
+            return "its work tree could not be read"
+        # Links to folders are listed with the folders and never followed: each is one entry.
+        for name in files + [
+            name for name in subdirectories if os.path.islink(os.path.join(directory, name))
+        ]:
+            looked += 1
+            if looked % REFS_SCAN_CLOCK_FILES == 0 and budget.expired():
+                return "its work tree could not be read"
+            within = os.path.relpath(os.path.join(directory, name), folder)
+            kind = tracked(os.path.join(relative, within))
+            if kind == INDEX_UNREAD:
+                return "its work tree could not be read"
+            if kind != INDEX_FILE:
+                return LEFT_IN_RETIRED_WORK_TREE
+    return "its work tree could not be read" if unlisted else ""
+
+
+# What `tracked_by_index` answers for a path: listed as a file (a gitlink included), a folder
+# of listed files, neither (""), or not known because the budget's time ran out while the
+# lookup was built.
+INDEX_FILE = "file"
+INDEX_FOLDER = "folder"
+INDEX_UNREAD = "unread"
+
+
+def tracked_by_index(
+    listing: Optional[str], budget: Optional[WalkBudget] = None
+) -> Optional[Callable[[str], str]]:
+    """`INDEX_FILE`, `INDEX_FOLDER` or "" for a relative path, by an `ls-files --stage -v -z`
+    listing; None without a listing. The sets are built at the first call, since most walks
+    never ask, with `budget`'s clock read every REFS_SCAN_CLOCK_FILES entries: a parent index
+    of 150,000 entries is a build longer than the budget. A build the clock stopped answers
+    `INDEX_UNREAD` for every path, then and after."""
+    if listing is None:
+        return None
+    files: Set[str] = set()
+    folders: Set[str] = set()
+    stopped: List[bool] = []
+
+    def tracked(path: str) -> str:
+        if stopped:
+            return INDEX_UNREAD
+        if not files:
+            for number, entry in enumerate(listing.split("\0"), 1):
+                if budget is not None and number % REFS_SCAN_CLOCK_FILES == 0 and budget.expired():
+                    stopped.append(True)
+                    files.clear()
+                    folders.clear()
+                    return INDEX_UNREAD
+                relative = entry.partition("\t")[2]
+                if not relative:
+                    continue
+                files.add(relative)
+                folder = os.path.dirname(relative)
+                while folder and folder not in folders:
+                    folders.add(folder)
+                    folder = os.path.dirname(folder)
+        normal = os.path.normpath(path)
+        return INDEX_FILE if normal in files else INDEX_FOLDER if normal in folders else ""
+
+    return tracked
+
+
+def staged_phrase(git_dir: str, git_path: str, budget: Optional[WalkBudget] = None) -> str:
+    """ "changes staged in its saved index" when a git dir's index differs from its HEAD,
+    unmerged entries included; "" when it matches or there is no index; "its saved index could
+    not be read" when `diff-index` fails, an unborn HEAD included."""
+    if not os.path.lexists(os.path.join(git_dir, "index")):
+        return ""
+    code, _, stderr = (budget.git if budget else git)(
+        git_dir,
+        # `--work-tree` for the reason `unreached_phrase` gives; `--cached` reads no work tree.
+        [
+            "--git-dir=" + git_dir,
+            "--work-tree=" + git_dir,
+            "diff-index",
+            "--cached",
+            "--quiet",
+            "HEAD",
+            "--",
+        ],
+        git_path,
+    )
+    if code == 0:
+        return ""
+    if code == 1 and stderr != BUDGET_REFUSAL:
+        return "changes staged in its saved index"
+    return "its saved index could not be read"
+
+
+def unreached_phrase(git_dir: str, git_path: str, budget: Optional[WalkBudget] = None) -> str:
+    """ "<n> commits no remote-tracking ref reaches" for a git dir, from every ref and reflog
+    entry: a local branch, a tag, a stash, a detached commit or one reset away, and the commits
+    `FETCH_HEAD` and `ORIG_HEAD` name, which `--all` leaves out and `rm -rf` deletes with the
+    rest. "" for none, and "its commits could not be read" when `rev-list` fails.
+    `--ignore-missing` passes over a name in those files whose object is already gone."""
+    named = pseudo_ref_commits(git_dir)
+    if named is None or refs_unreadable(git_dir, budget):
+        return "its commits could not be read"
+    code, stdout, _ = (budget.git if budget else git)(
+        git_dir,
+        # `--work-tree`, because the git dir of a deinitialized submodule still names a work
+        # tree in `core.worktree` that is gone, and git refuses to run where it cannot chdir to
+        # it ("cannot chdir to '../../vendor/deps'"); the command line outranks the config, and
+        # `rev-list` reads no work tree.
+        [
+            "--git-dir=" + git_dir,
+            "--work-tree=" + git_dir,
+            "rev-list",
+            "--count",
+            "--ignore-missing",
+            "--all",
+            "--reflog",
+            *named,
+            "--not",
+            "--remotes",
+        ],
+        git_path,
+    )
+    if code != 0 or not stdout.strip().isdigit():
+        return "its commits could not be read"
+    unreached = int(stdout.strip())
+    if not unreached:
+        return ""
+    return "{} no remote-tracking ref reaches".format(dtcommon.counted(unreached, "commit"))
+
+
+# The pseudo-refs whose commits `rev-list --all` does not include, one object name a line
+# first: `FETCH_HEAD` lists every fetched head, `ORIG_HEAD` holds one.
+PSEUDO_REFS = ("FETCH_HEAD", "ORIG_HEAD")
+OBJECT_NAME = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+
+
+# How much of `FETCH_HEAD` or `ORIG_HEAD` `pseudo_ref_commits` reads; a longer one is unread.
+PSEUDO_REF_READ_LIMIT = 1024 * 1024
+
+
+def pseudo_ref_commits(git_dir: str) -> Optional[List[str]]:
+    """Each object name `PSEUDO_REFS` in `git_dir` start a line with, read as text and never
+    handed to git as a ref name; None when one is there and does not read, is not a regular
+    file, or is longer than `PSEUDO_REF_READ_LIMIT` characters."""
+    named: List[str] = []
+    for name in PSEUDO_REFS:
+        try:
+            # Without blocking, and only a regular file (`open_regular_file`): a named pipe here
+            # held the walk past its deadline, and is unread.
+            descriptor = open_regular_file(os.path.join(git_dir, name))
+            with os.fdopen(descriptor, errors="replace") as handle:
+                text = handle.read(PSEUDO_REF_READ_LIMIT + 1)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
             return None
-        if int(stdout.strip()) > 0:
-            return True
-    return False
+        if len(text) > PSEUDO_REF_READ_LIMIT:
+            # Past the limit, names after it were never seen: unread, not the ones before it.
+            return None
+        lines = text.splitlines()
+        named.extend(
+            word
+            for word in (line.split("\t")[0].strip() for line in lines)
+            if OBJECT_NAME.match(word)
+        )
+    return list(dict.fromkeys(named))
 
 
 def head_commit_age_days(repo_path: str, git_path: str) -> Optional[int]:
@@ -3853,6 +5357,8 @@ def reinspect(
         # through an agent would raise findings the light forgave.
         sessions=agent_sessions.launch_dirs(agent_sessions.CLAUDE_PROJECTS_DIR),
         override_helpers=normalized_repo_path(path) in override_helper_repos(config),
+        # The walk's answer is kept only in the light's record, so a Re-check runs none.
+        walk_submodules=False,
     )
     # The light's GitHub question too, so a re-check classifies a fork the way the light did; a
     # re-check that could not ask leaves the fork's lag unmeasured, which `repo_standing` keeps.

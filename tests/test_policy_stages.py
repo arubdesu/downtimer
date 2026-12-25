@@ -46,7 +46,9 @@ class CheckoutOwnership(unittest.TestCase):
     def ownership(self, remote_url: str, own_commit_age: Any) -> checks_git.CheckoutOwnership:
         # Every reader the stage calls, answered, so no git runs and no disk is read.
         with (
-            unittest.mock.patch.object(checks_git, "tracked_remote_url", return_value=remote_url),
+            unittest.mock.patch.object(
+                checks_git, "tracked_remote_url", return_value=(remote_url, remote_url)
+            ),
             unittest.mock.patch.object(
                 checks_git, "days_since_own_commit", return_value=own_commit_age
             ),
@@ -89,11 +91,10 @@ class CheckoutOwnership(unittest.TestCase):
 
 
 class TreeFindings(unittest.TestCase):
-    def activity(self, dirty_count: int, submodule_dirty: int) -> checks_git.WorkActivity:
+    def activity(self, dirty_count: int) -> checks_git.WorkActivity:
         return {
             "dirty_count": dirty_count,
             "dirty_age_days": 30,
-            "submodule_dirty": submodule_dirty,
             "commit_age_days": 30,
             "session_age_days": None,
             "work_age_days": 30,
@@ -101,13 +102,13 @@ class TreeFindings(unittest.TestCase):
             "work_is_recent": False,
         }
 
-    def test_a_dirty_submodule_is_described_and_never_a_problem(self) -> None:
-        found = checks_git.tree_findings("main", "main", self.activity(0, 2))
+    def test_a_clean_tree_is_described_and_no_problem(self) -> None:
+        found = checks_git.tree_findings("main", "main", self.activity(0))
         self.assertEqual(found["problems"], [])
-        self.assertEqual(found["descriptions"], ["on main", "2 submodules with modified content"])
+        self.assertEqual(found["descriptions"], ["on main"])
 
     def test_an_unread_tree_is_a_problem_not_clean(self) -> None:
-        found = checks_git.tree_findings("main", "main", self.activity(-1, 0))
+        found = checks_git.tree_findings("main", "main", self.activity(-1))
         self.assertEqual(found["problems"], [checks_git.STATUS_UNREAD_PROBLEM])
 
 

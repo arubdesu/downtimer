@@ -39,7 +39,7 @@ final class NotComparedTests: XCTestCase {
     private func report(findings: [String] = [finding], rollup: String? = rollup) -> ResolutionReport {
         let extra = rollup.map { #","not_compared":\#($0)"# } ?? ""
         let json = """
-        {"schema":1,"generated_utc":"2026-12-17T00:00:00Z","resolutions":[\
+        {"schema":2,"generated_utc":"2026-12-17T00:00:00Z","resolutions":[\
         \(findings.joined(separator: ","))],"verifications":[],"checked":["cli-tools"]\(extra)}
         """
         // A fixture that does not decode is a broken test, not a case to handle.

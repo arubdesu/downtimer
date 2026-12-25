@@ -300,6 +300,10 @@ class MapEntry(TypedDict):
     # The main executable's architectures as the provenance helper read its header; [] when it
     # read none. rosetta.json records the verdict, with Spotlight's answer ahead of this one.
     architectures: List[str]
+    # Why an app every usage source called unused reads `unknown`: munki's catalog or report did
+    # not read (`munki_managed.unread_note`), so it may be one munki enforces. Counted by
+    # `munki_usage_gap`; absent on every other entry.
+    usage_withheld: NotRequired[str]
 
 
 class InstalledApp(TypedDict):
@@ -548,7 +552,13 @@ def check_autopkg(config: Dict[str, Any], bootstrap: bool) -> dtcommon.Light:
         # holds them is not replaced by one without them.
         details.append("  recipe map not rewritten: its approvals are not moved yet")
     else:
-        write_recipe_map(map_path, entries, installed, signing_teams(installed, provenance))
+        write_recipe_map(
+            map_path,
+            entries,
+            installed,
+            signing_teams(installed, provenance),
+            munki_managed.ownership_note(managed),
+        )
     classified = dtcommon.counted(len(entries), "entry", "entries")
     mark = dtcommon.log_stage("autopkg: classify", mark, classified)
     # Bare binaries, which the bundle scan above cannot see at all. After the classification,
@@ -949,6 +959,7 @@ def check_autopkg(config: Dict[str, Any], bootstrap: bool) -> dtcommon.Light:
     # osqueryi is not light 3's dependency and never fails it, so its gap is built here, from
     # what each reader said it could not do, rather than from the dependency table.
     coverage.extend(osqueryi_gap(osqueryi_ok, usage, managed, scope_check, len(app_paths), config))
+    coverage.extend(munki_usage_gap(entries))
     if not autopkg_usable:
         # Published with no checks and a reason, so the artifact says *not measured* rather than
         # spelling *nothing to update* the way an empty list from a run that looked would.
@@ -1513,6 +1524,36 @@ def recipe_check_findings(
     return details, failures
 
 
+# The gap's `tool` for apps whose unused verdict an unread munki reading withheld. Not a
+# dependency, so not in dependencies.COVERAGE: a condition of this run, as download_gate's are.
+MUNKI_USAGE_GAP_TOOL = "munki catalog"
+MUNKI_USAGE_UNSEEN_TEXT = "whether apps no munki catalog matched are unused"
+
+
+def munki_usage_gap(entries: Sequence[MapEntry]) -> List[dtcommon.CoverageGap]:
+    """A non-blocking gap counting the apps `refresh_map_entries` read as `unknown` rather than
+    `unused` because munki's reading was unknown; [] for none. Without it the light passed with
+    nothing saying that every unmatched unused app had been left out."""
+    withheld = [entry for entry in entries if entry.get("usage_withheld")]
+    if not withheld:
+        return []
+    return [
+        {
+            "tool": MUNKI_USAGE_GAP_TOOL,
+            "tool_state": "unread",
+            "unseen": ["unused_apps"],
+            "unseen_text": MUNKI_USAGE_UNSEEN_TEXT,
+            "text": "{}, so this light did not check whether {} unused".format(
+                withheld[0]["usage_withheld"].split(", so ")[0],
+                dtcommon.counted(len(withheld), "app is", "apps are"),
+            ),
+            "would_add_count": len(withheld),
+            "would_add_detail": {"apps": len(withheld)},
+            "blocks": False,
+        }
+    ]
+
+
 def osqueryi_gap(
     osqueryi_ok: bool,
     usage: app_usage.UsageIndex,
@@ -1568,11 +1609,12 @@ def finish_light(
             0,
             text_keys.failure("provenance_unavailable"),
         )
-    # Only autopkg's gap and the download gate's reach the summary: osqueryi's never did and is in
-    # the details. The gate's reads `not checked: third-party recipe checks (low data connection)`.
-    unseen = dtcommon.coverage_summary(
-        [gap for gap in coverage if gap["tool"] in ("autopkg",) + download_gate.GAP_TOOLS]
-    )
+    # Only autopkg's gap, the download gate's and munki's withheld usage reach the summary:
+    # osqueryi's never did and is in the details. The gate's reads `not checked: third-party
+    # recipe checks (low data connection)`, munki's `not checked: whether apps no munki catalog
+    # matched are unused (munki catalog unread)`.
+    summarized = ("autopkg", MUNKI_USAGE_GAP_TOOL) + download_gate.GAP_TOOLS
+    unseen = dtcommon.coverage_summary([gap for gap in coverage if gap["tool"] in summarized])
     if failures:
         light = dtcommon.make_light(
             LIGHT_KEY,
@@ -2129,6 +2171,14 @@ def refresh_map_entries(
             managed, app_name, bundle["path"]
         ):
             usage_verdict = munki_managed.VERDICT_MANAGED
+        withheld = ""
+        if usage_verdict == app_usage.VERDICT_UNUSED and munki_managed.ownership_unknown(managed):
+            # A catalog or munki's report did not read, so an app no read catalog matched by
+            # path or name may still be one munki enforces under another: unknown, never unused,
+            # so it is neither a removal nor a reason the light fails, and `munki_usage_gap`
+            # says how many.
+            usage_verdict = app_usage.VERDICT_UNKNOWN
+            withheld = munki_managed.unread_note(managed)
         entry: MapEntry = {
             "app": app_name,
             # Where the bundle is, so consumers can reveal it rather than guess from the name.
@@ -2157,6 +2207,8 @@ def refresh_map_entries(
             "days_until_unused": app_usage.days_until_unused(usage, usage_verdict, days_idle),
             "architectures": list(provenance["architectures"].get(bundle["path"], [])),
         }
+        if withheld:
+            entry["usage_withheld"] = withheld
 
         # Ahead of `covering_state`, because "who patches this" presumes there is code to patch.
         # Asked second, it would file a Safari web app as in-house on its adhoc signature.
@@ -2897,10 +2949,13 @@ def write_recipe_map(
     entries: List[MapEntry],
     installed: Dict[str, InstalledApp],
     teams: Optional[Dict[str, List[str]]] = None,
+    munki_unread: str = "",
 ) -> None:
     """Written every run, with only what light 3 measured: never `approved`.
 
-    `teams` is `signing_teams`' answer, written as `signing_teams` when given.
+    `teams` is `signing_teams`' answer, written as `signing_teams` when given. `munki_unread` is
+    `munki_managed.ownership_note` for this run's index: "" when which packages munki enforces
+    was read, else why not, which `resolutions.attach_app_removals` withholds every receipt on.
 
     The operator's answers live in the approvals file beside this one (`recipe_approvals`),
     which nothing here writes, because a file this rewrites every run loses any hand edit that
@@ -2924,6 +2979,7 @@ def write_recipe_map(
             for entry in entries
         ],
         "apps_without_candidate": sorted(set(installed) - matched_apps),
+        "munki_unread": munki_unread,
     }
     if teams is not None:
         payload["signing_teams"] = teams

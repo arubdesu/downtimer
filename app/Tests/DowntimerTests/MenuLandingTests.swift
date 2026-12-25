@@ -22,7 +22,7 @@ final class MenuLandingTests: XCTestCase {
         appStoreTitle: String = appStoreTitle, extra: String = ""
     ) -> ResolutionReport {
         let json = """
-        {"schema":1,"generated_utc":"2026-11-24T00:00:00Z","checked":[],"verifications":[],
+        {"schema":2,"generated_utc":"2026-11-24T00:00:00Z","checked":[],"verifications":[],
          "resolutions":[
           {"category":"cli-tools","title":"1 CLI tool(s) could be newer","detail":"","count":1,
            "command":"\(optionalCommand)","command_note":"","spends_credentials":false,
@@ -212,7 +212,7 @@ final class MenuLandingTests: XCTestCase {
     /// Apple is not offering yet - is listed and counted nowhere.
     func testWaitingFindingsAreNotCountedAsWork() throws {
         let json = """
-        {"schema":1,"generated_utc":"2026-11-24T00:00:00Z","checked":["mac-app-store"],
+        {"schema":2,"generated_utc":"2026-11-24T00:00:00Z","checked":["mac-app-store"],
          "verifications":[],"resolutions":[
           {"category":"mac-app-store","title":"1 App Store app(s) not offered yet","detail":"",
            "count":1,"command":"","command_note":"","spends_credentials":false,

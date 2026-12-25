@@ -64,6 +64,7 @@ import binary_version
 import cli_tools
 import dependencies
 import dtcommon
+import munki_managed
 import pkg_receipts
 from resolution_model import (
     RemoveCheck,
@@ -79,7 +80,8 @@ CATEGORIES = ("cli-tools", "cli-tool-repos")
 # of those another receipt lists too. A package installed or forgotten moves the token.
 CACHE_FILENAME = "cli-removal-receipts.json"
 # 2: the lists hold the receipt's symlinks, which schema 1's `--only-files` reads left out.
-CACHE_SCHEMA = 2
+# 3: each listed line is kept as listed; schema 2 stripped a leading or trailing space.
+CACHE_SCHEMA = 3
 # The folder checks *Verify* ran, per receipt as installed (package id, version, install time),
 # so a report rebuild never runs one and an update of the package asks again. Its own file,
 # because a package installed elsewhere moves the receipts token without changing this one.
@@ -478,11 +480,11 @@ class ReceiptLookup:
         if code != 0:
             return None
         # A list comprehension anchoring each listed directory at the install location; `.` is
-        # the location itself.
+        # the location itself. Unstripped, as `payload_files` reads its lines.
         directories = [
-            os.path.normpath(os.path.join(location, line.strip()))
-            for line in stdout.splitlines()
-            if line.strip()
+            os.path.normpath(os.path.join(location, line))
+            for line in pkg_receipts.listed_lines(stdout)
+            if line
         ]
         listed_directories = set(directories)
         # A list comprehension: the files and symlinks, any gone directory taken out.
@@ -531,9 +533,9 @@ class ReceiptLookup:
                 return None
             # A set comprehension anchoring the other receipt's listed paths at its location.
             listed = {
-                os.path.normpath(os.path.join(location, line.strip()))
-                for line in stdout.splitlines()
-                if line.strip()
+                os.path.normpath(os.path.join(location, line))
+                for line in pkg_receipts.listed_lines(stdout)
+                if line
             }
             shared.update(mine & listed)
         answer = sorted(shared)
@@ -616,6 +618,10 @@ def removal_for(
         return "", (
             "munki enforces it and would install it again; remove it from munki's manifest."
         )
+    # munki's catalog or report did not read, so it may enforce this tool: the record withheld
+    # its recipe, and a removal munki would undo is withheld the same way.
+    if munki_managed.withheld_for_munki(str(record.get("recipe_note", ""))):
+        return "", str(record["recipe_note"])
     owners = lookup.owners_of(path)
     if owners is None:
         return "", (
@@ -684,6 +690,28 @@ def receipt_removal(
             configured,
         )
     files, directories = listed
+    # Imported here: `app_removal` imports this module. A package that also installed an app,
+    # plug-in or other bundle still on disk would lose it to its file list, and that bundle the
+    # record of what installed it to `--forget`.
+    import app_removal
+
+    bundles = app_removal.other_bundles("", files, directories)
+    # A list comprehension: the bundles the tool itself is in, by its real path.
+    own = [bundle for bundle in bundles if app_removal.same_or_within(real, bundle)]
+    if own:
+        return "", "It is part of {}, which {} installed, so none of its files is removed.".format(
+            " and ".join(own), package_id
+        )
+    if bundles:
+        return "", "{} also installed {}, so none of its files is removed.".format(
+            package_id, " and ".join(bundles)
+        )
+    # A tool is no app, so a listed launchd job naming any app's bundle id in
+    # `AssociatedBundleIdentifiers` is that app's too, and one that does not read may be: its
+    # plist, its helper and the receipt's record of them stay.
+    shared_job = app_removal.job_shared_with_another_app(files, "")
+    if shared_job:
+        return "", "{} lists {}, so none of its files is removed.".format(package_id, shared_job)
     shared = lookup.shared(package_id, files + directories)
     if shared is None:
         return handed_over(

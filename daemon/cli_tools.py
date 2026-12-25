@@ -1121,7 +1121,13 @@ def inventory(
         if not take_manager_owner(entry, lookup or {}, home, mirror) and not take_app_owner(
             entry, app_owners or {}
         ):
-            annotate_recipe(entry, lookup or {})
+            if munki_managed.ownership_unknown(managed):
+                # munki manages items here and a catalog did not read, so this tool may be
+                # one it enforces: a recipe would hand over `autopkg make-override` and fail
+                # light 3 over the IT team's software. No recipe, and the row says why.
+                entry["recipe_note"] = munki_managed.unread_note(managed)
+            else:
+                annotate_recipe(entry, lookup or {})
         # A copy a manager keeps is the manager's to remove, so the duplicate rows say whose.
         for copy in entry["other_copies"]:
             copy_owner, _ = version_manager_for(copy["path"], home)
@@ -1192,6 +1198,11 @@ def munki_package_owners(
             # Unknown is not "munki installed none of these", so nothing is cached for it.
             return {real: owner for real, owner in held.items() if real in real_paths and owner}
         # A dict comprehension answering every missing path, "" where no enforced package does.
+        if not managed["receipt_ids_read"]:
+            # A catalog did not read: an owner found among the ids that did read is an owner,
+            # but no match is not "nobody's", so nothing is cached and no "" is kept.
+            held.update(found)
+            return {real: owner for real, owner in held.items() if real in real_paths and owner}
         held.update({real: found.get(real, "") for real in missing})
         if cache_path:
             write_error = artifacts.write_json_atomically(
@@ -1394,7 +1405,9 @@ def prefer_receipt_families(tools: List[CliTool], families: Dict[str, ReceiptFam
     """
     for tool in tools:
         family = families.get(tool["receipt_package"]) if tool["receipt_package"] else None
-        if family is None or tool["owner"]:
+        # A tool whose recipe was withheld because munki may enforce it stays without one: its
+        # package is exactly what the unread catalog would have named.
+        if family is None or tool["owner"] or munki_managed.withheld_for_munki(tool["recipe_note"]):
             continue
         # The note stays apply_recipe_types' own: the repo-add row parses a leading
         # `repo not added:` out of it, and `recipe_match` already says how this one was reached.
@@ -1451,7 +1464,9 @@ def collapse_aliases(tools: List[CliTool]) -> List[CliTool]:
             ]
         # The file's own name often matches no recipe where a link to it does: `examplectl`
         # matches, `examplectl-1.3.2` does not. The match is about the file, so it moves over.
-        if not survivor["recipe"]:
+        # Not onto a survivor whose recipe was withheld over munki: the alias's recipe is about
+        # the same file, which munki may enforce.
+        if not survivor["recipe"] and not munki_managed.withheld_for_munki(survivor["recipe_note"]):
             matched = [tool for tool in group if tool["recipe"]]
             if matched:
                 carry_recipe(min(matched, key=lambda tool: tool["path_precedence"]), survivor)

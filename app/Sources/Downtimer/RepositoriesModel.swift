@@ -160,6 +160,8 @@ final class RepositoriesModel: ObservableObject {
 
     private struct Fingerprint: Equatable {
         let data: Data?
+        /// `submodule-walks.json`, which a Re-check changes without touching git-repos.json.
+        let walks: Data?
         let ignoreList: LayeredList
         let skipList: LayeredList
         let overrideList: LayeredList
@@ -227,6 +229,8 @@ final class RepositoriesModel: ObservableObject {
 
     private func reload(force: Bool) {
         let data = try? Data(contentsOf: environment.reportURL)
+        let walks = try? Data(contentsOf: environment.reportURL.deletingLastPathComponent()
+            .appendingPathComponent(SubmoduleWalkVeto.filename))
         // Both lists layered over config.json, as the daemon reads them: the domain alone would
         // draw a box ticked over a repo config.json parks.
         let config = ConfigFile.load(from: environment.configURL)
@@ -246,7 +250,7 @@ final class RepositoriesModel: ObservableObject {
             configURL: environment.configURL
         )
         let current = Fingerprint(
-            data: data, ignoreList: ignoreList, skipList: skipList, overrideList: overrideList,
+            data: data, walks: walks, ignoreList: ignoreList, skipList: skipList, overrideList: overrideList,
             toolchainList: toolchainList, toolchainManaged: isToolchainManaged, managed: isManaged, helpersManaged: isHelpersManaged, helpersFixed: isHelpersFixed
         )
         guard force || current != fingerprint else { return }
@@ -260,6 +264,11 @@ final class RepositoriesModel: ObservableObject {
         toolchainLayer = toolchainList
         // No data is either no file or an unreadable one, and only `load` tells those apart.
         load = data.map(GitRepoReport.decode) ?? GitRepoReport.load(from: environment.reportURL)
+        if case .loaded(let report) = load {
+            load = .loaded(
+                SubmoduleWalkVeto.applied(to: report, vetoes: SubmoduleWalkVeto.vetoes(from: walks))
+            )
+        }
         rebuildRows(
             ignoreList: ignoreList.entries, skipList: skipList.entries,
             overrideList: overrideList.entries, toolchainList: toolchainList.entries

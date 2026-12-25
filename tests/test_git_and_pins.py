@@ -14,8 +14,10 @@ import tempfile
 import time
 import unittest
 import unittest.mock
+from typing import Any, Dict, List, Optional, cast
 
 import checks_git
+import dtcommon
 import pin_reports
 import recheck_scenes
 import resolution_model
@@ -201,7 +203,11 @@ class OffDefaultCommand(unittest.TestCase):
             "tracking_note": "",
         }
         record.update(overrides)
-        return {"schema": 1, "generated_utc": "2026-09-08T00:00:00Z", "repos": [record]}
+        return {
+            "schema": checks_git.GIT_RECORDS_SCHEMA,
+            "generated_utc": "2026-09-08T00:00:00Z",
+            "repos": [record],
+        }
 
     def write(self, payload: dict) -> str:
         directory = tempfile.mkdtemp(prefix="downtimer-offdefault-")
@@ -216,6 +222,15 @@ class OffDefaultCommand(unittest.TestCase):
         happened - cannot silently make this test assert nothing."""
         spec = dict(resolutions.GIT_CLASS_ORDER)["pushed_topic_branch"]
         return [r for r in resolutions.resolve_git_repos(status) if r["title_key"] == spec["key"]]
+
+    def test_a_record_of_an_older_schema_lists_nothing(self):
+        records = self.records(path="/tmp/downtimer-fake-repo")
+        current = self.write(records)
+        self.assertEqual(len(self.rows_for_class(current)), 1)
+        self.assertNotEqual(resolutions.git_records_age(os.path.dirname(current)), "")
+        status = self.write(dict(records, schema=1))
+        self.assertEqual(self.rows_for_class(status), [])
+        self.assertEqual(resolutions.git_records_age(os.path.dirname(status)), "")
 
     def test_the_command_names_the_default_branch(self):
         status = self.write(self.records(path="/tmp/downtimer-fake-repo"))
@@ -829,7 +844,7 @@ class AModifiedRecipeRepoDoesNotTakeTheOthersCommand(unittest.TestCase):
 
     def finding(self, repos: list) -> resolution_model.Resolution:
         with open(os.path.join(self.root, resolvers_git.GIT_RECORDS_FILENAME), "w") as handle:
-            json.dump({"repos": repos}, handle)
+            json.dump({"schema": checks_git.GIT_RECORDS_SCHEMA, "repos": repos}, handle)
         found = resolvers_git.resolve_git_repos(os.path.join(self.root, "status.json"))
         return next(entry for entry in found if entry["category"] == "git-repos")
 
@@ -1044,7 +1059,7 @@ class TheDirtyGraceBoundary(unittest.TestCase):
 
     def forgiven(self, age_days):
         grace = checks_git.DIRTY_GRACE_DAYS_DEFAULT
-        _, age, _ = self.measured(age_days)
+        _, age = self.measured(age_days)
         return 0 <= age < grace
 
     def test_touched_today_is_forgiven(self) -> None:
@@ -1060,17 +1075,16 @@ class TheDirtyGraceBoundary(unittest.TestCase):
         self.assertFalse(self.forgiven(30))
 
     def test_the_count_and_age_are_both_reported(self) -> None:
-        count, age, submodules = self.measured(3)
-        self.assertEqual((count, age, submodules), (1, 3, 0))
+        self.assertEqual(self.measured(3), (1, 3))
 
     def test_a_future_mtime_clamps_to_today_rather_than_going_negative(self) -> None:
         # Clock skew or a deliberately post-dated file must not read as rot.
-        _, age, _ = self.measured(-5)
+        _, age = self.measured(-5)
         self.assertEqual(age, 0)
 
     def test_a_clean_repo_reports_no_files_and_an_unknown_age(self) -> None:
         with unittest.mock.patch.object(checks_git, "git", lambda *a, **k: (0, "", "")):
-            self.assertEqual(tree_of("/repo"), (0, -1, 0))
+            self.assertEqual(tree_of("/repo"), (0, -1))
 
     def test_a_failed_status_answers_nothing(self) -> None:
         # None rather than an empty tree: unknown is not clean. `inspect_repo` then records -1,
@@ -1087,7 +1101,7 @@ class TheDirtyGraceBoundary(unittest.TestCase):
             # looks like an untracked entry must not be read as a second dirty path.
             porcelain = "2 R. N... 100644 100644 100644 aaaa aaaa R100 new.txt\0? old.txt\0"
             with unittest.mock.patch.object(checks_git, "git", lambda *a, **k: (0, porcelain, "")):
-                count, age, _ = tree_of(directory)
+                count, age = tree_of(directory)
         self.assertEqual(count, 1, "the original path is not a second entry")
         self.assertEqual(age, 0, "the destination is what exists on disk")
 
@@ -1124,29 +1138,39 @@ class ADirtySubmoduleIsNotADirtyRepo(unittest.TestCase):
             return tree_of(self.directory)
 
     def test_modified_content_is_not_counted_as_dirty(self):
-        count, _, submodules = self.measured(ordinary_entry("vendor/thing", "S.M."))
+        count, _ = self.measured(ordinary_entry("vendor/thing", "S.M."))
         self.assertEqual(count, 0, "this repository's tracked content is as committed")
-        self.assertEqual(submodules, 1, "and the fact is kept rather than dropped")
 
     def test_untracked_content_inside_a_submodule_counts_the_same_way(self):
-        self.assertEqual(self.measured(ordinary_entry("vendor/thing", "S..U"))[0::2], (0, 1))
+        self.assertEqual(self.measured(ordinary_entry("vendor/thing", "S..U"))[0], 0)
 
     def test_a_moved_pointer_is_this_repos_change(self):
         # `SC..` - the commit changed. The parent now records something different, which is a
         # tracked modification here and somebody has to commit or discard it.
-        self.assertEqual(self.measured(ordinary_entry("vendor/thing", "SC.."))[0::2], (1, 0))
+        self.assertEqual(self.measured(ordinary_entry("vendor/thing", "SC.."))[0], 1)
 
-    def test_both_at_once_counts_as_this_repos_change(self):
-        # Pointer moved *and* contents modified: the tracked change dominates, because that is
-        # the part somebody here has to resolve.
-        self.assertEqual(self.measured(ordinary_entry("vendor/thing", "SCM."))[0::2], (1, 0))
+    def test_both_at_once_counts_as_both(self):
+        # Pointer moved *and* contents modified: a tracked change here, and content only the
+        # submodule has. Counting it as the first alone is how `submodule_local_work` missed
+        # the content and handed over `deinit --force`.
+        self.assertEqual(self.measured(ordinary_entry("vendor/thing", "SCM."))[0], 1)
+        self.assertEqual(self.measured(ordinary_entry("vendor/thing", "SC.U"))[0], 1)
+        self.assertEqual(self.measured(ordinary_entry("vendor/thing", "SCMU"))[0], 1)
+        self.assertEqual(self.measured(ordinary_entry("vendor/thing", "S.MU"))[0], 0)
+
+    def test_a_staged_or_added_pointer_is_this_repos_change(self):
+        # `M. S...` is a moved pointer already staged, `A. S...` a submodule just added: both
+        # are changes to this repository's index, with nothing inside the submodule.
+        staged = "1 M. S... 160000 160000 160000 aaaa bbbb vendor/thing\0"
+        added = "1 A. S... 000000 160000 160000 0000 bbbb vendor/thing\0"
+        self.assertEqual(self.measured(staged)[0], 1)
+        self.assertEqual(self.measured(added)[0], 1)
 
     def test_ordinary_files_beside_a_dirty_submodule_still_count(self):
-        count, _, submodules = self.measured(
+        count, _ = self.measured(
             ordinary_entry("file.c") + ordinary_entry("vendor/thing", "S.M.") + "? notes.txt\0"
         )
         self.assertEqual(count, 2, "the file and the untracked note")
-        self.assertEqual(submodules, 1)
 
     def test_one_status_call_answers_the_branch_the_upstream_and_the_tree(self):
         # The submodule question used to cost a second status where `.gitmodules` exists, and
@@ -1165,8 +1189,1034 @@ class ADirtySubmoduleIsNotADirtyRepo(unittest.TestCase):
 
         with unittest.mock.patch.object(checks_git, "git", counting_git):
             tree = checks_git.tree_status(self.directory, "/usr/bin/git")
-        self.assertEqual(tree, ("topic", (3, 2, None), (0, -1, 1)), "behind 3, ahead 2")
+        self.assertEqual(tree, ("topic", (3, 2, None), (0, -1)), "behind 3, ahead 2")
         self.assertEqual(len(calls), 1, "one status call, not two")
+
+
+class SubmoduleLocalWorkReadsEveryState(unittest.TestCase):
+    """Every state `submodule_local_work` can be handed, and what it names.
+
+    The parent's porcelain v2 status says what only the parent knows: a commit other than the
+    recorded one (`C`), a staged or unmerged pointer. Each submodule's own status, with
+    `--ignore-submodules=dirty` and `--ignored=matching`, says what is inside it, and its
+    `ls-files -v` which paths no status looks at. Each is answered here per directory and per
+    question, so a reader asking the wrong repository, or without the flags, gets nothing it can
+    count.
+    """
+
+    def setUp(self) -> None:
+        self.directory = tempfile.mkdtemp(prefix="downtimer-submodule-work-")
+        self.addCleanup(shutil.rmtree, self.directory, True)
+        self.modules = os.path.join(self.directory, ".git", "modules")
+        self.git_dir = os.path.join(self.modules, "vendor", "thing")
+        os.makedirs(os.path.join(self.git_dir, "objects"))
+        with open(os.path.join(self.git_dir, "HEAD"), "w") as handle:
+            handle.write("ref: refs/heads/main\n")
+        self.folder = os.path.join(self.directory, "vendor", "thing")
+        os.makedirs(self.folder)
+        with open(os.path.join(self.folder, ".git"), "w") as handle:
+            handle.write("gitdir: ../../.git/modules/vendor/thing\n")
+
+    def work(
+        self,
+        parent: str = "",
+        inside: Optional[str] = "",
+        unreached: str = "0",
+        index: Optional[str] = "H 100644 cccc 0\tsrc/a.c\x00",
+        budget: Optional["checks_git.WalkBudget"] = None,
+        gitlink_tag: str = "H",
+    ) -> object:
+        """`parent` and `inside` are the two statuses; None for `inside` is a failed read.
+        `index` is the submodule's `ls-files --stage -v`."""
+        gitlink = "{} 160000 aaaa 0\tvendor/thing\x00H 100644 bbbb 0\tREADME\x00".format(
+            gitlink_tag
+        )
+        sub_flags = ("--ignore-submodules=dirty", "--ignored=matching", "--porcelain=v2")
+        index_flags = ["ls-files", "--stage", "-v", "-z"]
+
+        def fake_git(repo_path, arguments, git_path, timeout=30):
+            del git_path, timeout
+            # Every read of a work tree sets `core.ignorecase` and names the work tree, a
+            # submodule's status `core.fileMode` and its git dir too.
+            while arguments[:1] == ["-c"] or (
+                arguments[:1] and arguments[0].startswith(("--git-dir=", "--work-tree="))
+            ):
+                arguments = arguments[2:] if arguments[0] == "-c" else arguments[1:]
+            if arguments[:1] == ["status"] and repo_path == self.directory:
+                if "--ignore-submodules=dirty" not in arguments:
+                    return 0, "", ""
+                return 0, parent, ""
+            if arguments[:1] == ["status"] and repo_path == self.folder:
+                if not all(flag in arguments for flag in sub_flags):
+                    return 0, "", ""
+                return (128, "", "fatal") if inside is None else (0, inside, "")
+            if arguments == index_flags and repo_path == self.directory:
+                return 0, gitlink, ""
+            if arguments == index_flags:
+                return (128, "", "fatal") if index is None else (0, index, "")
+            if "rev-list" in arguments and repo_path == self.git_dir:
+                return 0, unreached + "\n", ""
+            if "rev-list" in arguments:
+                return 0, "0\n", ""
+            if arguments[:2] == ["config", "--file"]:
+                return 1, "", ""  # no `core.worktree` in an unused git dir
+            raise AssertionError("unexpected git call in {}: {}".format(repo_path, arguments))
+
+        with unittest.mock.patch.object(checks_git, "git", fake_git):
+            return checks_git.submodule_local_work(self.directory, "/usr/bin/git", budget)
+
+    def test_what_only_the_parent_knows_is_named(self) -> None:
+        moved = "a checked-out commit other than the recorded one"
+        staged = "a staged or unmerged change to its commit"
+        gone = "its folder deleted or replaced"
+        cases = {
+            ordinary_entry("vendor/thing", "SC.."): moved,
+            ordinary_entry("vendor/thing", "SCM."): moved,
+            "1 M. S... 160000 160000 160000 aaaa bbbb vendor/thing\0": staged,
+            "u UU S... 160000 160000 160000 160000 aaaa bbbb cccc vendor/thing\0": staged,
+            # Deleted, or a file in its place: the pointer is recorded, the folder is not.
+            "1 .D S... 160000 160000 000000 aaaa aaaa vendor/thing\0": gone,
+            "1 .T S... 160000 160000 100644 aaaa aaaa vendor/thing\0": gone,
+        }
+        for status, phrase in cases.items():
+            with self.subTest(status=status):
+                self.assertEqual(self.work(parent=status), ["vendor/thing ({})".format(phrase)])
+
+    def test_what_is_inside_is_read_from_the_submodule_itself(self) -> None:
+        cases = {
+            ordinary_entry("src/a.c"): "modified content",
+            "? scratch.txt\0": "untracked files",
+            "! build/\0": "ignored files",
+            # A nested submodule with modified content, whatever its own `ignore` says.
+            ordinary_entry("deps/lib", "S.M."): "modified content",
+            ordinary_entry("src/a.c") + "? x\0" + "! build/\0": (
+                "modified content, untracked files, ignored files"
+            ),
+        }
+        for status, phrase in cases.items():
+            with self.subTest(status=status):
+                self.assertEqual(self.work(inside=status), ["vendor/thing ({})".format(phrase)])
+
+    def test_both_halves_of_scm_are_named(self) -> None:
+        self.assertEqual(
+            self.work(parent=ordinary_entry("vendor/thing", "SCM."), inside=ordinary_entry("a")),
+            ["vendor/thing (a checked-out commit other than the recorded one, modified content)"],
+        )
+
+    def test_unreached_commits_are_named_by_the_submodule(self) -> None:
+        expected = ["vendor/thing (2 commits no remote-tracking ref reaches)"]
+        self.assertEqual(self.work(unreached="2"), expected)
+
+    def test_nothing_held_is_an_empty_list(self) -> None:
+        self.assertEqual(self.work(parent=ordinary_entry("file.c") + "? notes.txt\0"), [])
+
+    def test_a_read_that_fails_is_named_and_withholds(self) -> None:
+        self.assertEqual(self.work(inside=None), ["vendor/thing (its status could not be read)"])
+        self.assertEqual(
+            self.work(unreached="not a number"), ["vendor/thing (its commits could not be read)"]
+        )
+
+    def test_a_folder_that_is_not_initialized_counts_only_when_it_has_files(self) -> None:
+        os.remove(os.path.join(self.folder, ".git"))
+        self.assertEqual(self.work(), [], "an empty folder holds nothing")
+        with open(os.path.join(self.folder, "notes.txt"), "w") as handle:
+            handle.write("mine\n")
+        self.assertEqual(
+            self.work(), ["vendor/thing (files in its folder, which is not initialized)"]
+        )
+
+    def test_a_git_dir_outside_modules_is_named(self) -> None:
+        elsewhere = os.path.join(self.directory, "elsewhere.git")
+        os.makedirs(elsewhere)
+        with open(os.path.join(self.folder, ".git"), "w") as handle:
+            handle.write("gitdir: {}\n".format(elsewhere))
+        self.assertEqual(self.work(), ["vendor/thing (its git dir outside .git/modules)"])
+        # A `.git` directory in the folder: `deinit` moves it under `.git/modules`, and the
+        # command's `rm -rf` then deletes it.
+        os.remove(os.path.join(self.folder, ".git"))
+        os.makedirs(os.path.join(self.folder, ".git"))
+        self.assertEqual(
+            self.work(), ["vendor/thing (its git dir inside its folder, not under .git/modules)"]
+        )
+
+    def test_an_unreadable_dot_git_file_is_named(self) -> None:
+        with open(os.path.join(self.folder, ".git"), "w") as handle:
+            handle.write("not a gitdir line\n")
+        self.assertEqual(self.work(), ["vendor/thing (its .git file could not be read)"])
+
+    def test_paths_no_status_looks_at_are_named(self) -> None:
+        # `S` is skip-worktree and a lowercase tag assume-unchanged: git status never reads
+        # either file, so an edit to it shows nowhere else, and `deinit --force` deletes it.
+        hidden = "vendor/thing (paths marked skip-worktree or assume-unchanged)"
+        for index in ("S 100644 cccc 0\tconfig.local\x00", "h 100644 cccc 0\tconfig.local\x00"):
+            with self.subTest(index=index):
+                self.assertEqual(self.work(index=index), [hidden])
+        self.assertEqual(self.work(index="H 100644 cccc 0\tsrc/a.c\x00"), [])
+
+    def test_an_index_that_does_not_read_is_named(self) -> None:
+        self.assertEqual(self.work(index=None), ["vendor/thing (its index could not be read)"])
+
+    def test_a_spent_budget_withholds(self) -> None:
+        # One launch: the parent's status runs and nothing after it does. The row names the
+        # budget the walk was given, which a whole-category Re-check sets lower than the light's.
+        self.assertEqual(
+            checks_git.WalkBudget().spent_phrase(),
+            "the walk stopped at its budget of {} git launches or {:.0f}s, before every "
+            "submodule was read".format(
+                checks_git.SUBMODULE_WALK_LAUNCHES, checks_git.SUBMODULE_WALK_SECONDS
+            ),
+        )
+        one_launch = checks_git.WalkBudget(launches=1)
+        found = cast(List[str], self.work(budget=one_launch))
+        self.assertEqual(
+            found[0], ". (its index could not be read, {})".format(one_launch.spent_phrase())
+        )
+        self.assertIn("1 git launches or 60s", one_launch.spent_phrase())
+        no_time = checks_git.WalkBudget(seconds=-1.0)
+        timed_out = cast(List[str], self.work(budget=no_time))
+        self.assertEqual(
+            timed_out[0], ". (its index could not be read, {})".format(no_time.spent_phrase())
+        )
+
+    def test_a_gitlink_marked_skip_worktree_is_named_at_the_top_level(self) -> None:
+        # The flag on the gitlink itself hides a moved pointer from the parent's status.
+        expected = ["vendor/thing (its own entry marked skip-worktree or assume-unchanged)"]
+        for tag in ("S", "h"):
+            with self.subTest(tag=tag):
+                self.assertEqual(self.work(gitlink_tag=tag), expected)
+
+    def test_a_linked_worktree_listing_that_does_not_read_is_named(self) -> None:
+        # A git dir whose `worktrees` folder cannot be listed may hold a linked index.
+        self.assertEqual(checks_git.worktree_phrase(self.git_dir), "")
+        os.makedirs(os.path.join(self.git_dir, "worktrees", "linked"))
+        self.assertEqual(
+            checks_git.worktree_phrase(self.git_dir), "linked worktrees registered in its git dir"
+        )
+        with unittest.mock.patch.object(
+            checks_git.os, "listdir", side_effect=PermissionError("denied")
+        ):
+            self.assertEqual(
+                checks_git.worktree_phrase(self.git_dir), "its linked worktrees could not be read"
+            )
+
+    def test_the_budget_clock_starts_at_its_first_launch(self) -> None:
+        # The light made its budget before every fetch, so a slow fetch spent the walks' time.
+        clock = [0.0]
+        with unittest.mock.patch.object(checks_git.time, "monotonic", lambda: clock[0]):
+            budget = checks_git.WalkBudget(seconds=5.0)
+            clock[0] = 100.0
+            self.assertFalse(budget.expired(), "spent before anything was walked")
+            clock[0] = 104.0
+            self.assertFalse(budget.expired())
+            clock[0] = 106.0
+            self.assertTrue(budget.expired())
+
+    def test_the_folder_listing_stops_at_the_deadline(self) -> None:
+        # Thousands of deinitialized gitlinks were listed with no look at the clock, and the
+        # walk came back clean long after its budget.
+        shutil.rmtree(os.path.join(self.directory, ".git"))
+        names = ["vendor/s{:04d}".format(index) for index in range(200)]
+        listing = "".join("H 160000 aaaa 0\t{}\x00".format(name) for name in names)
+        for name in names:
+            os.makedirs(os.path.join(self.directory, name))
+        clock = [0.0]
+
+        def ticking() -> float:
+            clock[0] += 1.0
+            return clock[0]
+
+        def fake_git(repo_path, arguments, git_path, timeout=30):
+            del repo_path, git_path, timeout
+            return 0, listing if "ls-files" in arguments else "", ""
+
+        with (
+            unittest.mock.patch.object(checks_git, "git", fake_git),
+            unittest.mock.patch.object(checks_git.time, "monotonic", ticking),
+        ):
+            found = checks_git.submodule_local_work(
+                self.directory, "/usr/bin/git", checks_git.WalkBudget(seconds=50.0)
+            )
+        self.assertTrue(found and "stopped at its budget" in found[-1], found)
+
+    def test_each_child_gets_no_longer_than_the_time_left(self) -> None:
+        # The budget was checked only before a launch, so a child started a second before the
+        # deadline could run its full 30 seconds; and the listing of `.git/modules` went on.
+        timeouts: List[int] = []
+
+        def fake_git(repo_path, arguments, git_path, timeout=30):
+            del repo_path, arguments, git_path
+            timeouts.append(timeout)
+            return 0, "", ""
+
+        budget = checks_git.WalkBudget(seconds=5.0)
+        with unittest.mock.patch.object(checks_git, "git", fake_git):
+            budget.git(self.directory, ["status"], "/usr/bin/git")
+        self.assertLessEqual(timeouts[0], 5)
+        self.assertGreaterEqual(timeouts[0], 1)
+        spent = checks_git.WalkBudget(seconds=-1.0)
+        self.assertEqual(checks_git.submodule_git_dirs(self.directory, spent), [])
+        self.assertTrue(spent.spent)
+        self.assertEqual(checks_git.submodule_git_dirs(self.directory), [self.git_dir])
+
+    def test_an_unmerged_gitlink_is_walked_once(self) -> None:
+        calls: List[str] = []
+        stages = "".join("H 160000 aaaa {}\tvendor/thing\x00".format(stage) for stage in (1, 2, 3))
+
+        def fake_git(repo_path, arguments, git_path, timeout=30):
+            del git_path, timeout
+            if "ls-files" in arguments:
+                return 0, stages if repo_path == self.directory else "", ""
+            if "status" in arguments and repo_path == self.folder:
+                calls.append(repo_path)
+            return 0, "0\n" if "rev-list" in arguments else "", ""
+
+        with unittest.mock.patch.object(checks_git, "git", fake_git):
+            self.assertEqual(checks_git.submodule_local_work(self.directory, "/usr/bin/git"), [])
+        self.assertEqual(calls, [self.folder])
+
+    def test_a_spent_budget_is_no_staged_change(self) -> None:
+        # The budget's refusal answered exit 1, which `diff-index --quiet` means as "differs".
+        with open(os.path.join(self.git_dir, "index"), "w") as handle:
+            handle.write("x")
+        self.assertEqual(
+            checks_git.staged_phrase(
+                self.git_dir, "/usr/bin/git", checks_git.WalkBudget(launches=0)
+            ),
+            "its saved index could not be read",
+        )
+
+    def test_the_retired_git_dirs_stop_at_a_spent_budget(self) -> None:
+        # Each listed git dir was still read for its state once launches were refused.
+        for index in range(50):
+            extra = os.path.join(self.modules, "retired{:02d}".format(index))
+            os.makedirs(os.path.join(extra, "objects"))
+            with open(os.path.join(extra, "HEAD"), "w") as handle:
+                handle.write("ref: refs/heads/main\n")
+        looked: List[str] = []
+        real = checks_git.state_phrase
+        listing = checks_git.submodule_git_dirs
+
+        def counting(git_dir: str) -> str:
+            looked.append(git_dir)
+            return real(git_dir)
+
+        def listed_then_spent(repo_path: str, budget: Any, unread: Any) -> List[str]:
+            # The listing finishes inside the budget and the last launch goes just after it.
+            found = listing(repo_path, None, unread)
+            budget.spent = True
+            return found
+
+        with (
+            unittest.mock.patch.object(checks_git, "state_phrase", counting),
+            unittest.mock.patch.object(checks_git, "submodule_git_dirs", listed_then_spent),
+        ):
+            found = cast(List[str], self.work(budget=checks_git.WalkBudget()))
+        self.assertLess(len(looked), 10, "kept reading after the budget was spent")
+        self.assertIn("stopped at its budget", found[-1])
+
+    def test_a_path_with_a_parenthesis_does_not_turn_unread_into_work(self) -> None:
+        # The path ends at the last ` (`, since a folder name may hold one.
+        self.assertFalse(checks_git.holds_known_work(["old (copy (its status could not be read)"]))
+        self.assertTrue(checks_git.holds_known_work(["old (copy (untracked files)"]))
+
+    def test_files_left_in_a_retired_work_tree_are_unknown_not_work(self) -> None:
+        # Nothing read their status: a checkout with nothing else reads `unknown`.
+        left = ["vendor (files in its work tree, which no listed submodule reads)"]
+        self.assertFalse(checks_git.holds_known_work(left))
+        self.assertTrue(checks_git.holds_known_work(left + ["deps (untracked files)"]))
+
+    def test_the_index_listing_stops_at_the_deadline(self) -> None:
+        # Tens of thousands of gitlinks were parsed with no look at the clock.
+        listing = "".join(
+            "H 160000 aaaa 0\tvendor/s{:05d}\x00".format(index) for index in range(20000)
+        )
+        listing += "S 100644 cccc 0\tsrc/hidden.c\x00"
+        clock = [0.0]
+
+        def ticking() -> float:
+            clock[0] += 0.1
+            return clock[0]
+
+        def fake_git(repo_path, arguments, git_path, timeout=30):
+            del repo_path, arguments, git_path, timeout
+            return 0, listing, ""
+
+        held: Dict[str, List[str]] = {}
+        with (
+            unittest.mock.patch.object(checks_git, "git", fake_git),
+            unittest.mock.patch.object(checks_git.time, "monotonic", ticking),
+        ):
+            budget = checks_git.WalkBudget(seconds=1.0)
+            checks_git.submodule_findings(
+                self.directory, "vendor", "/usr/bin/git", self.modules, held, set(), 0, budget
+            )
+        self.assertTrue(budget.spent)
+        self.assertNotIn("vendor", held, "the whole listing was parsed")
+
+    def test_the_depth_limit_withholds_only_a_repository_with_gitlinks(self) -> None:
+        held: Dict[str, List[str]] = {}
+        budget = checks_git.WalkBudget()
+        for index, expected in (
+            ("H 100644 cccc 0\tsrc/a.c\x00", {}),
+            (
+                "H 160000 aaaa 0\tdeeper\x00",
+                {"vendor/thing": ["submodules nested deeper than were read"]},
+            ),
+        ):
+            held = {}
+
+            def fake_git(repo_path, arguments, git_path, timeout=30, index=index):
+                del repo_path, arguments, git_path, timeout
+                return 0, index, ""
+
+            with unittest.mock.patch.object(checks_git, "git", fake_git):
+                checks_git.submodule_findings(
+                    self.folder,
+                    "vendor/thing",
+                    "/usr/bin/git",
+                    self.modules,
+                    held,
+                    set(),
+                    checks_git.SUBMODULE_DEPTH_LIMIT,
+                    budget,
+                )
+            with self.subTest(index=index):
+                self.assertEqual(held, expected)
+
+    def test_an_unread_parent_status_is_none(self) -> None:
+        def failing(repo_path, arguments, git_path, timeout=30):
+            del repo_path, arguments, git_path, timeout
+            return 128, "", "fatal"
+
+        with unittest.mock.patch.object(checks_git, "git", failing):
+            self.assertIsNone(checks_git.submodule_local_work(self.directory, "/usr/bin/git"))
+
+    def test_the_shallow_command_is_handed_over_only_for_an_empty_list(self) -> None:
+        held = ["vendor (modified content)"]
+        for local_work, handed in (([], True), (None, False), (held, False)):
+            with self.subTest(local_work=local_work):
+                command = resolvers_git.reference_clone_command(
+                    {"shallow": True, "path": "/r/x", "submodule_local_work": local_work}
+                )
+                self.assertEqual("submodule deinit" in command, handed)
+        note = resolvers_git.shallow_item_note(
+            {"shallow": True, "submodule_local_work": ["vendor/thing (modified content)"]}
+        )
+        self.assertIn("vendor/thing (modified content)", note)
+
+
+class RemoteCredentialsAreNeverStoredOrHandedOver(unittest.TestCase):
+    """`https://user:token@host/...` in a remote URL is left out of git-repos.json and of the
+    `git clone` the reference-clone row hands over; the row says one was left out."""
+
+    def test_the_redaction_table(self) -> None:
+        cases = {
+            "https://user:ghp_secret@github.com/o/r.git": ("https://github.com/o/r.git", True),
+            "https://ghp_secret@github.com/o/r.git": ("https://github.com/o/r.git", True),
+            "http://u:p@example.invalid/r": ("http://example.invalid/r", True),
+            "ssh://git:secret@example.invalid/r.git": ("ssh://git@example.invalid/r.git", True),
+            "ssh://git@example.invalid/r.git": ("ssh://git@example.invalid/r.git", False),
+            "git@github.com:o/r.git": ("git@github.com:o/r.git", False),
+            "https://github.com/o/r.git": ("https://github.com/o/r.git", False),
+            "/srv/git/r.git": ("/srv/git/r.git", False),
+            # A second userinfo: git sends everything up to the last `@` as the user.
+            "https://user:A@user:B@example.invalid/r.git": ("https://example.invalid/r.git", True),
+            "https://user:p@ss@example.invalid/r.git": ("https://example.invalid/r.git", True),
+            "ssh://git:A@git:B@example.invalid/r.git": ("ssh://git@example.invalid/r.git", True),
+            # A literal `#` or `?` is part of a local path, not a query: only http(s) has one.
+            "file:///srv/archive#mirror.git": ("file:///srv/archive#mirror.git", False),
+            "file:///srv/what?.git": ("file:///srv/what?.git", False),
+            # A token in the query or fragment.
+            "https://example.invalid/r.git?access_token=ghp_secret": (
+                "https://example.invalid/r.git",
+                True,
+            ),
+            "https://example.invalid/r.git#ghp_secret": ("https://example.invalid/r.git", True),
+            # Only the start of the string is a URL: a local path containing one is left alone.
+            "/srv/https://alpha@example.invalid/r": ("/srv/https://alpha@example.invalid/r", False),
+            "remote-x::https://u:p@example.invalid/r": (
+                "remote-x::https://example.invalid/r",
+                True,
+            ),
+        }
+        for url, expected in cases.items():
+            with self.subTest(url=url):
+                self.assertEqual(checks_git.redact_remote_url(url), expected)
+
+    def test_the_clone_command_never_contains_the_token(self) -> None:
+        repo = {
+            "remote_url": "https://user:ghp_secret@example.invalid/x.git",
+            "path": "/r/x",
+            "remote_rewrite_local": False,
+        }
+        command = resolvers_git.reference_clone_command(repo)
+        self.assertNotIn("ghp_secret", command)
+        self.assertNotIn("user", command)
+        self.assertIn("https://example.invalid/x.git", command)
+        self.assertIn("supply it yourself", resolvers_git.credential_item_note(repo))
+        redacted = {
+            "remote_url": "https://example.invalid/x.git",
+            "remote_credential": True,
+            "remote_rewrite_local": False,
+        }
+        self.assertIn("supply it yourself", resolvers_git.credential_item_note(redacted))
+        plain = {
+            "remote_url": "https://example.invalid/x.git",
+            "path": "/r/x",
+            "remote_rewrite_local": False,
+        }
+        self.assertEqual(resolvers_git.credential_item_note(plain), "")
+
+    def test_the_record_stores_the_redacted_url(self) -> None:
+        with unittest.mock.patch.object(
+            checks_git,
+            "tracked_remote_url",
+            return_value=("https://alice:ghp_secret@example.invalid/alice/x.git", ""),
+        ):
+            ownership = checks_git.checkout_ownership(
+                tempfile.gettempdir(), "/usr/bin/git", "main", {}, ["ghp_secret@example"], 365, 0
+            )
+        self.assertEqual(ownership["remote_url"], "https://example.invalid/alice/x.git")
+        self.assertTrue(ownership["remote_credential"])
+        # Matched against the URL as read, in memory: the fragment names the user redacted away.
+        self.assertTrue(ownership["own_remote"], "GitOwnRemotes lost a fragment naming a user")
+
+    def test_a_url_insteadof_rewrites_is_stored_as_configured(self) -> None:
+        # `url.<base>.insteadOf` can put a token in the path, where no redaction finds it:
+        # `git remote get-url` answers with the rewritten URL. The configured one is stored and
+        # handed over, and a failure note naming the rewritten one names the configured one.
+        scene = recheck_scenes.Scene(tempfile.mkdtemp(prefix="downtimer-insteadof-"))
+        self.addCleanup(shutil.rmtree, scene.root, True)
+        path = os.path.join(scene.root, "r")
+        scene.git(scene.root, "init", "--quiet", path)
+        scene.git(path, "remote", "add", "origin", "https://example.invalid/o/r.git")
+        rewrite = "https://example.invalid/oauth2/ghp_secret/"
+        scene.git(path, "config", "url.{}.insteadOf".format(rewrite), "https://example.invalid/")
+        git_path = recheck_scenes.GIT
+        config = checks_git.read_local_config(path, git_path)
+        configured, effective = checks_git.tracked_remote_url(path, git_path, "main", config)
+        self.assertIn("ghp_secret", effective, "the state this test is about")
+        self.assertEqual(configured, "https://example.invalid/o/r.git")
+        ownership = checks_git.checkout_ownership(path, git_path, "main", config, [], 365, 0)
+        self.assertEqual(ownership["remote_url"], "https://example.invalid/o/r.git")
+        stderr = "fatal: unable to access '{}o/r.git/': 403".format(rewrite)
+        note = checks_git.remote_note(stderr, path, git_path, "origin")
+        self.assertNotIn("ghp_secret", note)
+        self.assertIn("'https://example.invalid/o/r.git/'", note)
+        # A GitHub shorthand is a GitHub repo only in the URL git uses; `owner/name` is kept.
+        scene.git(path, "remote", "set-url", "origin", "gh:octo/thing.git")
+        scene.git(path, "config", "url.https://github.com/.insteadOf", "gh:")
+        config = checks_git.read_local_config(path, git_path)
+        ownership = checks_git.checkout_ownership(path, git_path, "main", config, [], 365, 0)
+        self.assertEqual(ownership["remote_url"], "gh:octo/thing.git")
+        self.assertEqual(ownership.get("remote_github"), "octo/thing")
+
+    def test_a_remote_with_two_urls_is_the_one_git_fetches_from(self) -> None:
+        # `remote.<name>.url` is multi-valued: git fetches from the first and pushes to all, so
+        # the last, which a plain config read keeps, can be a push mirror.
+        scene = recheck_scenes.Scene(tempfile.mkdtemp(prefix="downtimer-two-urls-"))
+        self.addCleanup(shutil.rmtree, scene.root, True)
+        path = os.path.join(scene.root, "r")
+        scene.git(scene.root, "init", "--quiet", path)
+        scene.git(path, "remote", "add", "origin", "https://example.invalid/fetch.git")
+        scene.git(
+            path, "config", "--add", "remote.origin.url", "https://example.invalid/mirror.git"
+        )
+        git_path = recheck_scenes.GIT
+        self.assertEqual(
+            scene.git(path, "remote", "get-url", "origin").strip(),
+            "https://example.invalid/fetch.git",
+            "the state this test is about",
+        )
+        config = checks_git.read_local_config(path, git_path)
+        configured, _ = checks_git.tracked_remote_url(path, git_path, "main", config)
+        self.assertEqual(configured, "https://example.invalid/fetch.git")
+        # A rule that rewrites only the fetch URL: the note names the configured fetch URL.
+        rewrite = "https://example.invalid/oauth2/ghp_secret/"
+        scene.git(path, "config", "url.{}.insteadOf".format(rewrite), "https://example.invalid/f")
+        note = checks_git.remote_note(
+            "fatal: unable to access '{}etch.git/'".format(rewrite), path, git_path, "origin"
+        )
+        self.assertIn("'https://example.invalid/fetch.git/'", note)
+        self.assertNotIn("ghp_secret", note)
+
+    def test_a_rewrite_kept_in_the_checkout_withholds_the_clone(self) -> None:
+        # A clone pasted elsewhere reads only the operator's config, so `review:sample` there
+        # names nothing; and the expanded URL is never printed instead.
+        scene = recheck_scenes.Scene(tempfile.mkdtemp(prefix="downtimer-local-rewrite-"))
+        self.addCleanup(shutil.rmtree, scene.root, True)
+        path = os.path.join(scene.root, "r")
+        scene.git(scene.root, "init", "--quiet", path)
+        scene.git(path, "remote", "add", "origin", "review:sample")
+        scene.git(path, "config", "url.https://example.invalid/.insteadOf", "review:")
+        git_path = recheck_scenes.GIT
+        config = checks_git.read_local_config(path, git_path)
+        ownership = checks_git.checkout_ownership(path, git_path, "main", config, [], 365, 0)
+        self.assertTrue(ownership["remote_rewrite_local"])
+        repo = {"remote_url": ownership["remote_url"], "path": path, **ownership}
+        self.assertEqual(resolvers_git.reference_clone_command(repo), "")
+        self.assertEqual(
+            resolvers_git.credential_item_note(repo), resolvers_git.REMOTE_REWRITE_LOCAL_NOTE
+        )
+        # The operator's own rule is one a pasted clone reads: not withheld.
+        own = os.path.join(scene.root, "global.gitconfig")
+        with open(own, "w") as handle:
+            handle.write('[url "https://example.invalid/"]\n\tinsteadOf = review:\n')
+        with unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": own}):
+            self.assertFalse(
+                checks_git.rewrite_is_local(
+                    git_path, "review:sample", "https://example.invalid/sample"
+                )
+            )
+        plain = os.path.join(scene.root, "plain")
+        scene.git(scene.root, "init", "--quiet", plain)
+        scene.git(plain, "remote", "add", "origin", "https://example.invalid/o/r.git")
+        config = checks_git.read_local_config(plain, git_path)
+        ownership = checks_git.checkout_ownership(plain, git_path, "main", config, [], 365, 0)
+        self.assertFalse(ownership["remote_rewrite_local"])
+
+    def test_a_global_rule_that_applies_only_in_this_checkout_withholds_the_clone(self) -> None:
+        # `includeIf "gitdir:..."` in the global config: `--show-scope` says global, and a clone
+        # pasted outside the checkout does not apply the rule.
+        scene = recheck_scenes.Scene(tempfile.mkdtemp(prefix="downtimer-includeif-"))
+        self.addCleanup(shutil.rmtree, scene.root, True)
+        path = os.path.join(scene.root, "r")
+        scene.git(scene.root, "init", "--quiet", path)
+        scene.git(path, "remote", "add", "origin", "review:sample")
+        included = os.path.join(scene.root, "review.gitconfig")
+        with open(included, "w") as handle:
+            handle.write('[url "https://example.invalid/"]\n\tinsteadOf = review:\n')
+        conditional = os.path.join(scene.root, "global-conditional.gitconfig")
+        with open(conditional, "w") as handle:
+            # The real path: git matches `gitdir:` against it, and the temporary folder is a link.
+            handle.write(
+                '[includeIf "gitdir:{}/"]\n\tpath = {}\n'.format(os.path.realpath(path), included)
+            )
+        unconditional = os.path.join(scene.root, "global.gitconfig")
+        with open(unconditional, "w") as handle:
+            handle.write('[url "https://example.invalid/"]\n\tinsteadOf = review:\n')
+        git_path = recheck_scenes.GIT
+        for global_config, local in ((conditional, True), (unconditional, False)):
+            with (
+                self.subTest(local=local),
+                unittest.mock.patch.dict(
+                    os.environ, {"GIT_CONFIG_GLOBAL": global_config, "GIT_CONFIG_NOSYSTEM": "1"}
+                ),
+            ):
+                config = checks_git.read_local_config(path, git_path)
+                ownership = checks_git.checkout_ownership(
+                    path, git_path, "main", config, [], 365, 0
+                )
+                self.assertEqual(ownership["remote_rewrite_local"], local)
+
+    def test_a_redacted_url_that_your_own_rule_sends_elsewhere_withholds_the_clone(self) -> None:
+        # The URL with its credential matched no rule, the one without it does: the clone
+        # handed over would reach another host than the checkout's remote.
+        scene = recheck_scenes.Scene(tempfile.mkdtemp(prefix="downtimer-redacted-rewrite-"))
+        self.addCleanup(shutil.rmtree, scene.root, True)
+        path = os.path.join(scene.root, "r")
+        scene.git(scene.root, "init", "--quiet", path)
+        scene.git(path, "remote", "add", "origin", "https://user:ghp_secret@example.invalid/o/r")
+        rule = os.path.join(scene.root, "global.gitconfig")
+        with open(rule, "w") as handle:
+            handle.write(
+                '[url "https://elsewhere.invalid/"]\n\tinsteadOf = https://example.invalid/\n'
+            )
+        git_path = recheck_scenes.GIT
+        for global_config, withheld in ((rule, True), (os.devnull, False)):
+            with (
+                self.subTest(withheld=withheld),
+                unittest.mock.patch.dict(
+                    os.environ, {"GIT_CONFIG_GLOBAL": global_config, "GIT_CONFIG_NOSYSTEM": "1"}
+                ),
+            ):
+                config = checks_git.read_local_config(path, git_path)
+                ownership = checks_git.checkout_ownership(
+                    path, git_path, "main", config, [], 365, 0
+                )
+                self.assertTrue(ownership["remote_credential"])
+                self.assertEqual(ownership["remote_rewrite_local"], withheld)
+
+    def test_a_rule_sending_the_redacted_url_over_ssh_hands_over_the_clone_only_for_one_path(
+        self,
+    ) -> None:
+        # https to `ssh://` on the same host and path reaches the same path; an scp-like
+        # `git@host:` rule makes it a path under the login's home folder, which may be another.
+        for base, withheld in (
+            ("ssh://git@example.invalid/", False),
+            ("git@example.invalid:", True),
+        ):
+            with self.subTest(base=base):
+                scene = recheck_scenes.Scene(tempfile.mkdtemp(prefix="downtimer-ssh-rewrite-"))
+                self.addCleanup(shutil.rmtree, scene.root, True)
+                path = os.path.join(scene.root, "r")
+                scene.git(scene.root, "init", "--quiet", path)
+                scene.git(
+                    path, "remote", "add", "origin", "https://user:ghp_secret@example.invalid/o/r"
+                )
+                rule = os.path.join(scene.root, "global.gitconfig")
+                with open(rule, "w") as handle:
+                    handle.write(
+                        '[url "{}"]\n\tinsteadOf = https://example.invalid/\n'.format(base)
+                    )
+                with unittest.mock.patch.dict(
+                    os.environ, {"GIT_CONFIG_GLOBAL": rule, "GIT_CONFIG_NOSYSTEM": "1"}
+                ):
+                    config = checks_git.read_local_config(path, recheck_scenes.GIT)
+                    ownership = checks_git.checkout_ownership(
+                        path, recheck_scenes.GIT, "main", config, [], 365, 0
+                    )
+                self.assertEqual(ownership["remote_rewrite_local"], withheld)
+
+    def test_a_record_from_before_the_rewrite_check_hands_over_no_clone(self) -> None:
+        # Records written before `remote_rewrite_local` stored the rewritten URL, which can hold
+        # a token in its path that no redaction can tell from a folder.
+        repo = {"remote_url": "https://example.invalid/oauth2/ghp_secret/o/r", "path": "/r/x"}
+        self.assertEqual(resolvers_git.reference_clone_command(repo), "")
+        current = dict(repo, remote_url="https://example.invalid/o/r", remote_rewrite_local=False)
+        self.assertIn(
+            "-- https://example.invalid/o/r", resolvers_git.reference_clone_command(current)
+        )
+
+    def test_an_ipv6_host_and_a_port_are_part_of_the_destination(self) -> None:
+        self.assertNotEqual(
+            checks_git.url_destination("https://[2001:db8::1]/source/repo.git"),
+            checks_git.url_destination("https://[2001:db8::2]/different.git"),
+        )
+        self.assertNotEqual(
+            checks_git.url_destination("https://h.invalid:8443/o/r"),
+            checks_git.url_destination("https://h.invalid/o/r"),
+        )
+        self.assertIsNone(checks_git.url_destination("[2001:db8::1]:o/r"))
+        self.assertNotEqual(
+            checks_git.url_destination("git@h.invalid:o/r.git"),
+            checks_git.url_destination("https://h.invalid/o/r"),
+        )
+
+    def test_a_trailing_dot_git_is_another_path_except_on_a_forge_that_aliases_it(self) -> None:
+        # Stripped everywhere, `/team/demo` and `/team/demo.git` compared equal, and a server
+        # serving both as different repositories got the clone pointed at the other one.
+        self.assertNotEqual(
+            checks_git.url_destination("https://h.invalid/team/demo"),
+            checks_git.url_destination("https://h.invalid/team/demo.git"),
+        )
+        for host in ("github.com", "gitlab.com", "bitbucket.org", "GitHub.com"):
+            with self.subTest(host=host):
+                self.assertEqual(
+                    checks_git.url_destination("https://{}/o/r".format(host)),
+                    checks_git.url_destination("https://{}/o/r.git".format(host)),
+                )
+
+    def test_a_rewrite_to_a_local_or_other_transport_is_another_destination(self) -> None:
+        # `file://host/path` read as the same transport, host and path as `https://host/path`,
+        # so a rule sending the redacted URL to a local repository handed that clone over.
+        for url in ("file://h.invalid/o/r", "ftp://h.invalid/o/r", "foo+bar://h.invalid/o/r"):
+            with self.subTest(url=url):
+                self.assertIsNone(checks_git.url_destination(url))
+                with unittest.mock.patch.object(
+                    checks_git, "git", return_value=(0, url + "\n", "")
+                ):
+                    self.assertTrue(
+                        checks_git.redacted_goes_elsewhere(
+                            "/usr/bin/git", "https://h.invalid/o/r", "https://u:t@h.invalid/o/r"
+                        )
+                    )
+        for url in ("https://h.invalid/o/r", "ssh://git@h.invalid/o/r", "git+ssh://h.invalid/o/r"):
+            with self.subTest(url=url):
+                self.assertIsNotNone(checks_git.url_destination(url))
+
+    def test_a_rewrite_to_plaintext_is_another_destination(self) -> None:
+        self.assertNotEqual(
+            checks_git.url_destination("https://h.invalid/o/r"),
+            checks_git.url_destination("http://h.invalid/o/r"),
+        )
+        self.assertNotEqual(
+            checks_git.url_destination("ssh://git@h.invalid/o/r"),
+            checks_git.url_destination("git://h.invalid/o/r"),
+        )
+        self.assertEqual(
+            checks_git.url_destination("ssh://git@h.invalid/o/r"),
+            checks_git.url_destination("https://h.invalid/o/r"),
+        )
+
+    def test_a_hash_or_question_mark_outside_http_is_compared_as_text(self) -> None:
+        # Literal in an ssh or file URL, where `urlsplit` cut the path at them.
+        for url in ("ssh://git@h.invalid/o/archive#mirror.git", "ssh://h.invalid/o/r?x"):
+            with self.subTest(url=url):
+                self.assertIsNone(checks_git.url_destination(url))
+        self.assertIsNotNone(checks_git.url_destination("https://h.invalid/o/r?x=1"))
+
+    def test_a_known_url_with_an_apostrophe_in_its_query_is_replaced_whole(self) -> None:
+        # Configured and effective alike: the scrubber alone stopped at the apostrophe and kept
+        # what followed it.
+        url = "https://example.invalid/o/r.git?access_token=test'canary"
+        said = "fatal: unable to access '{}/': The requested URL returned error: 403".format(url)
+        text = checks_git.without_rewritten_url(said, url, url)
+        self.assertNotIn("canary", text)
+        self.assertIn("https://example.invalid/o/r.git", text)
+
+    def test_a_login_relative_scp_path_is_not_an_absolute_one(self) -> None:
+        # `git@host:srv/repo.git` is `srv/repo.git` under the login's home folder.
+        self.assertNotEqual(
+            checks_git.url_destination("git@h.invalid:srv/repo.git"),
+            checks_git.url_destination("https://h.invalid/srv/repo.git"),
+        )
+        self.assertEqual(
+            checks_git.url_destination("git@h.invalid:/srv/repo.git"),
+            checks_git.url_destination("https://h.invalid/srv/repo.git"),
+        )
+
+    def test_an_ssh_home_folder_path_is_the_logins_own(self) -> None:
+        # git passes `~/repo.git` to the ssh login, so it is under bob's home, not the web path.
+        self.assertNotEqual(
+            checks_git.url_destination("ssh://bob@h.invalid/~/repo.git"),
+            checks_git.url_destination("https://h.invalid/~/repo.git"),
+        )
+        self.assertNotEqual(
+            checks_git.url_destination("ssh://bob@h.invalid/~/repo.git"),
+            checks_git.url_destination("ssh://ann@h.invalid/~/repo.git"),
+        )
+        self.assertNotEqual(
+            checks_git.url_destination("git@h.invalid:o/r.git"),
+            checks_git.url_destination("bob@h.invalid:o/r.git"),
+        )
+        self.assertEqual(
+            checks_git.url_destination("bob@h.invalid:~/o/r.git"),
+            checks_git.url_destination("ssh://bob@h.invalid/~/o/r.git"),
+        )
+        self.assertEqual(
+            checks_git.url_destination("ssh://bob@h.invalid/~ann/r"),
+            checks_git.url_destination("git@h.invalid:~ann/r"),
+        )
+
+    def test_a_url_set_as_a_branchs_remote_is_never_published(self) -> None:
+        # git accepts a URL as `branch.<name>.remote`; it went into `upstream_remote` as is,
+        # credential included, and into the preflight's missing-remote note.
+        scene = recheck_scenes.Scene(tempfile.mkdtemp(prefix="downtimer-branch-url-"))
+        self.addCleanup(shutil.rmtree, scene.root, True)
+        path = os.path.join(scene.root, "r")
+        scene.git(scene.root, "init", "--quiet", "-b", "main", path)
+        scene.git(path, "commit", "--quiet", "--allow-empty", "-m", "one")
+        url = "https://user:ghp_secret@example.invalid/o/r.git"
+        scene.git(path, "config", "branch.main.remote", url)
+        scene.git(path, "config", "branch.main.merge", "refs/heads/main")
+        support = os.path.join(scene.root, "support")
+        os.makedirs(support, exist_ok=True)
+        answer = checks_git.upstream_answers(
+            [path], recheck_scenes.GIT, support, {"git": {"ask_upstream": True}}, path
+        )[path]
+        self.assertNotIn("ghp_secret", json.dumps(answer))
+        self.assertEqual(answer["remote"], "")
+        self.assertIn("not a configured remote", json.dumps(answer))
+
+    def test_a_url_set_as_a_branchs_remote_is_never_fetched(self) -> None:
+        # With `GitFetchFirst` on, `fetch_remote` passed `branch.<name>.remote` on as is: the URL
+        # was fetched, and the failure note, which `remote_note` cannot resolve for a URL, kept
+        # its token. The fetch is answered here; nothing reaches the network.
+        scene = recheck_scenes.Scene(tempfile.mkdtemp(prefix="downtimer-branch-url-fetch-"))
+        self.addCleanup(shutil.rmtree, scene.root, True)
+        path = os.path.join(scene.root, "r")
+        scene.git(scene.root, "init", "--quiet", "-b", "main", path)
+        scene.git(path, "commit", "--quiet", "--allow-empty", "-m", "one")
+        url = "https://user:ghp_secret@example.invalid/o/r.git"
+        scene.git(path, "config", "branch.main.remote", url)
+        fetched: List[List[str]] = []
+        real = checks_git.git
+
+        def no_fetch(repo_path: str, arguments: List[str], *rest: Any, **named: Any) -> Any:
+            if "fetch" in arguments:
+                fetched.append(list(arguments))
+                return 128, "", "fatal: unable to access '{}/': no route".format(url)
+            return real(repo_path, arguments, *rest, **named)
+
+        with unittest.mock.patch.object(checks_git, "git", no_fetch):
+            _, _, record = checks_git.inspect_repo(path, True, recheck_scenes.GIT)
+        self.assertEqual(fetched, [])
+        self.assertNotIn("ghp_secret", json.dumps(record))
+        self.assertIn("not a configured remote", record["upstream_skip_detail"])
+
+    def test_a_branch_tracking_a_local_branch_skips_the_fetch_and_is_inspected(self) -> None:
+        # `branch.<name>.remote=.` names this repository: "not a configured remote" stopped the
+        # inspection on every run with `GitFetchFirst` on.
+        scene = recheck_scenes.Scene(tempfile.mkdtemp(prefix="downtimer-branch-dot-fetch-"))
+        self.addCleanup(shutil.rmtree, scene.root, True)
+        path = os.path.join(scene.root, "r")
+        scene.git(scene.root, "init", "--quiet", "-b", "main", path)
+        scene.git(path, "commit", "--quiet", "--allow-empty", "-m", "one")
+        scene.git(path, "config", "branch.main.remote", ".")
+        scene.git(path, "config", "branch.main.merge", "refs/heads/main")
+        fetched: List[List[str]] = []
+        real = checks_git.git
+
+        def no_fetch(repo_path: str, arguments: List[str], *rest: Any, **named: Any) -> Any:
+            if "fetch" in arguments:
+                fetched.append(list(arguments))
+                return 128, "", "fatal: not answered here"
+            return real(repo_path, arguments, *rest, **named)
+
+        with unittest.mock.patch.object(checks_git, "git", no_fetch):
+            _, _, record = checks_git.inspect_repo(path, True, recheck_scenes.GIT)
+        self.assertEqual(fetched, [])
+        self.assertEqual(record["branch"], "main")
+        self.assertNotIn("not a configured remote", json.dumps(record))
+
+    def test_git_takes_no_optional_lock_and_runs_no_fsmonitor(self) -> None:
+        # A background status refreshed the index and held index.lock while the person
+        # committed; a repo-local `core.fsmonitor` ran its program on every status.
+        scene = recheck_scenes.Scene(tempfile.mkdtemp(prefix="downtimer-fsmonitor-"))
+        self.addCleanup(shutil.rmtree, scene.root, True)
+        path = os.path.join(scene.root, "r")
+        scene.git(scene.root, "init", "--quiet", path)
+        marker = os.path.join(scene.root, "ran")
+        hook = os.path.join(scene.root, "hook.sh")
+        with open(hook, "w") as handle:
+            handle.write("#!/bin/sh\ntouch '{}'\n".format(marker))
+        os.chmod(hook, 0o755)
+        scene.git(path, "config", "core.fsmonitor", hook)
+        argv, environment = checks_git.hardened_command(["status"], recheck_scenes.GIT)
+        self.assertEqual(environment["GIT_OPTIONAL_LOCKS"], "0")
+        self.assertIsNotNone(checks_git.tree_status(path, recheck_scenes.GIT))
+        self.assertFalse(os.path.exists(marker), "the fsmonitor program ran")
+
+    def test_no_read_fetches_a_missing_object_and_a_fetch_or_pull_still_may(self) -> None:
+        # In a partial clone, status's rename detection fetched a missing blob and printed the
+        # rewritten URL, token in its path, into the stored description.
+        for arguments, offline in (
+            (["status", "--porcelain=v2"], True),
+            (["-c", "core.fileMode=true", "--git-dir=/g", "status"], True),
+            (["rev-list", "--count", "HEAD"], True),
+            (["-c", "fetch.all=false", "pull", "--ff-only"], False),
+            (["fetch", "--quiet", "origin"], False),
+        ):
+            with self.subTest(arguments=arguments):
+                _, environment = checks_git.hardened_command(arguments, recheck_scenes.GIT)
+                self.assertEqual(environment.get("GIT_NO_LAZY_FETCH") == "1", offline)
+
+    def test_a_url_in_a_status_complaint_is_never_stored(self) -> None:
+        said = "fatal: could not fetch abc from https://example.invalid/oauth2/ghp_secret/o/r"
+        self.assertNotIn("ghp_secret", checks_git.status_complaint(said))
+        self.assertIn("could not fetch", checks_git.status_complaint(said))
+
+    def test_a_global_trace2_target_records_nothing(self) -> None:
+        # `trace2.eventTarget` in the operator's own config wrote every command line, a
+        # credential included, to a file; unsetting the environment leaves the config on.
+        scratch = tempfile.mkdtemp(prefix="downtimer-trace2-")
+        self.addCleanup(shutil.rmtree, scratch, True)
+        target = os.path.join(scratch, "events")
+        config = os.path.join(scratch, "global.gitconfig")
+        with open(config, "w") as handle:
+            handle.write("[trace2]\n\teventTarget = {}\n\tperfTarget = {}\n".format(target, target))
+        with unittest.mock.patch.dict(
+            os.environ, {"GIT_CONFIG_GLOBAL": config, "GIT_CONFIG_NOSYSTEM": "1"}
+        ):
+            code, _, _ = checks_git.git(
+                scratch,
+                ["ls-remote", "--get-url", "--", "https://user:ghp_secret@example.invalid/x"],
+                recheck_scenes.GIT,
+            )
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.exists(target), "git traced the command")
+
+    def test_an_ssh_from_line_without_its_user_is_cleaned(self) -> None:
+        # git names an ssh or scp-like URL without its user on a `From` line.
+        for effective, printed in (
+            (
+                "git@example.invalid:oauth2/ghp_secret/o/r.git",
+                "example.invalid:oauth2/ghp_secret/o/r",
+            ),
+            (
+                "ssh://git@example.invalid/oauth2/ghp_secret/o/r.git",
+                "ssh://example.invalid/oauth2/ghp_secret/o/r",
+            ),
+        ):
+            with self.subTest(effective=effective):
+                text = checks_git.without_rewritten_url(
+                    "From {}\n * branch main -> FETCH_HEAD\n".format(printed), "gh:o/r", effective
+                )
+                self.assertNotIn("ghp_secret", text)
+                self.assertIn("From gh:o/r", text)
+
+    def test_a_failed_fetch_from_the_branchs_own_remote_keeps_no_path_token(self) -> None:
+        # The note replaced `origin`'s URL, but `git fetch` fetched the branch's remote.
+        scene = recheck_scenes.Scene(tempfile.mkdtemp(prefix="downtimer-fetch-remote-"))
+        self.addCleanup(shutil.rmtree, scene.root, True)
+        with scene.isolated():
+            path = scene.repository("forked", branch="main")
+            # Relative, so git's message names it inside the note's first 80 characters.
+            secret = "oauth2/ghp_secret/"
+            scene.git(path, "remote", "add", "upstream", "review:o/r")
+            scene.git(path, "config", "url.{}.insteadOf".format(secret), "review:")
+            scene.git(path, "config", "branch.main.remote", "upstream")
+            answer = checks_git.unasked(checks_git.SKIP_ASK_FAILED, "not asked in this test")
+            _, _, record = checks_git.inspect_repo(
+                path, True, recheck_scenes.GIT, 0, 7, False, answer
+            )
+        self.assertIn("fetch failed", record["tracking_note"])
+        self.assertNotIn("ghp_secret", record["tracking_note"], record["tracking_note"])
+
+    def test_a_fetch_with_fetch_all_set_fetches_only_the_redacted_remote(self) -> None:
+        # `fetch.all` made `git fetch` fetch every remote, and the note was redacted against
+        # one of them: another's rewritten URL stayed in it.
+        scene = recheck_scenes.Scene(tempfile.mkdtemp(prefix="downtimer-fetch-all-"))
+        self.addCleanup(shutil.rmtree, scene.root, True)
+        with scene.isolated():
+            path = scene.repository("forked", branch="main")
+            secret = "oauth2/ghp_secret/"
+            scene.git(path, "remote", "add", "upstream", "review:o/r")
+            scene.git(path, "config", "url.{}.insteadOf".format(secret), "review:")
+            scene.git(path, "config", "fetch.all", "true")
+            scene.git(path, "config", "remote.origin.skipFetchAll", "true")
+            answer = checks_git.unasked(checks_git.SKIP_ASK_FAILED, "not asked in this test")
+            _, _, record = checks_git.inspect_repo(
+                path, True, recheck_scenes.GIT, 0, 7, False, answer
+            )
+        self.assertNotIn("ghp_secret", record["tracking_note"], record["tracking_note"])
+
+    def test_inherited_tracing_never_reaches_a_child(self) -> None:
+        # `GIT_TRACE=1` writes each command, a URL's credential included, to stderr, which is
+        # stored and logged; `GIT_TRACE_SETUP` stands for any other `GIT_TRACE*`.
+        tracing = {"GIT_TRACE": "1", "GIT_TRACE_SETUP": "1", "GIT_CURL_VERBOSE": "1"}
+        with unittest.mock.patch.dict(os.environ, tracing):
+            code, _, stderr = checks_git.git(tempfile.gettempdir(), ["version"], recheck_scenes.GIT)
+            _, environment = checks_git.hardened_command(["version"], recheck_scenes.GIT)
+        self.assertEqual(code, 0)
+        self.assertNotIn("trace", stderr)
+        for name in tracing:
+            self.assertEqual(environment[name], dtcommon.UNSET_ENV)
+
+    def test_a_failed_fetch_note_never_contains_the_token(self) -> None:
+        for stderr in (
+            "fatal: unable to access 'https://user:ghp_secret@example.invalid/x.git/'",
+            "fatal: unable to access 'https://user:A@user:ghp_secret@example.invalid/x.git/'",
+            "fatal: 'https://example.invalid/x.git?access_token=ghp_secret' not found",
+        ):
+            with self.subTest(stderr=stderr):
+                cleaned = checks_git.without_userinfo(stderr)
+                self.assertNotIn("ghp_secret", cleaned)
+                self.assertIn("example.invalid", cleaned)
+
+    def test_a_failed_fetch_records_no_token(self) -> None:
+        # The fetch's stderr becomes the row's note, which is written to git-repos.json.
+        stderr = "fatal: unable to access 'https://user:ghp_secret@example.invalid/x.git/'"
+
+        def fake_git(repo_path: str, arguments: List[str], *rest: Any, **keywords: Any) -> Any:
+            del repo_path, rest, keywords
+            if arguments[:1] == ["symbolic-ref"]:
+                return 0, "main\n", ""
+            if arguments[:2] == ["config", "--get"]:
+                return 1, "", ""  # no branch remote: git fetches origin
+            return 128, "", stderr
+
+        for git_answer, named in ((fake_git, True), (lambda *a, **k: (128, "", stderr), False)):
+            with (
+                unittest.mock.patch.object(checks_git, "git", git_answer),
+                unittest.mock.patch.object(checks_git, "stopped_record") as stopped,
+            ):
+                checks_git.inspect_repo(tempfile.gettempdir(), True, "/usr/bin/git")
+            self.assertTrue(stopped.called, "the failed fetch stopped the inspection")
+            # With the fetched remote unknown, git's words are dropped for the exit status.
+            self.assertEqual("example.invalid" in repr(stopped.call_args), named)
+            self.assertNotIn("ghp_secret", repr(stopped.call_args))
 
 
 class TheLockWalkReadsOnlyTheRoots(unittest.TestCase):
@@ -1249,7 +2299,11 @@ class ReferenceCheckoutsAreASuggestion(unittest.TestCase):
 
     def test_the_command_clones_beside_the_original_rather_than_over_it(self):
         command = resolvers_git.reference_clone_command(
-            {"remote_url": "https://github.com/osquery/osquery.git", "path": "/r/osquery"}
+            {
+                "remote_url": "https://github.com/osquery/osquery.git",
+                "path": "/r/osquery",
+                "remote_rewrite_local": False,
+            }
         )
         self.assertIn("--depth 1", command)
         self.assertIn("--no-recurse-submodules", command)

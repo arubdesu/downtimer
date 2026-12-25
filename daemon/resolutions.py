@@ -105,12 +105,14 @@ from resolution_model import (  # noqa: F401  - BLOCKING_CATEGORIES is re-export
 from resolvers_git import (  # noqa: F401
     GIT_CLASS_ORDER,
     GIT_RECORDS_FILENAME,
+    RECHECK_WALK_SECONDS,
     autopkg_repo_argument,
     blocks_after_narrowing,
     claimed_paths,
     git_records_age_note,
     level_is_as_old_as_the_fetch,
     narrow_duplicate_rows,
+    read_git_records,
     reference_clone_candidates,
     refiled_rows,
     repo_row_name,
@@ -165,7 +167,10 @@ PRUNE_SEARCH_DIRS_COMMAND = (
 # checks_apple formats each outdated App Store app as "  OUTDATED <name> <local> < <store>".
 # That prefix is a contract between the two modules, not incidental formatting.
 MAS_OUTDATED_PATTERN = re.compile(r"^\s*OUTDATED (?P<app>.+?) (?P<local>\S+) < (?P<store>\S+)\s*$")
-RESOLUTIONS_SCHEMA = 1
+# 2 since every removal command a row hands over reads submodules, retired git dirs, linked
+# worktrees and munki's catalog first: the app refuses a schema 1 report, whose commands an
+# older build composed, until the daemon writes this build's.
+RESOLUTIONS_SCHEMA = 2
 # The shape of the line `--outcome-json` ends stdout with. The window parses it, so a key added,
 # dropped or retyped is a change on both sides at once; `test_recheck_outcome_json` pins it.
 OUTCOME_SCHEMA = 1
@@ -272,8 +277,27 @@ def attach_app_removals(rows: List[Resolution], config: Dict[str, Any], status_p
     usage = (config.get("autopkg") or {}).get("usage") or {}
     catalog_dir = str(usage.get("munki_catalog_dir", "") or munki_managed.MUNKI_CATALOG_DIR)
     report_path = str(usage.get("munki_report_path", "") or munki_managed.MANAGED_INSTALL_REPORT)
-    munki = app_removal.munki_removals(catalog_dir, report_path)
-    app_removal.attach(rows, munki, os.path.dirname(status_path))
+    unread = recipe_map_munki_unread(config)
+    # With ownership unread, a readable catalog's method would replace the removal withheld for
+    # the unread one, and its note would never say why. The map is light 3's reading; a catalog
+    # that stopped reading since is this build's (`munki_removals_read`), and withholds alike.
+    munki, live_unread = (
+        ({}, "") if unread else app_removal.munki_removals_read(catalog_dir, report_path)
+    )
+    app_removal.attach(rows, munki, os.path.dirname(status_path), unread or live_unread)
+
+
+def recipe_map_munki_unread(config: Dict[str, Any]) -> str:
+    """Why light 3 could not read which packages munki enforces, as the recipe map records it;
+    "" when it could, or with no map configured. A map that does not read, or one written
+    before the field, says unknown: an app no read catalog matched may then be one munki
+    enforces under another name, and its receipt is not touched (`app_removal.attach`)."""
+    map_path = os.path.expanduser(str((config.get("autopkg") or {}).get("recipe_map_path", "")))
+    if not map_path:
+        return ""
+    payload, error = artifacts.load(map_path, RECIPE_MAP_SCHEMA)
+    note = payload.get("munki_unread") if not error else None
+    return note if isinstance(note, str) else munki_managed.UNREAD_CATALOG_NOTE
 
 
 def verify_folder(path: str, status_path: str) -> Tuple[bool, str]:
@@ -513,8 +537,12 @@ def recheck_category(
     only_path: str = "",
     refiled: Optional[Dict[str, Dict[str, Any]]] = None,
     measured: Optional[List[str]] = None,
+    walk_budget: Optional[checks_git.WalkBudget] = None,
 ) -> Tuple[List[Resolution], str, bool]:
     """Re-derive one category from live state.
+
+    `walk_budget` is what every attempt of one reference-clones Re-check may spend walking
+    submodules together; see `recheck_with_evidence`.
 
     `refiled` receives the fresh record of each repo a git-repos re-check filed in another
     class, for `publish_recheck` to record; see `narrow_git_rows_measured`.
@@ -719,7 +747,13 @@ def recheck_category(
     else:
         rows = [
             row
-            for row in build_report(config, status_path)["resolutions"]
+            for row in build_report(
+                config,
+                status_path,
+                live_categories=[category],
+                live_path=only_path,
+                walk_budget=walk_budget,
+            )["resolutions"]
             if row["category"] in scope
         ]
         if category == build_caches.PRECOMMIT_CATEGORY:
@@ -1149,12 +1183,8 @@ def narrow_git_rows_measured(
 
 def git_records_age(support_dir: str) -> str:
     """The note `resolve_git_repos` appends about how old git-repos.json is; "" when unreadable."""
-    try:
-        with open(os.path.join(support_dir, GIT_RECORDS_FILENAME)) as handle:
-            payload = json.load(handle)
-    except (OSError, ValueError):
-        return ""
-    return git_records_age_note(payload) if isinstance(payload, dict) else ""
+    payload = read_git_records(os.path.join(support_dir, GIT_RECORDS_FILENAME))
+    return git_records_age_note(payload) if payload else ""
 
 
 def repo_standing(
@@ -1682,8 +1712,16 @@ def build_report(
     config: Dict[str, Any],
     status_path: str,
     verdicts: Optional[Dict[str, dependencies.Verdict]] = None,
+    live_categories: Sequence[str] = (),
+    live_path: str = "",
+    walk_budget: Optional[checks_git.WalkBudget] = None,
 ) -> Dict[str, Any]:
     """Every resolver runs; a resolver that finds nothing contributes no rows.
+
+    `live_categories` are those a Re-check asked about, whose resolver measures again what it
+    otherwise reads from its light's record: only `reference-clones` has such a measurement.
+    `live_path` narrows that measurement to the one item a Re-check was asked about, and
+    `walk_budget` is what it may spend, shared by every attempt of one Re-check.
 
     Rows come back ordered by how much work they are, cheapest first, because that is the order
     somebody actually wants them: a spare twenty minutes should always be worth something. The
@@ -1710,7 +1748,15 @@ def build_report(
     resolutions.extend(duplicates)
     resolutions.extend(resolve_git_repos(status_path, claimed_paths(duplicates)))
     resolutions.extend(resolve_cli_tools(status_path, config=config))
-    resolutions.extend(resolve_reference_clones(status_path, config))
+    resolutions.extend(
+        resolve_reference_clones(
+            status_path,
+            config,
+            live="reference-clones" in live_categories,
+            live_path=live_path,
+            walk_budget=walk_budget,
+        )
+    )
     resolutions.extend(resolve_autopkg_updates(status_path))
     resolutions.extend(resolve_recipe_checks(status_path))
     resolutions.extend(jetbrains_toolbox.resolve(status_path))
@@ -2034,12 +2080,19 @@ def recheck_with_evidence(
     backing, _, _ = backing_artifact(category, config, status_path)
     watched = [status_path, target] + ([backing] if backing else [])
     note = ""
+    # One submodule walk budget for every attempt: a collision measures again, and two attempts
+    # each given `RECHECK_WALK_SECONDS` would outlast the app's ceiling on the Re-check.
+    walk_budget = (
+        checks_git.WalkBudget(seconds=RECHECK_WALK_SECONDS)
+        if category == "reference-clones"
+        else None
+    )
     for attempt in range(1, RECHECK_ATTEMPTS + 1):
         before = published_generation(*watched)
         refiled: Dict[str, Dict[str, Any]] = {}
         measured: List[str] = []
         rows, note, verified = recheck_category(
-            category, config, status_path, only_path, refiled, measured
+            category, config, status_path, only_path, refiled, measured, walk_budget=walk_budget
         )
         if not verified:
             return observed_result(category, status_path, note)

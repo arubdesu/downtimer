@@ -7,6 +7,7 @@ under a temp directory resolved through its symlinks, so a receipt's paths and t
 
 import json
 import os
+import plistlib
 import shlex
 import subprocess
 import tempfile
@@ -14,12 +15,14 @@ import unittest
 import unittest.mock
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+import app_removal
 import binary_version
 import cli_removal
 import cli_tools
 import dependencies
 import dtcommon
 import dtconfig
+import munki_managed
 import resolution_model
 import resolutions
 
@@ -445,6 +448,68 @@ class CliRemovalTests(unittest.TestCase):
         command, note = self.removal(binary, {"owner": "nvm"})
         self.assertEqual(command, "")
         self.assertIn("nvm", note)
+
+    def test_unknown_munki_ownership_gets_no_command(self) -> None:
+        # The record said munki's catalog was unread and no command was handed over, and the
+        # removal still handed over `rm` and `pkgutil --forget`.
+        binary = self.write("bin/tool")
+        self.install(TOOL_ID, ["bin/tool"], [".", "bin"])
+        command, note = self.removal(binary, {"recipe_note": munki_managed.UNREAD_CATALOG_NOTE})
+        self.assertEqual(command, "")
+        self.assertIn(munki_managed.UNREAD_NOTE_ENDING, note)
+
+    def test_a_receipt_that_also_installed_an_app_removes_nothing(self) -> None:
+        # Removing the tool removed every file its package lists, another app's included.
+        binary = self.write("bin/tool")
+        self.write("Applications/Other.app/Contents/MacOS/other")
+        self.install(
+            TOOL_ID,
+            ["bin/tool", "Applications/Other.app/Contents/MacOS/other"],
+            [".", "bin", "Applications/Other.app"],
+        )
+        command, note = self.removal(binary)
+        self.assertEqual(command, "")
+        self.assertIn(os.path.join(self.root, "Applications/Other.app"), note)
+
+    def test_a_tool_inside_its_own_packages_app_is_not_called_another(self) -> None:
+        tool = self.write("Applications/Tool.app/Contents/bin/tool")
+        self.install(
+            TOOL_ID,
+            ["Applications/Tool.app/Contents/bin/tool"],
+            [".", "Applications/Tool.app"],
+        )
+        link = self.link("bin/tool", tool)
+        command, note = self.removal(link)
+        self.assertEqual(command, "")
+        self.assertNotIn("also installed", note)
+        self.assertIn("part of", note)
+
+    def test_a_receipt_listing_a_job_another_app_names_keeps_every_file(self) -> None:
+        # The bundle guard saw no bundle, and the tool's command removed the other app's job.
+        binary = self.write("bin/tool")
+        daemons = os.path.join(self.root, "LaunchDaemons")
+        os.makedirs(daemons)
+        with open(os.path.join(daemons, "com.example.helper.plist"), "wb") as handle:
+            plistlib.dump(
+                {
+                    "Label": "com.example.helper",
+                    "Program": os.path.join(self.root, "PrivilegedHelperTools/helper"),
+                    "AssociatedBundleIdentifiers": ["com.example.Other"],
+                },
+                handle,
+            )
+        self.write("PrivilegedHelperTools/helper")
+        self.install(
+            TOOL_ID,
+            ["bin/tool", "LaunchDaemons/com.example.helper.plist", "PrivilegedHelperTools/helper"],
+            [".", "bin"],
+        )
+        with unittest.mock.patch.object(
+            app_removal, "LAUNCHD_DIRECTORIES", (os.path.join(self.root, "none"), daemons)
+        ):
+            command, note = self.removal(binary)
+        self.assertEqual(command, "")
+        self.assertIn("com.example.Other", note)
 
     # -- a package manager's tree ----------------------------------------------------------
 

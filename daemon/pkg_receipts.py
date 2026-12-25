@@ -216,7 +216,10 @@ CURRENCY_QUIET = (cli_tools.CURRENCY_CURRENT, CURRENCY_NOT_COMPARED)
 PKGUTIL = "/usr/sbin/pkgutil"
 PKGUTIL_TIMEOUT = 30
 RECORDS_NAME = "pkg-receipts.json"
-RECORDS_SCHEMA = 1
+# 2 since an unread munki reading withholds every command (`withhold_unread_munki`): a schema 1
+# artifact, written before, may hold `pkgutil --forget` for a package munki enforces, and is
+# refused until the next light run writes one.
+RECORDS_SCHEMA = 2
 
 
 class Receipt(TypedDict):
@@ -437,6 +440,13 @@ def survey(
             record["disposition"] = DISPOSITION_OWN
             record["note"] = "{} no longer on disk; it is downtimer's own receipt".format(gone)
             continue
+        if gone and not managed["receipt_ids_read"]:
+            # No `--forget` will be handed over, so the removal planner is not run for it.
+            record["disposition"] = DISPOSITION_ORPHANED
+            record["note"] = "{} no longer on disk; {}".format(
+                gone, munki_managed.unread_note(managed)
+            )
+            continue
         if gone:
             record["disposition"] = DISPOSITION_ORPHANED
             record["command"], left = orphan_command(receipt, listed or [], runner)
@@ -465,7 +475,32 @@ def survey(
     claims, mdm_unread = mdm_claimed_files(receipts, runner) if behind else ({}, [])
     for record in compared:
         settle(record, managed, override_stems, claims, runner, mdm_unread, index, repo_root)
+    if not managed["receipt_ids_read"]:
+        for record in records:
+            withhold_unread_munki(record, munki_managed.unread_note(managed))
     return records
+
+
+# Said on a package whose command was withheld because munki's catalog was not read in full;
+# `munki_managed.unread_note` says instead when munki's report itself did not read.
+MUNKI_UNREAD_NOTE = munki_managed.UNREAD_CATALOG_NOTE
+
+
+def withhold_unread_munki(record: ReceiptRecord, unread: str) -> None:
+    """No command for a package munki may enforce, when which ones it does was not read.
+
+    Every package nothing else claimed is possibly munki's then, because the catalog that
+    would rule it out is the one that did not read, and an update or `--forget` handed over for
+    one munki enforces is exactly what the exemption exists to prevent. The record keeps its
+    disposition and comparison, so the row still says what was measured.
+    """
+    if not record["command"]:
+        return
+    record["command"] = ""
+    record["blocks"] = False
+    note = record["note"]
+    if unread not in note:
+        record["note"] = "{}; {}".format(note, unread) if note else unread
 
 
 def munki_family_item(package_id: str, managed: munki_managed.ManagedIndex) -> Tuple[str, int]:
@@ -503,14 +538,22 @@ def payload_files(package_id: str, location: str, runner: cli_tools.Runner) -> O
     if code != 0:
         return None
     # A list comprehension anchoring each listed line at the install location, the real
-    # directories dropped.
+    # directories dropped. Each line as listed, never stripped: a path may start or end with a
+    # space, and ` Sidekick.app` stripped is another, absent, bundle.
     return [
         path
-        for line in stdout.splitlines()
-        if line.strip()
-        for path in [os.path.normpath(os.path.join(location, line.strip()))]
+        for line in listed_lines(stdout)
+        if line
+        for path in [os.path.normpath(os.path.join(location, line))]
         if not listed_directory(path)
     ]
+
+
+def listed_lines(stdout: str) -> List[str]:
+    """`pkgutil --files` output, one listed path per line: split at `\\n` alone, since
+    `splitlines` also splits at `\\r`, U+2028 and the other separators a file name may hold, and
+    `Side<U+2028>kick.app` read as two absent paths."""
+    return stdout.split("\n")
 
 
 def listed_directory(path: str) -> bool:
@@ -532,14 +575,16 @@ def orphan_command(
     still on disk, the command is `app_removal.orphan_removal`'s: each listed launchd job booted
     out, its plist and helper removed, the other listed files no other receipt lists removed,
     emptied directories, then `--forget` last, all joined by `&&`.
+
+    Every orphan goes through it, nothing left on disk included, because `listed` is files
+    only (`payload_files` drops directories that exist): a framework or plug-in the receipt
+    installed can stand as a directory whose listed files are gone, and only the directory list
+    `orphan_removal` reads shows it. `--forget` then would leave that bundle with no record of
+    what installed it. `listed` is kept for the caller's signature and read by nothing here.
     """
+    del listed
     package_id = receipt["package_id"]
-    # A generator: whether a listed path outside an app bundle is still on disk. The app is
-    # gone by the time this is asked, so its files are not; one put back is not this command's.
-    if not any(os.path.lexists(path) for path in listed if not primary_app(path)):
-        return shell_command("sudo pkgutil --forget", shell_argument(package_id)), ""
-    # Imported here: app_removal reaches this module through cli_removal, and only an orphan
-    # with files left needs it.
+    # Imported here: app_removal reaches this module through cli_removal.
     import app_removal
     import cli_removal
 
@@ -628,9 +673,9 @@ def installed_files(
     # directories dropped, since a directory's mtime moves whenever anything lands beside it.
     return [
         path
-        for line in stdout.splitlines()
-        if line.strip()
-        for path in [os.path.join(location, line.strip())]
+        for line in listed_lines(stdout)
+        if line
+        for path in [os.path.join(location, line)]
         if not os.path.islink(path) and os.path.isfile(path)
     ]
 
@@ -1083,7 +1128,7 @@ def settle(
         )
         return
     if not managed["receipt_ids_read"]:
-        record["note"] = "munki's catalog was not read, so whether munki enforces it is unknown"
+        record["note"] = munki_managed.unread_note(managed)
         return
     if record["match"] == MATCH_NAME or not record["command"]:
         return
@@ -1219,6 +1264,15 @@ def resolve(status_path: str, records: Optional[List[Dict[str, Any]]] = None) ->
     """
     if records is None:
         records = artifacts.rows(records_path(status_path), RECORDS_SCHEMA, "packages")
+    # A list comprehension: a record whose note says munki's reading withheld its command hands
+    # none over, whatever it carries. The light clears it (`withhold_unread_munki`); this holds
+    # for a Re-check's reading and any record that kept one.
+    records = [
+        dict(record, command="")
+        if munki_managed.withheld_for_munki(str(record.get("note", "")))
+        else record
+        for record in records
+    ]
     compared = sorted(
         (record for record in records if record.get("disposition") == DISPOSITION_COMPARED),
         key=by_id,
