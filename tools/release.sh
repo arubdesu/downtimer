@@ -39,7 +39,7 @@ Settings, from the environment:
   UPDATE_PUBLIC_KEY  optional; must match UPDATE_KEY_FILE's public half when set
   RELEASE_BUCKET     R2 bucket (default: downtimer-uwotm8s, the nightly channel)
   RELEASE_DOMAIN     the bucket's custom domain (default: upd8s.downtimer.jp.net)
-  WRANGLER           wrangler executable (default: 7bridge's, by absolute path)
+  WRANGLER           the wrangler executable (unset: a path on the maintainer's Mac)
   PYTHON             interpreter for release_feed.py (default: /usr/local/bin/managed_python3)
   ALLOW_DIRTY        1 to release from a tree with uncommitted changes (marked -mod)
 USAGE
@@ -104,8 +104,9 @@ RELEASE_BUCKET="${RELEASE_BUCKET:-downtimer-uwotm8s}"
 RELEASE_DOMAIN="${RELEASE_DOMAIN:-upd8s.downtimer.jp.net}"
 FEED_NAME="index.xml"
 FEED_URL="https://${RELEASE_DOMAIN}/${FEED_NAME}"
-# 7bridge's wrangler by absolute path: nothing is installed for this, and a wrangler found on PATH
-# could be any version. Run from build/release, inside this repo, which has no wrangler config.
+# WRANGLER, the wrangler executable (unset: a path on the maintainer's Mac): nothing is installed,
+# and a wrangler found on PATH could be any version. Run from build/release, inside this repo, which
+# has no wrangler config.
 WRANGLER="${WRANGLER:-${HOME}/Documents/GitHub/7bridge/web/node_modules/.bin/wrangler}"
 PYTHON="${PYTHON:-/usr/local/bin/managed_python3}"
 SIGNING_IDENTITY="${SIGNING_IDENTITY:-}"

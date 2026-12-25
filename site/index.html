@@ -24,7 +24,7 @@
 <p><a class="button" href="https://upd8s.downtimer.jp.net/Downtimer.dmg">Download Downtimer.dmg</a></p>
 <ul class="facts">
 <li>Requires a Mac with Apple silicon and macOS 13 or later.</li>
-<li>Nightly channel: each download is the newest nightly build, signed and notarized.</li>
+<li>Nightly channel: the download is the newest disk image published on the nightly channel, signed with Allister Banks's Developer ID and notarized by Apple.</li>
 <li>Updates arrive inside the app (see <a href="#updates">Updates</a>).</li>
 </ul>
 </section>
@@ -44,7 +44,7 @@
 <li>It never installs, updates or removes software on your Mac, and never runs a command it suggests.</li>
 <li>It never fails a light for something you can't be expected to act on. It does suggest many optional things.</li>
 <li>It never suggests updating or removing software that an organization manages with Munki.</li>
-<li>It never updates itself without your action: a new build waits for <em>Restart to Update</em>, and you can turn updates off.</li>
+<li>It never updates itself without your action: a new build waits for <em>Restart to Update</em> unless you set <code>UpdateAutoRestart</code>, and you can turn updates off.</li>
 </ul>
 </section>
 <section id="before-you-install" aria-labelledby="before-heading">
@@ -53,7 +53,11 @@
 </section>
 <section id="updates" aria-labelledby="updates-heading">
 <h2 id="updates-heading">Updates</h2>
-<p>For now/until we hit 1.0, updates come from the nightly, or unstable, channel. After launch, and then every 24 hours, Downtimer reads the feed it is set to, downloads a newer build beside itself, and checks its signature and notarization. A <em>Restart to Update</em> button then appears in the Resolutions window, and nothing changes until you click it. If the new build does not pass health checks, the previous one is put back. The updater is experimental, and one <code>defaults write</code> turns it off, as <a href="getting-started.html#how-updates-arrive">How updates arrive</a> shows.</p>
+<p>For now/until we hit 1.0, updates come from the nightly, or unstable, channel. After launch, and then every 24 hours, Downtimer reads the feed it is set to, downloads a newer build beside itself, and checks that it carries the release signature and was signed by the same developer and notarized by Apple. A <em>Restart to Update</em> button then appears in the Resolutions window, and nothing changes until you click it, unless you set <code>UpdateAutoRestart</code>. The updater is designed to put the previous build back if the new one does not pass its health checks, but that rollback has not yet been tested on a clean Mac. The updater is experimental, and one <code>defaults write</code> turns it off, as <a href="getting-started.html#how-updates-arrive">How updates arrive</a> shows.</p>
+</section>
+<section id="privacy" aria-labelledby="privacy-heading">
+<h2 id="privacy-heading">What it reads, stores and sends</h2>
+<p>Downtimer's own code sends no file and no check result anywhere: no analytics, no telemetry, no crash reports and no account. The AutoPkg recipes a check runs are the exception, because a processor from a third-party recipe can make requests of its own. It also runs command-line tools to read their versions, and what such a tool reads or sends is the tool's. Each request that compares versions names only what it asks about, such as your App Store apps' IDs, except that Slack's update feed is asked with this Mac's Darwin version, and a request that needs a credential you set up carries it: your git remotes, your Node.js mirror and AutoPkg's requests to GitHub. Its one request to its developer's server is the daily update check, which downloads the feed from <code>upd8s.downtimer.jp.net</code> and carries your IP address, your preferred languages, and the default user agent macOS sends for the app, which names its build, the CFNetwork version and the Darwin version, as any app's download does. To compare versions it downloads public data: App Store IDs go to <code>itunes.apple.com</code>, and it reads macOS feeds from SOFA, apps' own update feeds, Homebrew's cask list and, with the Git light on, GitHub's answer about each fork. With the Git light on, it also asks your git remotes with your own credentials, and a credential helper or askpass program a repository's own settings name runs if its remote asks to log in, and can make requests of its own. AutoPkg's checks download installers into a private cache that can reach several gigabytes. What it learns stays on your Mac, mainly in <code>~/Library/Application Support/Downtimer</code> and <code>~/Library/Logs/Downtimer</code>. The updater keeps a folder beside the app, which can hold two more copies of the app: the update waiting for a restart and the previous version kept for a rollback. <a href="getting-started.html#what-downtimer-reads-stores-and-sends">What Downtimer reads, stores and sends</a> lists the hosts it asks, what each request contains, and how to remove what it stored.</p>
 </section>
 <section id="source" aria-labelledby="source-heading">
 <h2 id="source-heading">Source code</h2>
@@ -61,7 +65,7 @@
 </section>
 </main>
 <footer>
-<p>Downtimer is released under the MIT license. This page loads nothing from anywhere else and has no scripts or trackers.</p>
+<p>Downtimer is released under the MIT license. This page loads nothing from anywhere else and has no scripts or trackers. To report a security problem, see the <a href="https://github.com/arubdesu/downtimer/blob/main/SECURITY.md">security policy</a>.</p>
 </footer>
 </body>
 </html>

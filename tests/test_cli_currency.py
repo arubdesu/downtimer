@@ -1164,7 +1164,9 @@ class ExaminedIsNotTheSameAsEmpty(unittest.TestCase):
             with self.subTest(members=members):
                 self.write("git-repos.json", "repos", members)
                 self.assertNotIn("git-repos", resolutions.checked_categories({}, self.status))
-                self.assertIn("not an object", resolutions.unreadable_document(path, schema, "repos"))
+                self.assertIn(
+                    "not an object", resolutions.unreadable_document(path, schema, "repos")
+                )
         self.write("git-repos.json", "repos", [])
         self.assertEqual(resolutions.unreadable_document(path, schema, "repos"), "")
 

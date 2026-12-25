@@ -1,0 +1,35 @@
+# Changelog
+
+Every release of Downtimer that is published to its update feed is listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A nightly build has the version it was built from and a build number that is the UTC date and time of the build, such as `0.1.0 (20261224.0757)`. Each release adds its changes here before `tools/release.sh` runs, as [docs/releasing.md](docs/releasing.md) says.
+
+## [Unreleased]
+
+### Added
+
+- Versioned release URLs: from the next release, each build's zip and disk image live under `releases/<version>/<build>/` on the update host, and `releases/latest.json` names the newest. 0.1.0 is published at the bucket's root and stays there. A redirect for `releases/latest/` is built and tested, and is not served yet.
+- `SECURITY.md`, with private reporting through GitHub, and `/.well-known/security.txt` on the site.
+- *What Downtimer reads, stores and sends* in the getting-started guide, summarized on the splash page: each host the app asks, what each request contains, what stays on the Mac, and the size of the private AutoPkg cache with how to clear it.
+- This changelog.
+
+### Changed
+
+- The splash page links the public source, and its footer links the security policy. The site and the guide say that the updater's rollback is designed but not yet tested on a clean Mac, and name `UpdateAutoRestart` and who signs each build.
+- The release documents and `tools/release.sh --help` name the wrangler executable through an exported `WRANGLER`, which falls back to a path on the maintainer's Mac when unset.
+- The release documents pass the build number to one run as `BUILD_VERSION`, so the changelog and the build agree.
+- The Documents permission prompt names what the Git square reads there: repository metadata, git comparing each working tree with its last commit, each chosen repository's `.pre-commit-config.yaml` and the programs its hooks run, the pin audits' `.pre-commit-config.yaml` and `.terraform.lock.hcl` files, and the changes of reflog-only commits and of the newer commits on the remote. It said it did not read the contents of your files.
+- The site's light-scheme link color is darker, so links on the note and code backgrounds reach 7:1 contrast.
+- Fixes from the first full review of the code, in the updater, in how reports are published, and in the removal commands the Resolutions window hands over.
+
+## [0.1.0] - 2026-12-24
+
+### Added
+
+- The first public nightly build, `0.1.0 (20261224.0757)`, as a notarized disk image and zip on `https://upd8s.downtimer.jp.net`.
+- Three lights in the menu bar, for Apple's software, git repositories (off until turned on) and third-party software, each failing only for something with a known resolution.
+- The Resolutions window, which hands over the command that closes each gap and never runs it, with re-check, snoozes and the Side Quests window.
+- Settings, the Setup tab for the five tools the checks use, and the Help book.
+- The experimental self-updater, reading the nightly feed at `https://upd8s.downtimer.jp.net/index.xml`.
+- The splash page at `https://downtimer.jp.net`, from `site/`, published the same day, with the download, the getting-started guide rendered on the site, and a disclosure of how the app was made.
+
+[Unreleased]: https://github.com/arubdesu/downtimer/commits/main
+[0.1.0]: https://upd8s.downtimer.jp.net/Downtimer-0.1.0-20261224.0757.dmg
