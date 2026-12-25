@@ -44,7 +44,10 @@ python3 tools/instrumentation_map.py --write
 
 ## Sending a change
 
+A security problem is not sent as a change or an issue: report it privately, as [SECURITY.md](SECURITY.md) describes.
+
 - Update the document that owns what you changed. AGENTS.md's *Comments and documentation* has the table of which document owns what, and nothing is written twice.
+- Add a line under *Unreleased* in [CHANGELOG.md](CHANGELOG.md) for a change a person using the app would notice.
 - Run `./run-tests.sh` and include its counts: `Ran N tests` for each interpreter and `Executed N tests` for Swift. The counts date the tree a reviewer is reading.
 
 ### Sending a change for review

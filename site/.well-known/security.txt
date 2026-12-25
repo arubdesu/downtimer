@@ -1,0 +1,5 @@
+Contact: https://github.com/arubdesu/downtimer/security/advisories/new
+Expires: 2027-12-25T00:00:00Z
+Policy: https://github.com/arubdesu/downtimer/blob/main/SECURITY.md
+Preferred-Languages: en
+Canonical: https://downtimer.jp.net/.well-known/security.txt

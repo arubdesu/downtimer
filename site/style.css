@@ -5,7 +5,7 @@
   --background: #ffffff;
   --text: #1d1d1f;
   --muted: #4a4a4f;
-  --accent: #1f5f7a;
+  --accent: #1a5670;
   --button-text: #ffffff;
   --rule: #d2d2d7;
   --code-background: #f2f2f4;
@@ -73,3 +73,6 @@ table { border-collapse: collapse; }
 th, td { border: 1px solid var(--rule); padding: 0.3rem 0.6rem; text-align: left; vertical-align: top; }
 footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9rem; }
 .document header nav { font-weight: 600; }
+/* The guide's tables hold long paths and URLs: let them break anywhere, so a 390 px screen does not
+   scroll sideways. A <pre> block still scrolls on its own. */
+.document p, .document li, .document td, .document th, .document code { overflow-wrap: anywhere; }

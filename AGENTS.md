@@ -95,6 +95,8 @@ Each document owns one thing and duplicates nothing:
 | File | Owns |
 | --- | --- |
 | `README.md` | control flow and the reasoning behind what the code does now |
+| `SECURITY.md` | how to report a security problem privately, what is in scope, what happens next, the supported versions, and what a compromised release key means |
+| `CHANGELOG.md` | what changed in each release, in Keep a Changelog's form. Each release moves *Unreleased* to its version before `tools/release.sh` runs |
 | `CONTRIBUTING.md` | orientation for a human contributor: what the app is for, how the two halves fit, setting up, running the gate, and sending a change. The rules stay here |
 | `docs/help/*.md` | the Help book's own pages, written for a person using the app who may never have heard of autopkg or git: the front page and *The three lights*. `tools/help_book.py` renders them with the walkthroughs and `work-mac.md`, so a fact about the code belongs in the README and the page says only what a user sees |
 | `docs/decisions.md` | durable judgment calls and their obstacles. Numbered by position — reorder with `tools/renumber_decisions.py`, never by hand |

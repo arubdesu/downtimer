@@ -6,42 +6,83 @@ A release here means a signed, notarized package from a public repository, which
 
 ## Where it stands
 
-Status as of 2026-11-24:
+Status as of 2026-12-25:
 
 | Area | State |
 | --- | --- |
-| The three lights, the Resolutions window, Settings, re-check | built; 2208 Python tests under managed_python3 and 616 Swift tests pass, with ruff, ty, `mypy --strict` and the docs audit |
-| Open items in `design-blockage-and-todos.md` | 34 numbered items; each one's **Status** line says whether it is open, built with edges left, or waiting on a condition |
-| Signing and notarizing | `build.sh` signs with `SIGNING_IDENTITY`, `notarize.sh` submits and staples a package, and `tools/release.sh` notarizes and staples the app, its zip and its disk image and publishes them to the nightly feed. It has run only as `--dry-run`. No notarized build has been verified on a computer that never had a development build |
+| The three lights, the Resolutions window, Settings, re-check | built. 2879 Python tests under managed_python3 and 858 Swift tests pass, with ruff, ty, `mypy --strict`, the docs audit and the latest redirect's `node --test` |
+| Open items in `design-blockage-and-todos.md` | 62 numbered items. Each one's **Status** line says whether it is open, built with edges left, or waiting on a condition |
+| Signing, notarizing and publishing | `tools/release.sh` has run for real. It published 0.1.0, build `20261224.0757`, on 2026-12-24: a notarized and stapled app, its zip and its disk image, with the nightly feed at `https://upd8s.downtimer.jp.net/index.xml` naming it, and `Downtimer.dmg` linked from the splash page. Gatekeeper and `stapler validate` accept the published disk image. Later releases go under `releases/<version>/<build>/` with the pointer `releases/latest.json`. No signed build has been installed on a Mac that never had a development build, which is blocker 1 |
 | De-identification | done: the tree was scrubbed on 2026-12-24, and the repository was recreated with one commit and made public, so no earlier history exists on GitHub |
-| License | MIT, in `LICENSE`, and copied into the bundle by `build.sh`, with Thrift's Apache-2.0 LICENSE and NOTICE from `third-party/thrift/` in `Contents/Resources/third-party/thrift/` (done 2026-12-24) |
-| Setup for someone new | [getting-started.md](getting-started.md) covers one person on one personal Mac: the five tools, the disk image, the prompts and the first run. `docs/deployment.md` covers a managed deployment |
+| License | MIT, in `LICENSE`, and copied into the bundle by `build.sh`, with Thrift's Apache-2.0 LICENSE and NOTICE from `third-party/thrift/` in `Contents/Resources/third-party/thrift/` |
+| Security, privacy and changes | [SECURITY.md](../SECURITY.md) has private reporting through GitHub and the supported version (the newest nightly), and `site/.well-known/security.txt` names it, which the site serves only from its next deploy: today that URL answers with the home page. [getting-started.md](getting-started.md)'s *What Downtimer reads, stores and sends* names the hosts it asks and what stays on the Mac, and the splash page summarizes it. [CHANGELOG.md](../CHANGELOG.md) lists each release. Private vulnerability reporting is off in the repository's settings, which is blocker 2 |
+| Setup for someone new | [getting-started.md](getting-started.md) covers one person on one personal Mac: the five tools, the disk image, the prompts, the first run, updates and privacy. `docs/deployment.md` covers a managed deployment |
 
 ## Before release
 
-These are blockers. Each one, left undone, either exposes something that should not be public or leaves a new user with a failing light and no way to make sense of it.
+Two blockers are left. Left undone, the first leaves a new user with an install path, an update and a rollback that nobody has watched work on a Mac like theirs, and the second leaves the security contact the site publishes pointing at a form that does not exist.
 
-### 1. Produce and verify one notarized release
+### 1. Install a signed release on a clean Mac, and force a rollback against a test feed
 
-Run `tools/release.sh` signed, which notarizes and staples the app and its disk image, or build with `SIGNING_IDENTITY`, run `munkipkg packaging` and notarize the package with `notarize.sh`; then install on a clean macOS VM that never had a development build. Verify with `docs/deployment.md` step 4. This is the only test of Gatekeeper's answer, the PPPC requirements and agent registration on a first install, because every computer that has run a development build has stale Login Items and TCC records that hide first-install failures.
+Install the published `Downtimer.dmg` on clean macOS VMs that never had a development build, one on macOS 13 and one on the newest macOS, following [getting-started.md](getting-started.md) from the start. Every computer that has run a development build has stale Login Items and TCC records that hide first-install failures, so this is the only test of:
 
-### 2. A setup path for someone who is not a Mac admin
+- Gatekeeper's answer to the disk image and the app
+- the consent prompts, and whether `/usr/bin/git --version` from the Apple agent raises the Command Line Tools dialog. Watch for that before the guide's step 5 installs the Command Line Tools, because once they are installed the dialog cannot appear: install Downtimer after the first four tools, let an Apple check run (*Run all checks*), and only then run `xcode-select --install`
+- agent registration on a first install
+- an update and *Restart to Update*
+- a forced rollback
 
-The lights need five tools, and a personal Mac usually has one of them. A missing tool fails its light closed, as rule 1 requires. The app side of a first run is built: a fresh install draws two squares and a setup triangle rather than three failing squares, the Git light is opt-in, and Settings opens on a Setup tab that says what each missing tool would unlock (decision *A setup state may take a shape other than a square*). The daemon's half, each light answering with less when a tool is missing rather than failing outright, is T1's degraded checks.
+**The update and the rollback use a test feed, never the public one.** A broken build in `https://upd8s.downtimer.jp.net/index.xml` would be staged by every installed copy, and a copy with `UpdateAutoRestart` on would take the rollback path nobody has proven. So the public feed, the `releases/` archives and `Downtimer.dmg` stay untouched, and on each VM only:
 
-| Tool | Needed by | Without it |
+Everything that needs the release key or the checkout is done on the signing Mac. The key never leaves it, and the VM gets only zips and feed files.
+
+1. On the signing Mac, make two signed, notarized builds newer than the installed one, each with its own build number, the broken one's higher, so it is the newer item. Make sure no `BUILD_VERSION` is exported in that shell, because one exported value would give both the same number and the broken item would replace the healthy one in the feed. Each run needs the same signing settings as a release in [docs/releasing.md](releasing.md), with the same release key and `WRANGLER` exported, or it stops before building: exit 4 for a missing signing setting, exit 5 for no `wrangler`. No upload is made, because each run ends at its first upload prompt. Give each run its own stamp, taken when it starts: `BUILD_VERSION="$(date -u +%Y%m%d.%H%M)" SIGNING_IDENTITY="Developer ID Application: Allister Banks (4H5SXJ6NRT)" NOTARY_PROFILE=downtimer UPDATE_KEY_FILE=~/Documents/downtimer-release/ed25519-seed tools/release.sh` for the healthy build. Then make a build that fails its health check, for example with a daemon module that raises on import, so the interpreter probe fails, and run `ALLOW_DIRTY=1 BUILD_VERSION="$(date -u +%Y%m%d.%H%M)" SIGNING_IDENTITY="Developer ID Application: Allister Banks (4H5SXJ6NRT)" NOTARY_PROFILE=downtimer UPDATE_KEY_FILE=~/Documents/downtimer-release/ed25519-seed tools/release.sh` at least a minute after the first started, so its stamp is higher. Answer each run's first upload prompt with end of input (Ctrl-D): it stops with exit 27, uploads nothing, and leaves the stapled zip in `build/release`. Copy each zip out before the next run, which empties that folder, and undo the daemon edit as soon as the broken build is made.
+2. Still on the signing Mac, make two feeds with the loopback URL the VM will serve them from, each in its own folder, in a new folder outside the checkout. `release_feed.py` writes into the folder `--feed` names and does not create it. `healthy/index.xml` names the healthy zip only. `broken/index.xml` names both, so it is made from a copy of the first:
+
+```
+WORK="$(mktemp -d)"
+```
+
+```
+mkdir -p "$WORK/healthy" "$WORK/broken"
+```
+
+```
+/usr/local/bin/managed_python3 tools/release_feed.py --key <release key> --archive <healthy zip> --url http://127.0.0.1:8765/<healthy zip name> --feed "$WORK/healthy/index.xml"
+```
+
+```
+cp "$WORK/healthy/index.xml" "$WORK/broken/index.xml"
+```
+
+```
+/usr/local/bin/managed_python3 tools/release_feed.py --key <release key> --archive <broken zip> --url http://127.0.0.1:8765/<broken zip name> --feed "$WORK/broken/index.xml"
+```
+
+3. Copy both zips and the two feed folders to the VM, and nothing else. On the VM, put both zips and `healthy/index.xml` in one folder and serve it with `/usr/local/bin/managed_python3 -m http.server 8765 --bind 127.0.0.1 --directory <folder>`. Not `/usr/bin/python3`: on a Mac without the Command Line Tools it is a stub that raises their install dialog, which is one of the things this test watches for. The updater accepts plain `http` only from the loopback addresses, so nothing outside the VM can serve it.
+4. Point that copy at it with `defaults write com.github.arubdesu.downtimer UpdateFeedURL http://127.0.0.1:8765/index.xml`. The updater reads the feed a minute after launch and then every 24 hours, so restart the menu bar app after every change to the setting or the feed: `launchctl kickstart -k "gui/$UID/com.github.arubdesu.downtimer.app"`. Watch the healthy build stage, choose *Restart to Update*, and check that it runs.
+5. Replace the served `index.xml` with `broken/index.xml`, restart the menu bar app again, and choose *Restart to Update*. Watch the previous build come back, and the broken build land in `refused.json` in `.Downtimer-update.noindex`.
+6. `defaults delete com.github.arubdesu.downtimer UpdateFeedURL` returns the copy to the feed it sealed.
+
+Record the results in decisions *An update swaps beside the app under all three run locks, and keeps one previous version* and *A failed update is rolled back by the previous version's own executable*, which list what is not yet measured, App Management's answer to the rename among them. Until the rollback passes, the site and the guide say the rollback is designed but not yet tested on a clean Mac.
+
+### 2. Turn on private vulnerability reporting, before the site is deployed again
+
+`SECURITY.md` and `site/.well-known/security.txt` name GitHub's private vulnerability reporting form as the contact, and on 2026-12-25 the repository had it off, so the form does not exist. The owner turns it on under *Settings > Code security > Private vulnerability reporting* on `arubdesu/downtimer`, then checks that *Security > Report a vulnerability* is there, before the next deploy publishes `security.txt`. Until then `SECURITY.md` tells a reporter to ask for a private contact in an issue that names nothing. An email `Contact` line beside the form is the operator's choice, and none is given yet.
+
+### What is no longer a blocker
+
+**A setup path for someone who is not a Mac admin.** The lights need five tools, and a personal Mac usually has one of them. A missing tool no longer fails its light on a fresh install: by decision *A missing tool degrades a light on a fresh install and fails it on an existing one*, the Apple light and the third-party light run everything that does not need the missing tool, pass *as far as checked*, and name what they did not check. A Mac that already ran Downtimer fails the light under `dependencies` instead, because there the missing tool is a regression.
+
+| Tool | Needed by | Without it, on a fresh install |
 | --- | --- | --- |
-| git from the Command Line Tools | git light | the git light fails under `dependencies` |
-| MacAdmins Python (`managed_python3`) | every light: it runs the daemon | nothing runs |
-| osquery (`osqueryi`) | Apple light; the disuse check of light 3 | the Apple light fails; light 3 reports without disuse |
-| the macadmins osquery extension | Apple light | the Apple light fails |
-| AutoPkg | third-party light | the third-party light fails under `dependencies` |
+| MacAdmins Python (`managed_python3`) | every light: it runs the daemon | nothing runs, and the menu bar shows the setup triangle |
+| osquery (`osqueryi`) | Apple light; the disuse check of light 3 | the Apple light skips SOFA and says so, and light 3 reports without disuse |
+| the macadmins osquery extension | Apple light | the Apple light skips SOFA and says so |
+| AutoPkg | third-party light | light 3 runs no recipe, asks each app's own feed, and says what it did not check |
+| git from the Command Line Tools | git light, which is off until turned on | the git light fails under `dependencies` |
 
-Three things make that manageable without changing the rules:
-
-- **A getting-started document. Written 2026-12-24:** [getting-started.md](getting-started.md), for one person on one Apple silicon Mac on macOS 13 or later. It covers what the app does, the five tools in order with their official links and the command that confirms each, installing the disk image into `~/Applications`, the consent prompts, what the first run shows and how updates arrive. Left: follow it on a Mac that has none of the tools, which is item 2's clean install. `deployment.md` stays the document for managed fleets.
-- **A first-run state for a missing tool. Built on the app side.** The app probes the tools itself at launch and on every refresh, at the paths `dependencies.DEPENDENCIES` names, because with `managed_python3` missing no daemon runs. While one is missing the middle position is a triangle, a △ menu row names each missing tool and what adding it unlocks and opens Settings → Setup, and each light's submenu has a dimmed hint for its own. Left: the daemon's degraded checks (T1), and a measured count in each hint once those checks can state one.
-- **A way to turn a light off. Built for the Git light.** `GitLightEnabled` is off by default; off, the Git light draws no square and runs no check, so it makes no claim, which keeps rule 2. Turning it on is under Settings → Setup → *Advanced*, with the list of folders it walks. Left: whether light 3 can be turned off the same way for a person who does not use AutoPkg, which the degraded checks may make unnecessary, and how both relate to the essentials settings (T2).
+The rest of the setup path is built: [getting-started.md](getting-started.md) for one person on one Apple silicon Mac, the setup triangle and the Setup tab with each missing tool and what it unlocks, the setup bar, and the Git light off by default (`GitLightEnabled`). Left: following the guide on a Mac with none of the tools, which is blocker 1's clean install, and whether light 3 can be turned off for a person who does not use AutoPkg (T2).
 
 ## Near-term, before or beside release
 

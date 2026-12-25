@@ -7,6 +7,7 @@ and local references, every rendered page is regenerated from its source, and th
 fingerprint is shown to ignore site/ so that editing the page never marks an installed build stale.
 """
 
+import datetime
 import html.parser
 import os
 import re
@@ -15,7 +16,15 @@ import sys
 import tempfile
 import unittest
 from typing import Dict, List, Optional, Set, Tuple
+from urllib.parse import urlsplit
 
+import cask_hints
+import checks_apple
+import dtconfig
+import github_forks
+import jetbrains_toolbox
+import recipe_index
+import self_updaters
 import test_release_script
 
 sys.path.insert(
@@ -27,6 +36,8 @@ import source_fingerprint  # noqa: E402  pylint: disable=wrong-import-position
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE = os.path.join(REPO_ROOT, "site")
 DOWNLOAD_URL = "https://upd8s.downtimer.jp.net/Downtimer.dmg"
+# The site's own host, which an absolute-URL rule in `_headers` names.
+SITE_HOST = "downtimer.jp.net"
 POLICY = "default-src 'self'; img-src 'self'; style-src 'self'"
 # Attributes whose value is a URL the browser loads or navigates to.
 URL_ATTRIBUTES = ("href", "src", "srcset", "action", "poster", "data", "formaction")
@@ -83,8 +94,19 @@ class TheDownloadIsWhatTheReleaseUploads(test_release_script.ReleaseFixture):
         self.assertEqual(buttons, newest)
 
 
-# The page's only other links: the public source and its author. Links, never loads.
-SOURCE_LINKS = {"https://github.com/arubdesu/downtimer", "https://github.com/arubdesu"}
+# The security policy, which the splash page's footer and security.txt both name.
+SECURITY_POLICY = "https://github.com/arubdesu/downtimer/blob/main/SECURITY.md"
+# The page's only other links: the public source, its author and its security policy. Links,
+# never loads.
+SOURCE_LINKS = {
+    "https://github.com/arubdesu/downtimer",
+    "https://github.com/arubdesu",
+    SECURITY_POLICY,
+}
+SECURITY_TXT = os.path.join(SITE, ".well-known", "security.txt")
+GETTING_STARTED = os.path.join(REPO_ROOT, "docs", "getting-started.md")
+PRIVACY_HEADING = "## What Downtimer reads, stores and sends"
+PRIVACY_ANCHOR = "getting-started.html#what-downtimer-reads-stores-and-sends"
 
 
 class ThePagesLoadNothingFromElsewhere(unittest.TestCase):
@@ -160,10 +182,34 @@ class TheSplashPageSaysItWasWrittenByAI(unittest.TestCase):
         with open(os.path.join(SITE, "index.html")) as handle:
             found = re.search(r'<aside class="disclosure".*?</aside>', handle.read(), re.S)
         assert found is not None
-        text = re.sub(r"<[^>]+>", "", found.group(0))
-        for phrase in ("written by AI", "app icon", "every design and QA decision"):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, text)
+        # The heading says what was made by AI, so "Code reviewed by AI" is not enough.
+        heading = re.search(r'<strong id="disclosure-heading">(.*?)</strong>', found.group(0), re.S)
+        assert heading is not None, "the disclosure has no heading"
+        # Exactly, so "Not Coded by AI" or "Partly Coded by AI" fails.
+        self.assertEqual(" ".join(heading.group(1).split()), "WARNING: Coded by AI.")
+        # The body, without the heading, must say it again in its own words, so the heading
+        # alone cannot satisfy the checks below.
+        body = re.sub(r"<[^>]+>", "", found.group(0).replace(heading.group(0), ""))
+        sentences = re.split(r"(?<=[.!?])\s+", " ".join(body.split()))
+        # The exceptions are pinned whole, so a person's part cannot grow by a rewrite.
+        self.assertIn(
+            "The exceptions are the app icon and every design and QA decision, which a person made",
+            " ".join(sentences),
+        )
+        # One sentence says the code was made by AI: the word "code", a verb of making before
+        # "by AI" or "by clankers", and no negation. So a repeated heading ("Coded by AI"),
+        # "its code was not written by AI", "reviewed by clankers" alone or "This app, but not
+        # its code" each fail.
+        affirmative = [
+            sentence
+            for sentence in sentences
+            if re.search(r"\bcode\b", sentence, re.I)
+            and re.search(r"\b(done|written|made)\b( and reviewed)? by (AI|clankers)\b", sentence)
+            and not re.search(r"\b(not|no|never)\b|n't\b", sentence, re.I)
+        ]
+        self.assertEqual(
+            len(affirmative), 1, "no sentence of the disclosure says the app's code was made by AI"
+        )
 
 
 class TheLocalReferencesResolve(unittest.TestCase):
@@ -212,6 +258,10 @@ class TheColorsContrast(unittest.TestCase):
         ("button-text", "accent"),
         ("text", "code-background"),
         ("text", "note-background"),
+        # Links sit inside notes, and a link's code inside a note or a code span.
+        ("accent", "code-background"),
+        ("accent", "note-background"),
+        ("muted", "code-background"),
     )
 
     def test_each_scheme_reaches_seven_to_one(self) -> None:
@@ -241,6 +291,31 @@ def luminance(color: str) -> float:
     return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
 
 
+class TheGuideFitsANarrowScreen(unittest.TestCase):
+    """The rendered guide links style.css under `body.document`, and that stylesheet lets the
+    guide's text, table cells and code spans break anywhere, so a long path or URL does not make
+    a phone scroll sideways (measured 772 px wide on a 390 px screen without it). It checks that
+    the declaration is there, not that it wins the cascade or that the page then fits: no browser
+    runs here."""
+
+    WRAPPED = (".document p", ".document li", ".document td", ".document th", ".document code")
+
+    def test_the_guide_text_breaks_anywhere(self) -> None:
+        with open(os.path.join(SITE, "getting-started.html")) as handle:
+            page = handle.read()
+        self.assertIn('<link rel="stylesheet" href="style.css">', page)
+        self.assertIn('<body class="document">', page)
+        with open(os.path.join(SITE, "style.css")) as handle:
+            css = re.sub(r"/\*.*?\*/", "", handle.read(), flags=re.S)
+        wrapped: Set[str] = set()
+        for selectors, body in re.findall(r"([^{}]+)\{([^}]*)\}", css):
+            if re.search(r"(^|;)\s*overflow-wrap:\s*anywhere\s*(;|$)", body.strip()):
+                wrapped.update(selector.strip() for selector in selectors.split(","))
+        for selector in self.WRAPPED:
+            with self.subTest(selector=selector):
+                self.assertIn(selector, wrapped)
+
+
 class TheHeaders(unittest.TestCase):
     def rules(self) -> Dict[str, Dict[str, str]]:
         with open(os.path.join(SITE, "_headers")) as handle:
@@ -256,15 +331,45 @@ class TheHeaders(unittest.TestCase):
                 rules[current] = {}
                 continue
             name, _, value = line.strip().partition(": ")
+            # Header names are case-insensitive, and a name a rule sets twice, in any case, is
+            # sent with both values joined, which a dict would collapse into one.
+            self.assertNotIn(
+                name.lower(),
+                {each.lower() for each in rules[current]},
+                "{} sets {} twice".format(current, name),
+            )
             rules[current][name] = value
         return rules
 
+    def declarations(self, path: str, header: str) -> List[Tuple[str, str]]:
+        """(rule, value) for every rule that matches `path` and sets `header`, in any case.
+
+        Pages joins the values of a header that two matching rules set. A rule may be a path or
+        an absolute URL, a `*` matches anything and a `:name` placeholder one segment.
+        """
+        found: List[Tuple[str, str]] = []
+        targets = (path, "https://" + SITE_HOST + path)
+        for pattern, headers in self.rules().items():
+            expression = re.sub(
+                r":[A-Za-z_]+",
+                "[^/]+",
+                ".*".join(re.escape(part) for part in pattern.split("*")),
+            )
+            if not any(re.fullmatch(expression, target) for target in targets):
+                continue
+            found.extend(
+                (pattern, value) for name, value in headers.items() if name.lower() == header
+            )
+        return found
+
     def test_the_pages_are_cached_briefly_and_cache_control_is_set_once_per_path(self) -> None:
         rules = self.rules()
-        self.assertNotIn("Cache-Control", rules["/*"])
+        self.assertNotIn("cache-control", {name.lower() for name in rules["/*"]})
         for path in ("/", "/index.html", "/getting-started", "/getting-started.html"):
             with self.subTest(path=path):
-                found = re.search(r"max-age=(\d+)", rules[path]["Cache-Control"])
+                declared = self.declarations(path, "cache-control")
+                self.assertEqual([rule for rule, _ in declared], [path])
+                found = re.search(r"max-age=(\d+)", declared[0][1])
                 assert found is not None
                 self.assertLessEqual(int(found.group(1)), 300)
 
@@ -274,6 +379,331 @@ class TheHeaders(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", every["Content-Security-Policy"])
         self.assertEqual(every["X-Content-Type-Options"], "nosniff")
         self.assertEqual(every["Referrer-Policy"], "no-referrer")
+
+
+class TheSecurityPolicyIsPublished(unittest.TestCase):
+    """security.txt (RFC 9116) names the private report form and the policy the footer links,
+    states each single-valued field once, has not expired, expires within a year, and is served as
+    UTF-8 plain text, as the RFC requires."""
+
+    def pairs(self) -> List[Tuple[str, str]]:
+        with open(SECURITY_TXT, "rb") as handle:
+            raw = handle.read()
+        # RFC 9116 lines end in CRLF or LF, and a bare CR would split a line some readers join.
+        self.assertNotIn(b"\r", raw.replace(b"\r\n", b""), "a bare CR in security.txt")
+        # Its grammar ends every line, the last included, with a line break.
+        self.assertTrue(raw.endswith(b"\n"), "security.txt does not end with a line break")
+        # A field value is visible characters and spaces, so a tab, a vertical tab or another
+        # control character is not one, and a reader may split or drop the line.
+        controls = [
+            byte for byte in raw if byte < 0x20 and byte not in (0x0A, 0x0D) or byte == 0x7F
+        ]
+        self.assertEqual(controls, [], "a control character in security.txt")
+        # Split on LF alone: `splitlines` also breaks at characters such as U+2028, which RFC 9116
+        # does not treat as line ends, so a value holding one would pass as two lines.
+        text = raw.decode("utf-8").replace("\r\n", "\n")
+        lines = [line for line in text.split("\n") if line and line[0] != "#"]
+        for line in lines:
+            # A field is a name, a colon straight after it, a space, and a value.
+            self.assertRegex(line, r"^[A-Za-z0-9-]+: \S", "not a field line: {!r}".format(line))
+        # A list, not a dict, so a field written twice is seen twice rather than collapsed. Field
+        # names are case-insensitive in RFC 9116, so they are lowercased, and a line splits on its
+        # first colon, since a value such as a URL has more.
+        return [
+            (name.strip().lower(), value.strip())
+            for name, _, value in (line.partition(":") for line in lines)
+        ]
+
+    def field(self, name: str) -> str:
+        values = [value for field, value in self.pairs() if field == name.lower()]
+        self.assertEqual(len(values), 1, "{} must appear exactly once".format(name))
+        return values[0]
+
+    def test_security_txt_names_the_report_form_and_the_policy(self) -> None:
+        # Contact may repeat in RFC 9116, so the form is asked to be among them.
+        contacts = [value for field, value in self.pairs() if field == "contact"]
+        for contact in contacts:
+            parsed = urlsplit(contact)
+            with self.subTest(contact=contact):
+                # A URI has no unescaped space, so a value with one is two words, not a link.
+                self.assertNotRegex(contact, r"\s", "an unescaped space in a Contact URI")
+                # RFC 3986's characters only, and every % starts a two-digit hex escape.
+                self.assertRegex(contact, r"^[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+$")
+                self.assertNotRegex(contact, r"%(?![0-9A-Fa-f]{2})", "a bad % escape")
+                self.assertIn(parsed.scheme, ("https", "mailto"))
+                self.assertTrue(parsed.hostname or parsed.scheme == "mailto" and "@" in parsed.path)
+        self.assertIn("https://github.com/arubdesu/downtimer/security/advisories/new", contacts)
+        self.assertEqual(self.field("Policy"), SECURITY_POLICY)
+        self.assertEqual(
+            self.field("Canonical"), "https://downtimer.jp.net/.well-known/security.txt"
+        )
+        self.assertEqual(self.field("Preferred-Languages"), "en")
+        self.assertTrue(os.path.isfile(os.path.join(REPO_ROOT, "SECURITY.md")))
+
+    def test_security_txt_has_not_expired_and_expires_within_a_year(self) -> None:
+        # Fails once the date passes: RFC 9116 treats an expired file as stale, so the date is
+        # moved forward, a year at most, when this fails.
+        # Compared as UTC dates, so a file written today with the date a year on passes all day.
+        stamp = self.field("Expires")
+        # strptime accepts one-digit fields, which RFC 3339's date-time does not.
+        self.assertRegex(stamp, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        expires = datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").date()
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        self.assertGreater(expires, today)
+        self.assertLessEqual(expires - today, datetime.timedelta(days=366))
+
+    def test_the_footer_links_the_policy(self) -> None:
+        with open(os.path.join(SITE, "index.html")) as handle:
+            text = handle.read()
+        footers = re.findall(r"<footer>(.*?)</footer>", text, re.S)
+        self.assertEqual(len(footers), 1)
+        link = 'href="{}"'.format(SECURITY_POLICY)
+        self.assertEqual(text.count(link), 1)
+        self.assertIn(link, footers[0])
+
+    def test_headers_serve_security_txt_as_utf8_plain_text(self) -> None:
+        # Pages joins a header that two matching rules set, so a `/*`, `/.well-known/*` or
+        # absolute-URL rule with its own Content-Type would send two values.
+        declared = TheHeaders().declarations("/.well-known/security.txt", "content-type")
+        self.assertEqual(declared, [("/.well-known/security.txt", "text/plain; charset=utf-8")])
+
+
+URL_LITERAL = re.compile(r"[\"']https?://([A-Za-z0-9.-]+)")
+
+
+def release_domain() -> str:
+    """The update host: tools/release.sh's default RELEASE_DOMAIN, the host the app's feed is on."""
+    with open(os.path.join(REPO_ROOT, "tools", "release.sh")) as handle:
+        script = handle.read()
+    found = re.search(r'^RELEASE_DOMAIN="\$\{RELEASE_DOMAIN:-([^}]+)\}"$', script, re.M)
+    assert found is not None, "tools/release.sh sets no default RELEASE_DOMAIN"
+    return found.group(1)
+
+
+def daemon_url_hosts() -> Set[str]:
+    """Every host in a URL string literal in daemon/*.py, which is where every request is built."""
+    hosts: Set[str] = set()
+    daemon = os.path.join(REPO_ROOT, "daemon")
+    for name in sorted(os.listdir(daemon)):
+        if name.endswith(".py"):
+            with open(os.path.join(daemon, name)) as handle:
+                hosts.update(host.lower() for host in URL_LITERAL.findall(handle.read()))
+    return hosts
+
+
+class ThePrivacySectionNamesEveryHost(unittest.TestCase):
+    """The privacy section in docs/getting-started.md names, in backticks, the host of every quoted
+    URL literal in daemon/*.py, comments included, plus tools/release.sh's update host and the
+    NOT_SCANNED hosts, and every host in a URL literal in app/Sources but APP_NOT_ASKED. A host
+    built at run time, or one a URL literal elsewhere names, is not seen. No host is
+    exempt: `github.com`, which a row links, is also a host git remotes ask. A URL built from a
+    setting, read from an app's bundle or joined from pieces is not seen by this. The splash page
+    links it. The scan is checked against the constants the requests are built from, so a
+    scan that stopped finding URLs fails rather than passing empty."""
+
+    CONSTANTS = (
+        checks_apple.ITUNES_LOOKUP_URL,
+        checks_apple.BETA_FEED_URL,
+        github_forks.GITHUB_API,
+        cask_hints.FULL_LIST_URL,
+        cask_hints.CASK_URL,
+        recipe_index.INDEX_RAW_URL,
+        jetbrains_toolbox.FEED_URL,
+        dtconfig.FALLBACK_DEFAULTS["apple"]["sofa_feed_url"],
+        dtconfig.FALLBACK_DEFAULTS["apple"]["beta_feed_url"],
+        *(feed["url"] for feed in self_updaters.CURATED_FEEDS.values()),
+    )
+
+    def section(self) -> str:
+        with open(GETTING_STARTED) as handle:
+            text = handle.read()
+        self.assertIn(PRIVACY_HEADING, text)
+        start = text.index(PRIVACY_HEADING)
+        end = text.find("\n## ", start + len(PRIVACY_HEADING))
+        return text[start : end if end != -1 else len(text)]
+
+    def table(self) -> str:
+        """The rows of *What it sends, and where*, so a host mentioned only in prose fails."""
+        section = self.section()
+        heading = "### What it sends, and where"
+        self.assertIn(heading, section)
+        start = section.index(heading)
+        end = section.find("\n### ", start + len(heading))
+        part = section[start : end if end != -1 else len(section)]
+        rows = [line for line in part.splitlines() if line.startswith("| ")]
+        self.assertGreater(len(rows), 2, "no request table under {}".format(heading))
+        return "\n".join(rows)
+
+    def test_the_scan_finds_every_request_constant(self) -> None:
+        scanned = daemon_url_hosts()
+        for url in self.CONSTANTS:
+            with self.subTest(url=url):
+                self.assertIn(urlsplit(url).hostname, scanned)
+
+    def test_every_host_the_code_asks_is_named(self) -> None:
+        table = self.table()
+        hosts = daemon_url_hosts()
+        hosts.add(release_domain())
+        for host in sorted(hosts):
+            with self.subTest(host=host):
+                self.assertIn("`{}`".format(host), table)
+
+    # Hosts asked by a request the scan cannot see, because the URL is not a literal in daemon/*.py:
+    # the Terraform registry is asked by AutoPkg's audit recipes for each `.terraform.lock.hcl`, and
+    # Node.js's site by the Node.js recipe whenever a check runs it for `node`, a mirror set or
+    # not, and the App Store's page host by *Open in App Store* or the `open macappstore://...`
+    # command an App Store row hands over.
+    NOT_SCANNED = ("registry.terraform.io", "nodejs.org", "apps.apple.com")
+
+    def test_every_host_the_scan_cannot_see_is_named(self) -> None:
+        table = self.table()
+        scanned = daemon_url_hosts()
+        for host in self.NOT_SCANNED:
+            with self.subTest(host=host):
+                # One the scan finds belongs to the scan, so the list stays only what it misses.
+                self.assertNotIn(host, scanned)
+                self.assertIn("`{}`".format(host), table)
+
+    # Hosts in the Swift app's URL literals that are not asked: an XML namespace and a placeholder.
+    APP_NOT_ASKED = ("www.andymatuschak.org", "mirror.example.com")
+
+    def test_every_host_the_app_names_is_named(self) -> None:
+        table = self.table()
+        hosts: Set[str] = set()
+        for folder, _, names in os.walk(os.path.join(REPO_ROOT, "app", "Sources")):
+            for name in names:
+                if name.endswith(".swift"):
+                    with open(os.path.join(folder, name)) as handle:
+                        hosts.update(each.lower() for each in URL_LITERAL.findall(handle.read()))
+        for host in self.APP_NOT_ASKED:
+            with self.subTest(exempt=host):
+                # An exemption the scan no longer finds is removed, so the list stays honest.
+                self.assertIn(host, hosts)
+        for host in sorted(hosts - set(self.APP_NOT_ASKED)):
+            with self.subTest(host=host):
+                self.assertIn("`{}`".format(host), table)
+
+    def test_the_wording_says_no_file_or_result_is_sent_and_names_the_update_check(self) -> None:
+        # A wording check, not a measurement: it holds the guide to the whole sentences that state
+        # the promise, so a rewrite that weakens one fails rather than keeping a keyword.
+        section = self.section()
+        for sentence in (
+            "Downtimer's own code sends no file and no check result anywhere.",
+            "a processor from a third-party recipe repository can make requests of its own,",
+            "Downtimer also runs command-line tools to read their versions,",
+            "it runs the copy macOS ships in `/usr/bin`, `/bin`, `/usr/sbin` or `/sbin`, whatever"
+            " `AutopkgCliExecuteVersionFlag` says",
+            "every other copy of such a tool on your `PATH`",
+            "with `--version`, `-version` or `version`, and what such a tool reads or sends is the"
+            " tool's.",
+            "It has no analytics, telemetry, crash reporting or usage counting, and no account.",
+            "Each request that compares versions names only what it asks about,",
+            "The exceptions, each in its row:",
+            "Slack's update feed is asked with this Mac's Darwin version,",
+            "your git remotes are asked with your own credentials,",
+            "your Node.js mirror is asked with its token, if its URL has one,",
+            "AutoPkg's requests to `api.github.com` carry your GitHub token, if you made one,",
+            "`git fetch`, if you turn it on, sends the IDs of commits your repositories have.",
+            "Its one request to a server its developer runs is the update check",
+        ):
+            with self.subTest(sentence=sentence):
+                self.assertIn(sentence, section)
+        for stale in (
+            "that is all it says about this Mac",
+            "Each request in the table below names",
+            "The exceptions are in the table:",
+            "the copy of a tracked tool that macOS ships",
+        ):
+            with self.subTest(stale=stale):
+                self.assertNotIn(stale, section)
+
+    def test_the_splash_page_scopes_its_promise(self) -> None:
+        # The splash page's own wording, held like the guide's: the update check sends more than
+        # what it asks about, so "each request" is scoped to the version comparisons, and both
+        # exceptions to "its own code sends no file" are named.
+        with open(os.path.join(SITE, "index.html")) as handle:
+            text = " ".join(re.sub(r"<[^>]+>", "", handle.read()).split())
+        for sentence in (
+            "Downtimer's own code sends no file and no check result anywhere",
+            "Each request that compares versions names only what it asks about,",
+            "a processor from a third-party recipe can make requests of its own.",
+            "It also runs command-line tools to read their versions, and what such a tool reads or"
+            " sends is the tool's.",
+            "except that Slack's update feed is asked with this Mac's Darwin version, and a"
+            " request that needs a credential you set up carries it: your git remotes, your"
+            " Node.js mirror and AutoPkg's requests to GitHub.",
+            "a credential helper or askpass program a repository's own settings name runs if its"
+            " remote asks to log in, and can make requests of its own.",
+        ):
+            with self.subTest(sentence=sentence):
+                self.assertIn(sentence, text)
+        self.assertNotIn("Each request names only what it asks about", text)
+        self.assertNotIn("With AutopkgCliExecuteVersionFlag on, it also runs", text)
+
+    def test_the_readme_states_the_promise_as_the_guide_does(self) -> None:
+        # README.md's *Security and privacy* paragraph is the first place a reader meets the
+        # promise, so its clauses are held like the splash page's.
+        with open(os.path.join(REPO_ROOT, "README.md")) as handle:
+            paragraph = next(
+                line for line in handle if line.startswith("**Security and privacy.**")
+            )
+        for clause in (
+            "Downtimer's own code sends no file and no check result anywhere",
+            "and so can a command-line tool it runs to read its version",
+            "each request that compares versions names only what it asks about (except Slack's"
+            " feed, asked with the Darwin version, and a request that needs a credential you set"
+            " up, which carries it: git remotes, a Node.js mirror and AutoPkg's requests to"
+            " GitHub)",
+            "its one request to its developer's server is the daily update check",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, paragraph)
+        self.assertNotIn("each request names only what it asks about", paragraph)
+
+    def test_the_splash_page_links_the_section(self) -> None:
+        page = Page(os.path.join(SITE, "index.html"))
+        self.assertIn(PRIVACY_ANCHOR, [url for tag, name, url in page.urls])
+
+
+class TheDocumentsPromptMatchesTheGuide(unittest.TestCase):
+    """The Documents prompt's reason in build.sh and item 3 of the guide's *The prompts you will
+    see* name the same reads, so neither can claim less than the Git square reads."""
+
+    PHRASES = (
+        "repository metadata and application versions",
+        "git compares each working tree with its last commit",
+        "it reads .pre-commit-config.yaml and the programs its hooks run",
+        "the pin audits read .pre-commit-config.yaml and .terraform.lock.hcl in the folders they"
+        " search",
+        "it reads the changes of those commits and of the newer commits on the remote",
+        "Downtimer keeps the results, not the contents of your files.",
+    )
+    # Denials the reads above contradict: git reads `.gitignore` and changed files.
+    DENIALS = ("no other file", "does not read the contents", "not your own files")
+
+    def prompt(self) -> str:
+        with open(os.path.join(REPO_ROOT, "build.sh")) as handle:
+            script = handle.read()
+        found = re.search(
+            r"<key>NSDocumentsFolderUsageDescription</key>\s*<string>(.*?)</string>", script, re.S
+        )
+        assert found is not None, "build.sh has no NSDocumentsFolderUsageDescription"
+        return found.group(1)
+
+    def item(self) -> str:
+        with open(GETTING_STARTED) as handle:
+            items = [line for line in handle if line.startswith("3. **Documents**")]
+        self.assertEqual(len(items), 1)
+        return items[0].replace("`", "")
+
+    def test_both_name_every_read_and_deny_none(self) -> None:
+        for name, text in (("build.sh", self.prompt()), ("guide", self.item())):
+            for phrase in self.PHRASES:
+                with self.subTest(text=name, phrase=phrase):
+                    self.assertIn(phrase, text)
+            for denial in self.DENIALS:
+                with self.subTest(text=name, denial=denial):
+                    self.assertNotIn(denial, text)
 
 
 class TheSiteIsNotPartOfTheBuild(unittest.TestCase):

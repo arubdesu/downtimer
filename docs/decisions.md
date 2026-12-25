@@ -1743,11 +1743,11 @@ The offer is made only when all of these hold: the folder above the app is writa
 
 **Why:** R2 has no egress fee, so a popular release costs nothing to download, and it works with a private source repository, which GitHub Releases does not (a private repository's assets need authentication the updater does not send). One subdomain for both keeps the feed's URL on a name the operator controls, so the host behind it can change without an app update. A second feed would be a second thing to sign, host and keep current, for testers who do not exist yet.
 
-**Facts the choice rests on:** an R2 custom domain needs the domain to be a zone in the same Cloudflare account; without one, R2 serves only an `r2.dev` URL. Leaving Cloudflare later therefore means moving the DNS zone too, not only the bucket. Uploading needs `wrangler` (npm) or an S3-compatible client; neither is installed here, and installing one needs the operator's explicit go-ahead. The release step is documented in the README's *The experimental self-updater* and has not been run.
+**Facts the choice rests on:** an R2 custom domain needs the domain to be a zone in the same Cloudflare account; without one, R2 serves only an `r2.dev` URL. Leaving Cloudflare later therefore means moving the DNS zone too, not only the bucket. Uploading needs `wrangler` (npm) or an S3-compatible client. The release step is documented in the README's *The experimental self-updater*, and the operator ran it on 2026-12-24, which published 0.1.0.
 
-**Cost:** the domain's DNS lives at Cloudflare for as long as the feed does, and the release step depends on a tool not yet installed. A change to the feed's URL itself still needs a release that ships the new `UpdateFeedURL` first.
+**Cost:** the domain's DNS lives at Cloudflare for as long as the feed does, and the release step depends on `wrangler` and its Cloudflare login. A change to the feed's URL itself still needs a release that ships the new `UpdateFeedURL` first.
 
-**Amended 2026-12-24 (operator).** The domain is chosen and there are two channels, so *one feed, no beta channel* no longer holds: decision *The nightly feed is `upd8s.downtimer.jp.net` and stable will be `updates.downtimer.jp.net`, each its own bucket, and the feed file is `index.xml`* supersedes the hosts and the file name above. R2 and Cloudflare Pages stand. Uploading uses the `wrangler` 7bridge already has, so nothing is installed for it.
+**Amended 2026-12-24 (operator).** The domain is chosen and there are two channels, so *one feed, no beta channel* no longer holds: decision *The nightly feed is `upd8s.downtimer.jp.net` and stable will be `updates.downtimer.jp.net`, each its own bucket, and the feed file is `index.xml`* supersedes the hosts and the file name above. R2 and Cloudflare Pages stand. Uploading uses a `wrangler` already on the operator's Mac, so nothing is installed for it.
 
 ## 121. A suite's component points at the suite, and its version is not compared with the suite's
 
@@ -1833,7 +1833,7 @@ The offer is made only when all of these hold: the folder above the app is writa
 
 **The report is kept until an audit GitHub refused nothing in arrives.** Each audit runs by identifier with `CACHE_DIR` and `REPORT_PATH` given on the command line, so its receipts and its report land in downtimer's private cache and AutoPkg's own cache is never written. The report goes to an attempt file first, and replaces the kept report, `<private cache>/<identifier>/<report>.json`, only when GitHub refused none of its lookups. `pin_reports.report_path_for` reads that file among its candidates, newest first, so the Git light reads it on its next run without a setting. A refused audit never replaces a report, even one past `GitMaxReportAgeHours`, and with no report it writes none (operator, 2026-12-17: too little of a refused audit gets through to keep or to draw conclusions from). An old report is left to expire, and the Git light's *not measured recently* row hands over the command.
 
-**The pre-commit audit spends GitHub's budget like a recipe check** (decision *A GitHub-backed check is asked at most every six hours, and not at all while GitHub's limit stands*). It asks GitHub about 26 hook repos anonymously, under the 60 an hour shared with light 3's other GitHub lookups, so it runs after the recipe checks, not while a refusal's reset stands or after a refusal earlier in the run, and not within six hours of its last attempt, read from the attempt file's own `generated_utc`. A refusal it meets closes GitHub-backed asks for the rest of the run. The Terraform audit asks the Terraform registry, not GitHub, and runs first.
+**The pre-commit audit spends GitHub's budget like a recipe check** (decision *A GitHub-backed check is asked at most every six hours, and not at all while GitHub's limit stands*). It asks GitHub about 26 hook repos, anonymously unless AutoPkg has a GitHub token, under the 60 an hour shared with light 3's other GitHub lookups, so it runs after the recipe checks, not while a refusal's reset stands or after a refusal earlier in the run, and not within six hours of its last attempt, read from the attempt file's own `generated_utc`. A refusal it meets closes GitHub-backed asks for the rest of the run. The Terraform audit asks the Terraform registry, not GitHub, and runs first. **Amended 2026-12-25:** the audit's `PreCommitPinAuditor` asks through AutoPkg's `GitHubSession`, which sends AutoPkg's `GITHUB_TOKEN` preference or `~/.autopkg_gh_token` whenever one is set, so with a token the audit is not anonymous and its budget is the token's.
 
 **Low Power Mode postpones both; a low data connection does not.** Low Power Mode postpones every recipe check whatever its size, and an audit is one more `autopkg run`. A low data connection skips only checks whose download is large, and an audit downloads no installer: its cost is the API answers, measured by nobody yet. *Check anyway* runs them.
 
@@ -2185,11 +2185,11 @@ What counts as superseded for AppleGit: the AppleGit recipe's package installs A
 
 ## 166. A release is one script the operator runs by hand, which prints each upload and waits for Return
 
-**Decided 2026-12-24 (operator, T12).** `tools/release.sh` is the release, run from inside this checkout: build signed with `INSTALL_DIR=""`, zip with `ditto`, `notarytool submit --wait` with the status checked, `stapler staple` and `validate`, `spctl --assess --type execute`, re-zip as `Downtimer-<version>-<build>.zip`, the disk image of decision *A first install is the notarized disk image, dragged into the user's own Applications folder* unless `--no-dmg`, fetch the live `index.xml` over https (404 or 403 is an empty feed), `release_feed.py`, then each upload printed in full and run only after Return: the zip, the disk image, then `index.xml`. **Amended 2026-12-25:** the order is the zip, the disk image, `Downtimer.dmg`, `releases/latest.json`, then `index.xml`, with the archives under `releases/<version>/<build>/` (decisions *Each release's archives live under `releases/<version>/<build>/`, and the feed names them there* and *A "latest" URL is a 302 a Worker answers from `releases/latest.json`, and how it is served waits on the operator*). Uploads use 7bridge's `wrangler` by absolute path with `--remote` always passed, from `build/release`. It refuses to start outside the checkout, with a `wrangler.toml`, `wrangler.json` or `wrangler.jsonc` in the working directory or above it, or with a dirty tree unless `ALLOW_DIRTY=1`. `--dry-run` does everything up to the uploads with an ad hoc build, no notarization, and a throwaway key unless one is given. The README's *Publishing an update (experimental)* has the control flow and the exit codes.
+**Decided 2026-12-24 (operator, T12).** `tools/release.sh` is the release, run from inside this checkout: build signed with `INSTALL_DIR=""`, zip with `ditto`, `notarytool submit --wait` with the status checked, `stapler staple` and `validate`, `spctl --assess --type execute`, re-zip as `Downtimer-<version>-<build>.zip`, the disk image of decision *A first install is the notarized disk image, dragged into the user's own Applications folder* unless `--no-dmg`, fetch the live `index.xml` over https (404 or 403 is an empty feed), `release_feed.py`, then each upload printed in full and run only after Return: the zip, the disk image, then `index.xml`. **Amended 2026-12-25:** the order is the zip, the disk image, `Downtimer.dmg`, `releases/latest.json`, then `index.xml`, with the archives under `releases/<version>/<build>/` (decisions *Each release's archives live under `releases/<version>/<build>/`, and the feed names them there* and *A "latest" URL is a 302 a Worker answers from `releases/latest.json`, and how it is served waits on the operator*). Uploads use the `wrangler` that `WRANGLER` names, by absolute path, with `--remote` always passed, from `build/release`. It refuses to start outside the checkout, with a `wrangler.toml`, `wrangler.json` or `wrangler.jsonc` in the working directory or above it, or with a dirty tree unless `ALLOW_DIRTY=1`. `--dry-run` does everything up to the uploads with an ad hoc build, no notarization, and a throwaway key unless one is given. The README's *Publishing an update (experimental)* has the control flow and the exit codes.
 
 **Why:** the steps have an order that matters twice (staple before the archive, archives before the feed) and a mistake in either ships something a copy cannot verify or a feed naming an archive that is not there. Every outward step is the operator's to see first, per the repository's no-surprises rule, so the command is printed and waits. The live feed is fetched so a release on another Mac never drops earlier entries, and a fetch that fails for any other reason stops rather than writing a feed without them. A wrangler config above the working directory would be read, and possibly written, by the upload, which is another project's state. `--remote` because wrangler 4 may write to local storage without it and report success.
 
-**Cost:** the release depends on 7bridge's checkout and its `node_modules`, and on wrangler's own Cloudflare login, which this script neither sets up nor checks before the first upload. A failed upload after the zip leaves the zip in the bucket with no feed naming it, which is harmless and is overwritten by the next run of the same build. The signed path's notarization and uploads were never run by the suite or while it was written: the tests run it against fakes.
+**Cost:** the release depends on a wrangler executable, which `WRANGLER` names (when it is unset, the script falls back to a path on the maintainer's own Mac), and on wrangler's own Cloudflare login, which this script neither sets up nor checks before the first upload. A failed upload after the zip leaves the zip in the bucket with no feed naming it, which is harmless and is overwritten by the next run of the same build. The suite runs the signed path against fakes, never its notarization or uploads. **Amended 2026-12-25:** the operator ran the signed path for real on 2026-12-24, which published 0.1.0.
 
 ## 167. A first install is the notarized disk image, dragged into the user's own Applications folder
 
@@ -2239,11 +2239,29 @@ What counts as superseded for AppleGit: the AppleGit recipe's package installs A
 
 **Cost:** `release_feed.py` keeps every earlier item, so today every published build is named and none can be removed without first taking its item out of the feed, which no tool here does (T12). wrangler has no command to list a bucket's objects, so the full list needs the dashboard or an R2 API token with object read access. R2's price for new subscriptions is $0.0185 per GB-month from 1 January 2027, and existing ones move to it on 15 March 2027, per the same pricing page.
 
+## 173. Security reports go to GitHub's private reporting, and only the newest nightly is supported
+
+**Decided 2026-12-25 (release review).** `SECURITY.md` at the root says what is in scope (the app with every command it hands over, the updater, the feed and archives on `upd8s.downtimer.jp.net`, and the site), that a report goes through GitHub's private vulnerability reporting on `arubdesu/downtimer` and never a public issue, what happens after a report, that the newest nightly is the only supported version, and what a compromised release key or Developer ID means. The README's opening, `CONTRIBUTING.md` and the splash page's footer link it, and `site/.well-known/security.txt` (RFC 9116) names the report form as `Contact` and `SECURITY.md` as `Policy`, served as `text/plain` by `_headers`, with an `Expires` a year out. `CHANGELOG.md`, in Keep a Changelog's form, lists each release, and the release documents' first step moves *Unreleased* to the version before `tools/release.sh` runs.
+
+**Why:** a person who finds a defect in a program that hands over removal commands needs a private way to say so, and the first public release had none: `security.txt` answered with the home page. GitHub's form needs no mail address to publish and keeps the report beside the fix. One supported version is what a nightly channel can honestly offer, because every fix ships as the next nightly and nothing is backported. `tests/test_site.py` holds the footer link, the `security.txt` fields, its expiry and its content type, so the page and the contact cannot drift apart, and an expired file fails the suite rather than going stale.
+
+**Cost:** private vulnerability reporting is a repository setting that only the owner can turn on, and until then the form does not exist, so `SECURITY.md` says what to do when the button is missing. The response promise is best effort with no fixed time. The expiry test fails on the date in the file, so the file is moved forward at least once a year. Whether Cloudflare Pages deploys a dot-folder and honors a `Content-Type` in `_headers` is not measured until the next deploy: today `/.well-known/security.txt` answers 200 with the home page as `text/html`, so `docs/releasing.md`'s deploy steps end with a check that fetches the file once and prints *not served* unless the answer's type is exactly `text/plain; charset=utf-8` and its bytes match `site/.well-known/security.txt`, whose fields the site's tests checked before the deploy. The changelog is kept by hand, and nothing checks that a release added to it.
+
+**Amended 2026-12-25 (release review, round 1).** Private vulnerability reporting was off on the repository (`{"enabled":false}`), so the `Contact` named a form that did not exist. It stays the contact, because the operator has given no address for an email one, and turning it on before the site is deployed again is blocker 2 in `docs/roadmap.md`. `SECURITY.md` keeps the fallback for a reporter who finds no button: an issue that asks for a private contact and names nothing.
+
+## 174. The site calls the rollback designed, not proven, until a clean Mac proves it
+
+**Decided 2026-12-25 (release review).** The splash page's *Updates* and the guide's *How updates arrive* say the updater is designed to put the previous build back when the new one fails its health checks, and that this has not yet been tested on a clean Mac. They also name `UpdateAutoRestart`, the one way a restart happens without a click, and who signs a build: Allister Banks's Developer ID, notarized by Apple, as the updater requires of every staged build. The wording changes back when the clean-Mac install with a forced rollback in `docs/roadmap.md` passes. That rollback is forced against a test feed served on each VM's loopback and reached with `UpdateFeedURL`, made on the signing Mac so the release key never reaches the VM, from two builds with different build numbers, never through the public feed or `Downtimer.dmg`, because every installed copy reads the public feed and one with `UpdateAutoRestart` on would take the unproven path. The loopback server runs under `managed_python3`, not `/usr/bin/python3`, because on a Mac without the Command Line Tools that path is a stub that raises their install dialog, which the same test is watching for.
+
+**Why:** decision *A failed update is rolled back by the previous version's own executable* lists App Management's answer to the rename as not yet verified, and the rollback has run only against fixtures in `UpdaterTests`. A promise the code cannot yet back is the silent pass of rule 2, said to everyone who downloads the app. The page said nothing changes until a click, which `UpdateAutoRestart` makes untrue for anyone who sets it.
+
+**Cost:** the page reads less sure of itself than the code may deserve, and someone has to remember to change it back after the clean-Mac test.
+
 ## What we chose not to do
 
 An option rejected, a claim that proved false, and a feature held back. Each is here because the reasoning behind it is plausible enough to arrive at again, and rediscovering why it fails costs more than reading it.
 
-## 173. Partial clone (`--filter=blob:none`) — rejected
+## 175. Partial clone (`--filter=blob:none`) — rejected
 
 **The anti-pattern:** adopting a technique because a neighboring tool uses it well, without checking that the question it answers is the question you have.
 
@@ -2255,7 +2273,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none for the recipe repos. If downtimer ever caches reference repositories of its own, revisit — that is exactly the case partial clone is for.
 
-## 174. osquery *can* reach upstream — retracted claim
+## 176. osquery *can* reach upstream — retracted claim
 
 **The anti-pattern:** asserting a dependency's limits from familiarity rather than from its table list, then designing around a wall that was never there. This one was repeated confidently several times before anybody checked, which is why it is kept.
 
@@ -2265,7 +2283,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost / limits:** no auth headers, so `api.github.com` sits at 60 requests/hour unauthenticated — which is what genuinely rules out pre-commit hook currency, rather than any lack of capability. One request per row and no caching, so `GROUP BY` or a `DISTINCT` subquery is load-bearing, not cosmetic.
 
-## 175. Fuzzy duration expectations in the UI — deferred
+## 177. Fuzzy duration expectations in the UI — deferred
 
 **A decision withheld rather than made:** the honest version needs duration data across many runs, and a plausible-sounding threshold ladder invented without it would be worse than showing nothing. Tracked as T27 in `design-blockage-and-todos.md`, unblocked by the churn history as it accumulates.
 
@@ -2284,7 +2302,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Worth knowing before designing it:** the three lights differ by an order of magnitude — 9.8s, 8.0s and 1.5s on the same run — and light 3's cheapest path is the one currently taken. Any estimate that treats "a re-scan" as one duration will be wrong about two of the three.
 
-## 176. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
+## 178. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
 
 **Rejected for now:** teaching `downtimer-provenance` to read Spotlight so light 3 keeps its Spotlight answers without osqueryi.
 
@@ -2294,7 +2312,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none measured. Two levers would change that and are recorded in T1: reading munki's usage database with Python's `sqlite3` would free the disuse check from osquery, and an `NSMetadataQuery` for application bundles in the helper could stand in for the `apps`-table scope sweep.
 
-## 177. One default per setting through `dtconfig.setting` for location settings — rejected
+## 179. One default per setting through `dtconfig.setting` for location settings — rejected
 
 **Rejected:** reading the twelve paths and lists that fall back to empty in code (`StatusPath` in eight modules, `AutopkgRecipeMapPath`, `AutopkgCacheDir`, `AutopkgAppDirs`, `GitRoots`, `AutopkgOverrideDirs`, `AutopkgCliSearchPath`, `SofaFeedURL`, the usage database and three munki paths) through `dtconfig.setting`, so each had one default.
 
