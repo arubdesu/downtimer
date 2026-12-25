@@ -597,31 +597,31 @@ flowchart LR
     logged1["cli_tools.py"]
     logged2["pkg_receipts.py"]
     logged3["cli_removal.py"]
-    logged4["self_updaters.py"]
-    logged5["recipe_index.py"]
-    logged6["dtcommon.py"]
-    logged7["cache_prune.py"]
-    logged8["jetbrains_toolbox.py"]
-    logged9["dtconfig.py"]
-    logged10["pin_reports.py"]
-    logged11["build_caches.py"]
-    logged12["munki_managed.py"]
-    logged13["app_usage.py"]
+    logged4["recipe_index.py"]
+    logged5["dtcommon.py"]
+    logged6["self_updaters.py"]
+    logged7["dependencies.py"]
+    logged8["cache_prune.py"]
+    logged9["operator_cache.py"]
+    logged10["jetbrains_toolbox.py"]
+    logged11["dtconfig.py"]
+    logged12["pin_reports.py"]
+    logged13["build_caches.py"]
     logged14["downtimer.py"]
-    logged15["github_forks.py"]
-    logged16["operator_cache.py"]
-    logged17["download_versions.py"]
-    logged18["dependencies.py"]
-    logged19["cask_hints.py"]
-    logged20["download_gate.py"]
-    logged21["nvm_mirror.py"]
-    logged22["footprint_store.py"]
-    logged23["snoozes.py"]
-    logged24["artifacts.py"]
-    logged25["ssh_multiplex.py"]
-    logged26["version_memo.py"]
-    logged27["pin_audits.py"]
-    logged28["osquery_client.py"]
+    logged15["munki_managed.py"]
+    logged16["app_usage.py"]
+    logged17["github_forks.py"]
+    logged18["download_versions.py"]
+    logged19["osquery_client.py"]
+    logged20["cask_hints.py"]
+    logged21["download_gate.py"]
+    logged22["nvm_mirror.py"]
+    logged23["artifacts.py"]
+    logged24["footprint_store.py"]
+    logged25["snoozes.py"]
+    logged26["ssh_multiplex.py"]
+    logged27["version_memo.py"]
+    logged28["pin_audits.py"]
     logged29["cache_locations.py"]
     logged30["mounted_dmg.py"]
     logged31["github_budget.py"]
@@ -633,18 +633,18 @@ flowchart LR
     dark2["app_leftovers.py"]
     dark3["app_removal.py"]
     dark4["team_managed.py"]
-    dark5["recipe_feeds.py"]
-    dark6["binary_version.py"]
-    dark7["footprint.py"]
-    dark8["hook_tools.py"]
-    dark9["coverage_report.py"]
-    dark10["staged_updates.py"]
-    dark11["categories.py"]
-    dark12["text_keys.py"]
-    dark13["release_holds.py"]
-    dark14["resolution_model.py"]
-    dark15["override_trust.py"]
-    dark16["child_usage.py"]
+    dark5["child_usage.py"]
+    dark6["recipe_feeds.py"]
+    dark7["binary_version.py"]
+    dark8["footprint.py"]
+    dark9["hook_tools.py"]
+    dark10["coverage_report.py"]
+    dark11["staged_updates.py"]
+    dark12["categories.py"]
+    dark13["text_keys.py"]
+    dark14["release_holds.py"]
+    dark15["resolution_model.py"]
+    dark16["override_trust.py"]
     dark17["first_seen.py"]
     dark18["not_compared.py"]
     dark19["clones.py"]
@@ -674,52 +674,53 @@ flowchart LR
 
 | Module | Lines | Log calls | Stage timers |
 | --- | --- | --- | --- |
-| `resolutions.py` | 6437 | 7 | **0** |
+| `resolutions.py` | 6787 | 11 | **0** |
 | `checks_git.py` | 3860 | 8 | 6 |
-| `checks_autopkg.py` | 3790 | 10 | 26 |
-| `cli_tools.py` | 3097 | 18 | **0** |
-| `checks_apple.py` | 2061 | 8 | 2 |
+| `checks_autopkg.py` | 3801 | 11 | 27 |
+| `cli_tools.py` | 3099 | 18 | **0** |
+| `checks_apple.py` | 2218 | 9 | 2 |
 | `resolvers_git.py` | 1777 | 0 | **0** |
 | `pkg_receipts.py` | 1572 | 2 | **0** |
 | `cli_removal.py` | 1365 | 2 | **0** |
+| `recipe_index.py` | 1010 | 4 | **0** |
+| `dtcommon.py` | 1005 | 15 | **0** |
 | `self_updaters.py` | 1003 | 1 | **0** |
 | `rosetta.py` | 970 | 0 | **0** |
-| `recipe_index.py` | 938 | 3 | **0** |
-| `dtcommon.py` | 914 | 14 | **0** |
+| `dependencies.py` | 910 | 7 | **0** |
 | `app_leftovers.py` | 907 | 0 | **0** |
 | `app_removal.py` | 894 | 0 | **0** |
 | `cache_prune.py` | 884 | 1 | **0** |
 | `team_managed.py` | 878 | 0 | **0** |
+| `operator_cache.py` | 876 | 1 | **0** |
+| `child_usage.py` | 845 | 0 | **0** |
 | `jetbrains_toolbox.py` | 835 | 6 | **0** |
 | `dtconfig.py` | 831 | 5 | **0** |
 | `pin_reports.py` | 805 | 3 | **0** |
 | `build_caches.py` | 732 | 1 | **0** |
+| `downtimer.py` | 732 | 28 | **0** |
 | `munki_managed.py` | 720 | 9 | **0** |
 | `recipe_feeds.py` | 708 | 0 | **0** |
-| `app_usage.py` | 681 | 2 | **0** |
+| `app_usage.py` | 699 | 2 | **0** |
 | `binary_version.py` | 675 | 0 | **0** |
-| `downtimer.py` | 653 | 26 | **0** |
 | `github_forks.py` | 634 | 1 | **0** |
-| `operator_cache.py` | 625 | 1 | **0** |
-| `download_versions.py` | 581 | 1 | **0** |
+| `download_versions.py` | 585 | 1 | **0** |
 | `footprint.py` | 573 | 0 | **0** |
-| `dependencies.py` | 569 | 6 | **0** |
+| `osquery_client.py` | 568 | 4 | **0** |
 | `hook_tools.py` | 555 | 0 | **0** |
-| `coverage_report.py` | 510 | 0 | **0** |
+| `coverage_report.py` | 515 | 0 | **0** |
 | `cask_hints.py` | 506 | 4 | **0** |
 | `staged_updates.py` | 502 | 0 | **0** |
 | `categories.py` | 480 | 0 | **0** |
 | `download_gate.py` | 477 | 2 | **0** |
-| `nvm_mirror.py` | 461 | 1 | **0** |
+| `nvm_mirror.py` | 464 | 1 | **0** |
+| `artifacts.py` | 450 | 6 | **0** |
+| `text_keys.py` | 448 | 0 | **0** |
 | `footprint_store.py` | 447 | 4 | **0** |
-| `text_keys.py` | 446 | 0 | **0** |
+| `snoozes.py` | 446 | 9 | **0** |
 | `release_holds.py` | 445 | 0 | **0** |
-| `snoozes.py` | 442 | 9 | **0** |
 | `resolution_model.py` | 432 | 0 | **0** |
+| `ssh_multiplex.py` | 424 | 2 | **0** |
 | `override_trust.py` | 405 | 0 | **0** |
-| `child_usage.py` | 404 | 0 | **0** |
-| `artifacts.py` | 402 | 5 | **0** |
-| `ssh_multiplex.py` | 396 | 2 | **0** |
 | `first_seen.py` | 359 | 0 | **0** |
 | `version_memo.py` | 357 | 6 | **0** |
 | `not_compared.py` | 349 | 0 | **0** |
@@ -727,7 +728,6 @@ flowchart LR
 | `app_provenance.py` | 336 | 0 | **0** |
 | `override_download.py` | 316 | 0 | **0** |
 | `pin_audits.py` | 305 | 2 | **0** |
-| `osquery_client.py` | 297 | 3 | **0** |
 | `cache_locations.py` | 290 | 1 | **0** |
 | `churn.py` | 277 | 0 | **0** |
 | `mounted_dmg.py` | 249 | 3 | **0** |

@@ -535,7 +535,7 @@ def fetch_releases(
 def release_feed_argv(codes: List[str], feed_type: str) -> List[str]:
     """curl, for the system proxy and trust store, as the store lookup does."""
     url = "{}?code={}&latest=true&type={}".format(FEED_URL, ",".join(sorted(codes)), feed_type)
-    return [checks_apple.CURL, "-sfL", "--max-time", "30", url]
+    return [checks_apple.CURL, "-q", "-sfL", "--max-time", "30", url]
 
 
 def newest_release(releases: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:

@@ -59,6 +59,15 @@ def recording(
             rows.append(row)
 
 
+def grouped(fake: Any) -> Any:
+    """`fake`, a `subprocess.run` stand-in, as `dtcommon.run_grouped`: the one place `run` starts
+    an unmeasured child."""
+    # A lambda adapting run_grouped's positional arguments to subprocess.run's keywords.
+    return lambda command, cwd, environment, stdin_bytes, timeout: fake(
+        list(command), timeout=timeout
+    )
+
+
 def completed(argv: List[str], stdout: str = "", stderr: str = "", code: int = 0) -> Any:
     return subprocess.CompletedProcess(argv, code, stdout.encode(), stderr.encode())
 
@@ -70,7 +79,10 @@ class NetworkBytes(unittest.TestCase):
         def fake_run(argv: List[str], **_: Any) -> Any:
             return completed(argv, "abc123\trefs/heads/main\n")
 
-        with recording() as rows, unittest.mock.patch.object(subprocess, "run", fake_run):
+        with (
+            recording() as rows,
+            unittest.mock.patch.object(dtcommon, "run_grouped", grouped(fake_run)),
+        ):
             dtcommon.run(["/usr/bin/git", "-C", "/repo", "ls-remote", "origin", "main"])
             dtcommon.run(["/usr/sbin/softwareupdate", "--list"])
         (row,) = rows
@@ -84,7 +96,10 @@ class NetworkBytes(unittest.TestCase):
             seen.append(argv)
             return completed(argv, "{}", "\n" + transfer_bytes.SIZE_MARKER + "336214\n")
 
-        with recording() as rows, unittest.mock.patch.object(subprocess, "run", fake_run):
+        with (
+            recording() as rows,
+            unittest.mock.patch.object(dtcommon, "run_grouped", grouped(fake_run)),
+        ):
             code, stdout, stderr = dtcommon.run(
                 ["/usr/bin/curl", "-sfL", "https://sofafeed.macadmins.io/v1/feed.json"]
             )
@@ -100,7 +115,10 @@ class NetworkBytes(unittest.TestCase):
         def fake_run(argv: List[str], **_: Any) -> Any:
             raise subprocess.TimeoutExpired(argv, 30)
 
-        with recording() as rows, unittest.mock.patch.object(subprocess, "run", fake_run):
+        with (
+            recording() as rows,
+            unittest.mock.patch.object(dtcommon, "run_grouped", grouped(fake_run)),
+        ):
             code, _, _ = dtcommon.run(["/usr/bin/curl", "-sfL", "https://example.com/feed"])
         self.assertEqual(code, 124)
         self.assertIsNone(rows[0]["network_bytes"])
@@ -262,7 +280,7 @@ class Watchdog(unittest.TestCase):
 
         with (
             recording(limits=limits, denylist=row["denylist"]),
-            unittest.mock.patch.object(subprocess, "run", refuse),
+            unittest.mock.patch.object(dtcommon, "run_grouped", grouped(refuse)),
         ):
             code, _, stderr = dtcommon.run(self.SPIN, timeout=30)
         self.assertEqual(code, 124)
@@ -278,7 +296,7 @@ class Watchdog(unittest.TestCase):
         limits: child_usage.Limits = {"cpu_seconds": 0, "memory_bytes": 0, "wall_seconds": 1800}
         with (
             recording(limits=limits) as rows,
-            unittest.mock.patch.object(subprocess, "run", fake_run),
+            unittest.mock.patch.object(dtcommon, "run_grouped", grouped(fake_run)),
         ):
             code, _, stderr = dtcommon.run(["/usr/bin/true"], timeout=120)
         self.assertEqual((code, seen), (124, [120]))
@@ -516,7 +534,7 @@ class FollowUpsFromTheFirstRun(unittest.TestCase):
 
         with (
             recording(light="git") as rows,
-            unittest.mock.patch.object(subprocess, "run", fake_run),
+            unittest.mock.patch.object(dtcommon, "run_grouped", grouped(fake_run)),
         ):
             dtcommon.run(["/usr/bin/git", "-C", "/repo", "ls-remote", "origin", "main"])
         self.assertEqual(rows[0]["network_unmeasured"], {"git": 1}, "one live ask, counted")
@@ -792,6 +810,34 @@ class FollowUpsFromTheFirstRun(unittest.TestCase):
             downtimer.record_process(status_path, [light], None)
             downtimer.record_process(status_path, [], None)
         self.assertEqual([row["lights"] for row in recorded], [["apple"]])
+
+
+class TheRunnersOwnChildrenAreGrouped(unittest.TestCase):
+    """The runner's `cp` and helper go through `dtcommon.run`, in sessions of their own, recorded
+    and stopped by group, as every child the daemon starts is."""
+
+    def test_the_copy_and_the_helper_run_through_the_daemons_runner(self) -> None:
+        asked: List[List[str]] = []
+
+        def run(argv: List[str], timeout: int = 0) -> Tuple[int, str, str]:
+            asked.append(list(argv))
+            return 0, "{}", ""
+
+        directory = tempfile.mkdtemp(prefix="dt-footprint-runner-")
+        self.addCleanup(shutil.rmtree, directory, True)
+        with unittest.mock.patch.object(footprint_run.dtcommon, "run", run):
+            self.assertEqual(
+                footprint_run.copy_support(directory, os.path.join(directory, "copy")), ""
+            )
+            self.assertEqual(footprint_run.helper_reading(sys.executable), {})
+        self.assertEqual([argv[0] for argv in asked], [footprint_run.CP, sys.executable])
+
+    def test_a_helper_that_times_out_is_an_error_not_a_raise(self) -> None:
+        with unittest.mock.patch.object(
+            footprint_run.dtcommon, "run", lambda argv, timeout=0: (124, "", "timed out after 30s")
+        ):
+            reading = footprint_run.helper_reading(sys.executable)
+        self.assertIn("timed out", reading["error"])
 
 
 if __name__ == "__main__":

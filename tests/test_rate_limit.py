@@ -20,7 +20,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
-from typing import Any, ContextManager, Dict, List, Optional, Tuple, cast
+from typing import Any, Callable, ContextManager, Dict, List, Optional, Tuple, cast
 
 import app_provenance
 import app_usage
@@ -46,6 +46,19 @@ MEASURED_403 = (
     "Error in local.install.MunkiAdmin: Processor: GitHubReleasesInfoProvider: Error: "
     "Unexpected GitHub API status code 403."
 )
+
+
+def recorded_pause(pauses: List[float]) -> Callable[[float], bool]:
+    """A stand-in for `child_usage.pause_unless_stopping` that records each pause and never
+    reports a stop."""
+
+    def pause(seconds: float) -> bool:
+        pauses.append(seconds)
+        return False
+
+    return pause
+
+
 RETRYING_POLICY = {
     "attempts_per_set": 3,
     "sets": 2,
@@ -159,7 +172,10 @@ class RefusedChecks(unittest.TestCase):
         self.addCleanup(shutil.rmtree, cache)
         with (
             unittest.mock.patch.object(dtcommon, "run", autopkg),
-            unittest.mock.patch.object(dtcommon.time, "sleep", sleeps.append),
+            # Each pause's length recorded, answering "not stopping".
+            unittest.mock.patch.object(
+                dtcommon.child_usage, "pause_unless_stopping", recorded_pause(sleeps)
+            ),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             answer = checks_autopkg.check_one_recipe(
@@ -352,8 +368,11 @@ class LightThree(unittest.TestCase):
                 return_value=jetbrains_toolbox.load_state(os.path.join(self.root, "no-toolbox")),
             ),
             unittest.mock.patch.object(dtcommon, "run", autopkg),
-            # Any backoff at all would be a retry; failing loudly beats a slow suite.
-            unittest.mock.patch.object(dtcommon.time, "sleep", lambda seconds: None),
+            # Any backoff at all would be a retry; failing loudly beats a slow suite. A lambda
+            # answering "not stopping" at once.
+            unittest.mock.patch.object(
+                dtcommon.child_usage, "pause_unless_stopping", lambda seconds: False
+            ),
         ]
         with contextlib.ExitStack() as stack:
             for patch in patches:

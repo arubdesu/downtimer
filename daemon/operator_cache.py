@@ -22,10 +22,17 @@ or light reads (the package an *Updates ready* row hands over, a pin report ligh
 offered until that path is used: clearing ChatGPT's folder while its built update waits would
 throw away the package the operator is about to install.
 
-The total is walked on every report build rather than cached between runs: `du -sk` over 23.2 GB
-took 0.19s warm. An entry that does not read is not measured, and the total is then a floor: a
-floor over the threshold still reports, and one under it says nothing was measured rather than
-that the cache is small. Nothing here removes anything.
+The total is walked by the third-party light and published as `operator-cache.json`, which every
+report build reads, as `build-caches.json` is read (decision *AutoPkg's own cache is walked by the
+third-party light, not by every report build*). A report build is taken under the state lock the
+menubar's re-check waits on, by every light's publish, the Apple light's every 30 minutes
+included, and only the third-party light's work fills this cache. The held paths are
+re-derived at each build from the survey's folders (`with_held`), because the package an *Updates
+ready* row hands over can appear after the walk; that costs a `realpath` per protected path, never
+a walk. Re-check This walks the cache again and writes the survey back. An entry that does not
+read is not measured, and the total is then a floor: a floor over the threshold still reports,
+and one under it says nothing was measured rather than that the cache is small. Nothing here
+removes anything.
 
 Every size here is what deleting would free (`clones.freed_bytes`), not a file's length: a
 download downtimer's private cache holds as a clone of this one shares its bytes, and counting
@@ -43,8 +50,10 @@ known, and the detail names the folders with no command.
 
 import os
 import stat
-from typing import Any, Dict, List, Optional, Set, Tuple, TypedDict
+import time
+from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple, TypedDict, cast
 
+import artifacts
 import cache_prune
 import clones
 import dtcommon
@@ -61,6 +70,17 @@ from resolution_model import (
 )
 
 CATEGORY = "autopkg-cache"
+# The third-party light's last walk, beside status.json, under `SURVEY_KEY`.
+SURVEY_NAME = "operator-cache.json"
+SURVEY_SCHEMA = 1
+SURVEY_KEY = "survey"
+# When the walk published under `SURVEY_KEY` started, in epoch seconds.
+STARTED_KEY = "walk_started_epoch"
+# A walk older than this is not a measurement: light 3 walks every run (three hours apart), so a
+# day means it has stopped running, or is switched off, and the cache may be anything now.
+SURVEY_MAX_AGE_SECONDS = 24 * 3600
+# A re-check whose walk matches the stored one rewrites it only past this age, to renew its date.
+SURVEY_REFRESH_SECONDS = 3600
 # Decimal, as Finder and `cache_prune.size_text` count.
 BYTES_PER_GB = 10**9
 DRY_RUN_COMMAND = "autopkg clear-cache --dry-run all"
@@ -93,6 +113,9 @@ class Folder(TypedDict):
 
 class Survey(TypedDict):
     root: str
+    # The folder `root` named when it was walked, as "<device>:<inode>" (`folder_identity`); ""
+    # when there was none. A `CACHE_DIR` link pointed elsewhere since keeps `root`, not this.
+    root_identity: str
     threshold_bytes: int
     total_bytes: int
     # "<name> (<error>)" for each top-level entry that did not read; its size is unknown, not 0.
@@ -111,6 +134,8 @@ class Survey(TypedDict):
     # folders where that did not read, which make it a floor.
     rollback_bytes: int
     rollback_unread: List[str]
+    # When the walk was taken, from the artifact a report build read; "" for a live walk.
+    surveyed_utc: str
 
 
 class Duplicate(TypedDict):
@@ -152,6 +177,7 @@ def survey(
     """
     surveyed: Survey = {
         "root": root,
+        "root_identity": folder_identity(root),
         "threshold_bytes": threshold,
         "total_bytes": 0,
         "unread": [],
@@ -162,6 +188,7 @@ def survey(
         "duplicates": [],
         "rollback_bytes": 0,
         "rollback_unread": [],
+        "surveyed_utc": "",
     }
     if not root or not os.path.lexists(root):
         return surveyed
@@ -170,14 +197,6 @@ def survey(
     except OSError as list_error:
         surveyed["not_looked"] = "{} did not list ({})".format(root, type(list_error).__name__)
         return surveyed
-    root_real = os.path.realpath(root) + os.sep
-    # A sorted list comprehension of each protected path that exists inside the cache, compared
-    # by real location so a link or `..` in a receipt's path still matches.
-    surveyed["held"] = sorted(
-        path
-        for path in protected
-        if path and os.path.realpath(path).startswith(root_real) and os.path.lexists(path)
-    )
     for name in names:
         path = os.path.join(root, name)
         try:
@@ -188,15 +207,8 @@ def survey(
         surveyed["total_bytes"] += size
         surveyed["size_unread"] += size_unread
         if os.path.isdir(path) and not os.path.islink(path):
-            folder_real = os.path.realpath(path) + os.sep
-            # A list comprehension of the held paths inside this folder.
-            held = [
-                held_path
-                for held_path in surveyed["held"]
-                if os.path.realpath(held_path).startswith(folder_real)
-            ]
             surveyed["folders"].append(
-                {"identifier": name, "path": path, "bytes": size, "held": held}
+                {"identifier": name, "path": path, "bytes": size, "held": []}
             )
             try:
                 surveyed["rollback_bytes"] += rollback_bytes(path)
@@ -205,7 +217,246 @@ def survey(
                     "{} ({})".format(name, type(rollback_error).__name__)
                 )
     surveyed["duplicates"] = duplicates(surveyed["folders"], download_pins or {})
-    return surveyed
+    return with_held(surveyed, protected)
+
+
+def folder_identity(path: str) -> str:
+    """ "<device>:<inode>" of the folder `path` names, links followed; "" when it does not stat."""
+    try:
+        named = os.stat(path) if path else None
+    except OSError:
+        return ""
+    return "{}:{}".format(named.st_dev, named.st_ino) if named is not None else ""
+
+
+def with_held(found: Survey, protected: Set[str]) -> Survey:
+    """`found` with its held paths derived again from `protected`: which exist inside the cache,
+    and which folder each is in. Reads no folder, so a report build can re-derive them from a
+    published survey whose walk is older than the package an *Updates ready* row hands over."""
+    root = found["root"]
+    if not root:
+        return found
+    root_real = os.path.realpath(root) + os.sep
+    # A sorted list comprehension of each protected path that exists inside the cache, compared
+    # by real location so a link or `..` in a receipt's path still matches.
+    held = sorted(
+        path
+        for path in protected
+        if path and os.path.realpath(path).startswith(root_real) and os.path.lexists(path)
+    )
+    found["held"] = held
+    folders: Dict[str, Folder] = {}
+    for folder in found["folders"]:
+        folder_real = os.path.realpath(folder["path"]) + os.sep
+        # A list comprehension of the held paths inside this folder.
+        folder["held"] = [path for path in held if os.path.realpath(path).startswith(folder_real)]
+        folders[folder["path"]] = folder
+    # A duplicate's folders are copies of the survey's, so they take the same held paths.
+    for duplicate in found["duplicates"]:
+        for member in duplicate["folders"]:
+            member["held"] = list(folders.get(member["path"], member)["held"])
+    return found
+
+
+def publish(support_dir: str, found: Survey, started_epoch: float) -> str:
+    """Write the third-party light's walk beside status.json, with the time the walk started
+    (`STARTED_KEY`). Returns an error, "" when written."""
+    if not support_dir:
+        return "no support directory to publish {} in".format(SURVEY_NAME)
+    return artifacts.publish(
+        os.path.join(support_dir, SURVEY_NAME),
+        SURVEY_SCHEMA,
+        {SURVEY_KEY: found, STARTED_KEY: started_epoch},
+    )
+
+
+def published_start(support_dir: str) -> float:
+    """When the walk on disk started: its `STARTED_KEY`, else, for a file written before walks
+    were stamped, its modification time; 0 with no file, and for a time in the future (a clock
+    set back since), which would otherwise refuse every later walk until the clock caught up."""
+    path = os.path.join(support_dir, SURVEY_NAME)
+    document, _ = artifacts.load(path, SURVEY_SCHEMA)
+    stamped = document.get(STARTED_KEY) if isinstance(document, dict) else None
+    if isinstance(stamped, (int, float)) and not isinstance(stamped, bool):
+        started = float(stamped)
+    else:
+        try:
+            started = os.stat(path).st_mtime
+        except OSError:
+            return 0.0
+    return started if started <= time.time() else 0.0
+
+
+def published(status_path: str) -> Tuple[Optional[Survey], str]:
+    """(the last walk published beside `status_path`, why there is none). Missing, unreadable, a
+    future schema and a document without a survey all give None and say which, because a report
+    built from none of them may say only that the total is unknown."""
+    found, why, _ = published_with_start(status_path)
+    return found, why
+
+
+def published_with_start(status_path: str) -> Tuple[Optional[Survey], str, Optional[float]]:
+    """`published`, and the walk's `STARTED_KEY` from the same read: None for a file written
+    before walks were stamped."""
+    path = os.path.join(os.path.dirname(os.path.expanduser(status_path)), SURVEY_NAME)
+    document, error = artifacts.load(path, SURVEY_SCHEMA)
+    if error.startswith("no artifact"):
+        return None, "the third-party light has not walked it yet", None
+    if error:
+        return None, error, None
+    stored = document.get(SURVEY_KEY)
+    if not isinstance(stored, dict) or not survey_shaped(stored):
+        return None, "{} holds no survey this daemon reads".format(SURVEY_NAME), None
+    found = cast(Survey, dict(stored))
+    found["surveyed_utc"] = str(document.get("generated_utc", ""))
+    stamped = document.get(STARTED_KEY)
+    started = (
+        float(stamped)
+        if isinstance(stamped, (int, float)) and not isinstance(stamped, bool)
+        else None
+    )
+    return found, "", started
+
+
+def walk_age_seconds(found: Survey, started: Optional[float]) -> Optional[float]:
+    """How old what the walk found is: from its start, which a walk of many hours finished long
+    after, and from its write time for a file written before walks were stamped. The older of
+    the two when both read, so a start stamped later than the write ages nothing less. None when
+    neither reads."""
+    written = dtcommon.age_seconds(found["surveyed_utc"])
+    from_start = None if started is None else time.time() - started
+    known = [age for age in (written, from_start) if age is not None]
+    if not known:
+        return None
+    # A future time on either is a clock set back since: of unknown age, which the caller
+    # reads from a negative age.
+    if any(age < 0 for age in known):
+        return min(known)
+    return max(known)
+
+
+def typed_like(value: Any, example: Any) -> bool:
+    """Whether `value` has `example`'s type. `bool` is an `int`, and a JSON `true` where a byte
+    count belongs is no count."""
+    return isinstance(value, type(example)) and not (
+        isinstance(example, int) and isinstance(value, bool)
+    )
+
+
+def strings(value: Any) -> bool:
+    """Whether `value` is a list of strings."""
+    # A generator over the list's members, each checked for being a string.
+    return isinstance(value, list) and all(isinstance(member, str) for member in value)
+
+
+def folder_shaped(stored: Any) -> bool:
+    """Whether `stored` is a `Folder` a report build can read."""
+    example: Folder = {"identifier": "", "path": "", "bytes": 0, "held": []}
+    # A generator over a blank folder's keys, each checked for its type; `held` for its members.
+    return (
+        isinstance(stored, dict)
+        and all(key in stored and typed_like(stored[key], value) for key, value in example.items())
+        and strings(stored["held"])
+    )
+
+
+def duplicate_shaped(stored: Any) -> bool:
+    """Whether `stored` is a `Duplicate` a report build can read."""
+    return (
+        isinstance(stored, dict)
+        # A generator over the duplicate's three text keys.
+        and all(isinstance(stored.get(key), str) for key in ("product", "in_use", "unknown"))
+        and isinstance(stored.get("folders"), list)
+        # A generator over the duplicate's folders.
+        and all(folder_shaped(member) for member in stored["folders"])
+    )
+
+
+def survey_shaped(stored: Mapping[str, Any]) -> bool:
+    """Whether every key a `Survey` has is present with the type a report build reads, nested
+    records included: a document that names the keys but not their contents stopped the whole
+    report build with a KeyError or TypeError."""
+    blank = survey("", 0, set())
+    # A generator over a blank survey's keys, each checked for its type.
+    if not all(
+        key in stored and typed_like(stored[key], value)
+        for key, value in blank.items()
+        if key != "surveyed_utc"
+    ):
+        return False
+    # A generator over the three lists of text, then one over each list of records.
+    return (
+        all(strings(stored[key]) for key in ("unread", "held", "rollback_unread"))
+        and all(folder_shaped(member) for member in stored["folders"])
+        and all(duplicate_shaped(member) for member in stored["duplicates"])
+    )
+
+
+def reported(
+    status_path: str,
+    threshold: int,
+    protected_in: Callable[[str], Set[str]],
+    current_root: Optional[Callable[[], str]] = None,
+    pins_now: Optional[Callable[[], Dict[str, override_download.Pin]]] = None,
+) -> Survey:
+    """The survey a report build shows: the light's last walk against today's threshold and the
+    held paths `protected_in(root)` gives today, or one whose `not_looked` says why there is no
+    total. Walks nothing.
+
+    `current_root` is where autopkg's cache is now: a walk of another folder (`CACHE_DIR` changed
+    since) describes a cache `autopkg clear-cache` no longer acts on, so it is unknown. So is a
+    walk whose root now names another folder (`root_identity`), as a `CACHE_DIR` link pointed
+    elsewhere since does. `pins_now`
+    is which folder each override names now, and the duplicates are grouped again from it, so a
+    folder an override started using since the walk is not offered as the spare one."""
+    if not threshold:
+        return survey("", 0, set())
+    found, why, started = published_with_start(status_path)
+    if found is None:
+        return unknown_survey(threshold, why)
+    if not found["threshold_bytes"]:
+        return unknown_survey(
+            threshold,
+            "AutopkgOperatorCacheThresholdGB was 0 at the third-party light's last run, so it "
+            "did not walk the cache",
+        )
+    # From the walk's start: a walk of hours is as old as its first folders.
+    age = walk_age_seconds(found, started)
+    # A walk dated in the future (a clock set back since) is of unknown age, not fresh.
+    if age is None or age < 0 or age > SURVEY_MAX_AGE_SECONDS:
+        return unknown_survey(
+            threshold,
+            "the third-party light's last walk is {}, past the {}h limit".format(
+                "of unknown age" if age is None or age < 0 else "{:.0f}h old".format(age / 3600),
+                SURVEY_MAX_AGE_SECONDS // 3600,
+            ),
+        )
+    root_now = current_root() if current_root is not None and found["root"] else found["root"]
+    if root_now != found["root"]:
+        return unknown_survey(
+            threshold,
+            "autopkg's cache is now {}, not the {} the third-party light walked".format(
+                root_now or "unset", found["root"]
+            ),
+        )
+    if found["root"] and folder_identity(found["root"]) != found["root_identity"]:
+        return unknown_survey(
+            threshold,
+            "{} names another folder than the one the third-party light walked".format(
+                found["root"]
+            ),
+        )
+    found["threshold_bytes"] = threshold
+    if pins_now is not None and len(found["folders"]) > 1:
+        found["duplicates"] = duplicates(found["folders"], pins_now())
+    return with_held(found, protected_in(found["root"]) if found["root"] else set())
+
+
+def unknown_survey(threshold: int, why: str) -> Survey:
+    """A survey with no total, which says why."""
+    unknown = survey("", threshold, set())
+    unknown["not_looked"] = why
+    return unknown
 
 
 def duplicates(

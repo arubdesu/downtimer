@@ -25,6 +25,7 @@ import time
 from typing import Any, Dict, List, Optional, Set, Tuple, TypedDict
 
 import artifacts
+import child_usage
 import dtcommon
 
 # The unauthenticated source autopkg itself falls back to; no token, no API rate limit.
@@ -135,31 +136,52 @@ def load_index(
     # Ours first now, because only ours has a sentinel. autopkg's copy is a fine fallback
     # but we cannot know when it was fetched — that is autopkg's business, and its TTL is not
     # ours — so it is used on its own terms rather than trusted as fresh.
-    fresh, reason = is_stale(cache_path, INDEX_RAW_URL, max_age_seconds)
-    if not fresh:
-        index = read_index_file(cache_path)
-        if index is not None:
-            return index, "downtimer cache, {}".format(reason), None
-    else:
+    # The sentinel's age first, so an expired index is not decoded before its refetch: about
+    # 10 ms a 4 MB index, and twice on a refetch that failed.
+    stale, reason = sentinel_staleness(
+        read_sentinel_file(cache_path), INDEX_RAW_URL, max_age_seconds
+    )
+    cached: Optional[Dict[str, Any]] = None
+    decoded = False
+    if not stale:
+        # One open of the index, so the sentinel is compared with the index served
+        # (`read_bound_index`).
+        sentinel, cached = read_bound_index(cache_path)
+        decoded = True
+        stale, reason = sentinel_staleness(sentinel, INDEX_RAW_URL, max_age_seconds)
+        if not stale and cached is not None:
+            return cached, "downtimer cache, {}".format(reason), None
+    if stale:
         dtcommon.log("recipe index: refetching ({})".format(reason))
 
     index, error = fetch_index(retry_policy)
     if error or index is None:
         # A copy of unknown age still answers "does a recipe exist" far better than nothing.
-        for candidate, label in ((cache_path, "downtimer"), (autopkg_cache, "autopkg")):
-            stale_index = read_index_file(candidate)
-            if stale_index is not None:
-                return stale_index, "unverified {} cache".format(label), None
+        # Ours is decoded at most once: the copy read above, when it was.
+        stale_index = cached if decoded else read_index_file(cache_path)
+        if stale_index is not None:
+            return stale_index, "unverified downtimer cache", None
+        stale_index = read_index_file(autopkg_cache)
+        if stale_index is not None:
+            return stale_index, "unverified autopkg cache", None
         return None, "none", error or "index unavailable"
 
-    write_error = write_index_file(cache_path, index)
-    if write_error:
-        dtcommon.log("recipe index not cached: " + write_error)
-    else:
-        sentinel_error = write_sentinel(cache_path, INDEX_RAW_URL, index)
-        if sentinel_error:
-            # Without a sentinel the next run refetches. Wasteful, never wrong.
-            dtcommon.log("recipe index sentinel not written: " + sentinel_error)
+    # Both renames inside one hold, on whichever thread this runs: a stop between them left the
+    # new index under the old sentinel, read as fetched minutes ago.
+    with child_usage.stop_signals_held():
+        write_error, index_identity = write_index_file(cache_path, index)
+        if write_error:
+            dtcommon.log("recipe index not cached: " + write_error)
+        else:
+            sentinel_error = write_sentinel(cache_path, INDEX_RAW_URL, index, index_identity)
+            if sentinel_error:
+                # The old sentinel describes the index just replaced, so it goes: without one
+                # the next run refetches. Wasteful, never wrong.
+                dtcommon.log("recipe index sentinel not written: " + sentinel_error)
+                try:
+                    os.remove(sentinel_path(cache_path))
+                except OSError as remove_error:
+                    dtcommon.log("stale recipe index sentinel not removed: {}".format(remove_error))
     return index, INDEX_RAW_URL, None
 
 
@@ -178,8 +200,8 @@ def sentinel_path(cache_path: str) -> str:
     return cache_path + SENTINEL_SUFFIX
 
 
-def read_sentinel(cache_path: str) -> Optional[Dict[str, Any]]:
-    """The recorded fetch facts, or None if there is no sentinel or it is unreadable."""
+def read_sentinel_file(cache_path: str) -> Optional[Dict[str, Any]]:
+    """The sentinel as written, not yet compared with the index (`read_bound_index` does)."""
     try:
         with open(sentinel_path(cache_path), "rb") as handle:
             loaded = json.load(handle)
@@ -188,8 +210,41 @@ def read_sentinel(cache_path: str) -> Optional[Dict[str, Any]]:
     return loaded if isinstance(loaded, dict) else None
 
 
-def write_sentinel(cache_path: str, source: str, index: Dict[str, Any]) -> Optional[str]:
-    """Record a successful fetch. Written after the data file, never before.
+def read_bound_index(
+    cache_path: str,
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """(the sentinel when it names the index read, the index), the index parsed from the same
+    open its identity is taken of (`artifacts.read_bound_json`): a sentinel checked by path and
+    an index read by path again could describe one file and serve another. The index is None
+    when it does not read or has no `shortnames`."""
+    sentinel = read_sentinel_file(cache_path)
+    loaded, identity = artifacts.read_bound_json(cache_path)
+    index = loaded if isinstance(loaded, dict) and "shortnames" in loaded else None
+    if sentinel is None or not identity:
+        return None, index
+    return (sentinel if sentinel.get("index_identity") == identity else None), index
+
+
+def read_sentinel(cache_path: str) -> Optional[Dict[str, Any]]:
+    """The recorded fetch facts, or None if there is no sentinel, it is unreadable, or it does
+    not describe the index on disk now (`index_identity`): a stop between the two renames left
+    the old sentinel vouching for the new index."""
+    try:
+        with open(sentinel_path(cache_path), "rb") as handle:
+            loaded = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(loaded, dict):
+        return None
+    identity = artifacts.file_identity(cache_path)
+    return loaded if identity and loaded.get("index_identity") == identity else None
+
+
+def write_sentinel(
+    cache_path: str, source: str, index: Dict[str, Any], index_identity: List[int]
+) -> Optional[str]:
+    """Record a successful fetch. Written after the data file, never before. `index_identity` is
+    the index this vouches for (`read_sentinel`), as `write_index_file` wrote it.
 
     Order matters: a sentinel without its data would claim freshness for a cache that does not
     exist, which is worse than no sentinel at all.
@@ -201,6 +256,9 @@ def write_sentinel(cache_path: str, source: str, index: Dict[str, Any]) -> Optio
         "source": source,
         "shortname_count": len(index.get("shortnames", {})),
         "identifier_count": len(index.get("identifiers", {})),
+        # The index this describes (`read_sentinel`), from its own write: stat'ed afterwards,
+        # an index another writer put there in between was the one it named.
+        "index_identity": index_identity,
     }
     destination = sentinel_path(cache_path)
     return artifacts.write_json_atomically(destination, payload) or None
@@ -214,7 +272,15 @@ def is_stale(
     A cache someone dropped into place is not fresh merely because its mtime is recent, so an
     absent sentinel is treated as stale rather than trusted.
     """
-    sentinel = read_sentinel(cache_path)
+    return sentinel_staleness(read_sentinel(cache_path), expected_source, max_age_seconds)
+
+
+def sentinel_staleness(
+    sentinel: Optional[Dict[str, Any]],
+    expected_source: str = "",
+    max_age_seconds: int = INDEX_MAX_AGE_SECONDS,
+) -> Tuple[bool, str]:
+    """`is_stale` for a sentinel already read: (stale, reason), None being no sentinel."""
     if sentinel is None:
         return True, "no fetch sentinel"
     fetched = sentinel.get("fetched_epoch")
@@ -226,6 +292,9 @@ def is_stale(
         return True, "cached from {}, now configured for {}".format(
             sentinel.get("source"), expected_source
         )
+    if age < 0:
+        # A clock set back since: the age is unknown, not fresh (`checks_apple.cache_is_stale`).
+        return True, "sentinel dated in the future"
     if age > max_age_seconds:
         return True, "fetched {}h ago".format(age // 3600)
     return False, "fetched {}m ago".format(age // 60)
@@ -236,7 +305,7 @@ def fetch_index(
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     def attempt() -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
         code, stdout, stderr = dtcommon.run(
-            [CURL, "-sfL", "--max-time", "90", INDEX_RAW_URL], timeout=INDEX_FETCH_TIMEOUT
+            [CURL, "-q", "-sfL", "--max-time", "90", INDEX_RAW_URL], timeout=INDEX_FETCH_TIMEOUT
         )
         if code != 0:
             return None, "curl {}: {}".format(code, stderr.strip()[:120])
@@ -251,15 +320,18 @@ def fetch_index(
     return dtcommon.retry_with_backoff("autopkg-index", attempt, retry_policy)
 
 
-def write_index_file(cache_path: str, index: Dict[str, Any]) -> Optional[str]:
-    """Replaced whole or not at all, so a failed write keeps the old index beside its sentinel."""
+def write_index_file(cache_path: str, index: Dict[str, Any]) -> Tuple[Optional[str], List[int]]:
+    """(error, the `file_identity` of the index this wrote). Replaced whole or not at all, so a
+    failed write keeps the old index beside its sentinel."""
     parent = os.path.dirname(cache_path)
     try:
         if parent:
             os.makedirs(parent, exist_ok=True)
     except OSError as directory_error:
-        return "{}: {}".format(cache_path, directory_error)
-    return artifacts.write_json_atomically(cache_path, index, compact=True) or None
+        return "{}: {}".format(cache_path, directory_error), []
+    landed: List[int] = []
+    error = artifacts.write_json_atomically(cache_path, index, compact=True, landed=landed)
+    return error or None, landed
 
 
 def chain_roots(identifiers: Dict[str, Any]) -> Dict[str, str]:

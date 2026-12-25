@@ -42,6 +42,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple, TypedDict
 
 import artifacts
+import child_usage
 import dependencies
 import dtcommon
 import dtconfig
@@ -65,6 +66,14 @@ CACHE_META_SUFFIX = ".meta.json"
 # supported way to pull one, so a few hours behind is every Mac shortly after a release;
 # weeks behind is a setting somebody turned off or a profile suppressing it.
 CONFIG_DATA_GRACE_DAYS_DEFAULT = 7
+# The oldest a cached SOFA feed may be and still answer after a failed fetch (decision *A cached
+# SOFA feed answers a failed fetch for 3 days, and the Apple light's summary says so*). Older, the
+# comparison it would answer is refused as unknown: a month-old feed names no XProtect release
+# from that month, so the Mac reads as current against it.
+STALE_FEED_LIMIT_SECONDS = 3 * 24 * 60 * 60
+# How a cache state from `fetch_sofa_feed` begins when a refetch failed and the cached body
+# answered, which the light's summary names.
+UNVERIFIED_CACHE = "unverified cache, "
 CACHE_META_SCHEMA = 1
 # The shape of the App Store record cache written beside it.
 STORE_RECORDS_SCHEMA = 1
@@ -86,6 +95,8 @@ SOFA_CACHE_NAME = "sofa-macos-feed.json"
 BETA_FEED_URL = "https://sofa.macadmins.io/resources/apple_beta_feed.json"
 BETA_PLATFORM = "macOS"
 BETA_CACHE_NAME = "sofa-beta-feed.json"
+BETA_DETAIL_PREFIX = "Beta feed: "
+BETA_CACHED_CAVEAT = "build compared with a cached SOFA beta feed"
 XPROTECT_CONFIG_PLIST = (
     "/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Info.plist"
 )
@@ -208,7 +219,8 @@ class StoreListing(TypedDict):
 # storefront - and no two of them write the same file, so they run concurrently and are merged
 # afterwards in the fixed order they are appended in. softwareupdate *reads* the SOFA body the
 # xprotect signal may be replacing; the replace is atomic, so it reads the old body or the new.
-Signal = Tuple[str, Callable[[], Tuple[List[str], List[dtcommon.LightFailure], str]]]
+# Each signal returns (details, failures, its stage note, caveats for the summary).
+Signal = Tuple[str, Callable[[], Tuple[List[str], List[dtcommon.LightFailure], str, List[str]]]]
 
 
 class SignalOutcome(TypedDict):
@@ -218,6 +230,8 @@ class SignalOutcome(TypedDict):
     details: List[str]
     failures: List[dtcommon.LightFailure]
     note: str
+    # What the summary has to say about evidence the signal used and could not verify (rule 2).
+    caveats: List[str]
     seconds: float
 
 
@@ -245,13 +259,13 @@ def check_apple(config: Dict[str, Any]) -> dtcommon.Light:
     # non-blocking gaps, which only degraded mode has: in full mode the reason above stops SOFA.
     missing_tools = [gap["tool"] for gap in coverage if not gap["blocks"]]
 
-    def sofa_signal() -> Tuple[List[str], List[dtcommon.LightFailure], str]:
+    def sofa_signal() -> Tuple[List[str], List[dtcommon.LightFailure], str, List[str]]:
         if dependencies_unsatisfied:
             # Without osqueryi or the extension there is no point attempting the sofa queries.
             # Returning rather than being left out keeps the detail in its usual place and keeps
             # the signal named in the stage line: an absent line cannot say whether a stage was
             # skipped or was instant.
-            return ["SOFA: skipped, dependencies unsatisfied"], [], "skipped"
+            return ["SOFA: skipped, dependencies unsatisfied"], [], "skipped", []
         if missing_tools:
             # Degraded: nothing failed, and nothing was compared. Said as not checked, never as
             # current - the release and CVE verdict is exactly what this signal exists for.
@@ -264,6 +278,7 @@ def check_apple(config: Dict[str, Any]) -> dtcommon.Light:
                 ],
                 [],
                 "not checked, {} missing".format(", ".join(missing_tools)),
+                [],
             )
         sofa_details, sofa_failures = evaluate_sofa_light(
             product_version,
@@ -274,31 +289,49 @@ def check_apple(config: Dict[str, Any]) -> dtcommon.Light:
             retry_policy,
             config,
         )
-        return sofa_details, sofa_failures, ""
+        # A list comprehension of the beta track's caveat lines, which name a cached feed.
+        caveats = [
+            line[len(BETA_DETAIL_PREFIX) :]
+            for line in sofa_details
+            if line.startswith(BETA_DETAIL_PREFIX + BETA_CACHED_CAVEAT)
+        ]
+        return sofa_details, sofa_failures, "", caveats
 
-    def xprotect_signal() -> Tuple[List[str], List[dtcommon.LightFailure], str]:
+    def xprotect_signal() -> Tuple[List[str], List[dtcommon.LightFailure], str, List[str]]:
         xprotect_details, xprotect_failures, feed_state = check_xprotect(
             feed_url,
             cache_dir,
             retry_policy,
             int(apple_config.get("config_data_grace_days", CONFIG_DATA_GRACE_DAYS_DEFAULT)),
         )
-        return xprotect_details, xprotect_failures, "sofa feed " + feed_state
+        caveats = []
+        if feed_state.startswith(UNVERIFIED_CACHE):
+            caveats.append(
+                "XProtect compared with a cached SOFA feed ({}), as its refetch failed".format(
+                    feed_state[len(UNVERIFIED_CACHE) :]
+                )
+            )
+        return xprotect_details, xprotect_failures, "sofa feed " + feed_state, caveats
 
-    def softwareupdate_signal() -> Tuple[List[str], List[dtcommon.LightFailure], str]:
+    def softwareupdate_signal() -> Tuple[List[str], List[dtcommon.LightFailure], str, List[str]]:
         if not apple_config.get("scan_softwareupdate", True):
-            return ["softwareupdate: scan disabled by preference"], [], "disabled by preference"
+            return (
+                ["softwareupdate: scan disabled by preference"],
+                [],
+                "disabled by preference",
+                [],
+            )
         pending_details, pending_failures = check_softwareupdate(
-            retry_policy, cache_dir, product_version
+            retry_policy, cache_dir, product_version, feed_url
         )
-        return pending_details, pending_failures, ""
+        return pending_details, pending_failures, "", []
 
-    def store_signal() -> Tuple[List[str], List[dtcommon.LightFailure], str]:
+    def store_signal() -> Tuple[List[str], List[dtcommon.LightFailure], str, List[str]]:
         mas_details, mas_failures, store_state = check_mac_app_store(
             config, cache_dir, product_version
         )
         detailed = dtcommon.counted(len(mas_details), "detail")
-        return mas_details, mas_failures, "{}, {}".format(detailed, store_state)
+        return mas_details, mas_failures, "{}, {}".format(detailed, store_state), []
 
     signals: List[Signal] = [
         ("sofa", sofa_signal),
@@ -307,9 +340,13 @@ def check_apple(config: Dict[str, Any]) -> dtcommon.Light:
         ("mac app store", store_signal),
     ]
     costs: List[str] = []
+    # Returned by each signal and gathered here, on the thread that builds the summary, pass or
+    # fail, in the signals' fixed order.
+    caveats: List[str] = []
     for outcome in dtcommon.in_parallel(run_signal, signals):
         details.extend(outcome["details"])
         failures.extend(outcome["failures"])
+        caveats.extend(outcome["caveats"])
         costs.append(describe_signal(outcome))
     # One stage line for the whole overlapping group: its duration is the wall-clock span, and
     # every signal's own cost is spelled out inside it. Four separate stage lines would each have
@@ -321,6 +358,8 @@ def check_apple(config: Dict[str, Any]) -> dtcommon.Light:
 
     # Only a non-blocking gap is added to the summary: a blocking one is already a reason in it.
     unseen = dtcommon.coverage_summary([gap for gap in coverage if not gap["blocks"]])
+    # Joined after the gaps, so a summary with neither reads as it always has.
+    unseen = "; ".join(part for part in [unseen] + caveats if part)
     if failures:
         light = dtcommon.make_light(
             LIGHT_KEY,
@@ -336,13 +375,17 @@ def check_apple(config: Dict[str, Any]) -> dtcommon.Light:
             LIGHT_KEY,
             LIGHT_LABEL,
             True,
-            # A pass that checked less says so in the sentence the menu shows, not only in a key.
+            # A pass that checked less, or against evidence it could not verify, says so in the
+            # sentence the menu shows, not only in a key.
             "Apple software current as far as checked; " + unseen
             if unseen
             else "Apple software current",
             details,
         )
     light["coverage"] = coverage
+    if caveats:
+        # Kept apart from the summary, which a snooze rewrites from the reasons alone.
+        light["caveat"] = "; ".join(caveats)
     return light
 
 
@@ -364,12 +407,13 @@ def run_signal(signal: Signal) -> SignalOutcome:
     """
     label, work = signal
     started = dtcommon.stage_mark()
-    details, failures, note = work()
+    details, failures, note, caveats = work()
     return {
         "label": label,
         "details": details,
         "failures": failures,
         "note": note,
+        "caveats": caveats,
         "seconds": dtcommon.stage_mark() - started,
     }
 
@@ -493,16 +537,15 @@ def run_osquery_session_stdin(
     extension = dependencies.resolve_path("macadmins_extension", config)
     argv = [osqueryi, "--extension", extension, "--extensions_timeout", "20"]
     try:
-        process = subprocess.Popen(
-            argv,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
+        # In a session of its own and recorded, so a timeout or a stop reaches the extensions
+        # osqueryi forks as well as osqueryi.
+        process = child_usage.spawn(argv, None, None, True, text=True, stderr_to_stdout=True)
+    except child_usage.Stopping as stopping:
+        return None, str(stopping)
     except OSError as os_error:
         return None, "could not launch osqueryi: {}".format(os_error)
     if process.stdin is None:
+        child_usage.stop_and_reap(process)
         return None, "osqueryi stdin unavailable"
 
     script = io.StringIO()
@@ -515,17 +558,25 @@ def run_osquery_session_stdin(
         # Warmup statement first, then block while the extension attaches, then the real work.
         process.stdin.write("select 1;\n")
         process.stdin.flush()
-        time.sleep(EXTENSION_REGISTER_SECONDS)
-        process.stdin.write(script.getvalue())
-        # communicate() flushes and closes stdin itself; closing it here would make it raise.
-        stdout, _ = process.communicate(timeout=OSQUERY_SESSION_TIMEOUT)
+        # Woken by a stop within a poll: a plain sleep held Control-C for the whole pause. On a
+        # stop, osqueryi is stopped and reaped and the batch is never sent.
+        if child_usage.pause_unless_stopping(EXTENSION_REGISTER_SECONDS):
+            child_usage.stop_and_reap(process)
+            return None, osquery_client.QUERY_STOPPING_ERROR
+        # The batch through communicate, under its timeout: a plain write of more than the pipe
+        # holds blocked, with no bound, while osqueryi was not reading.
+        stdout, _ = process.communicate(input=script.getvalue(), timeout=OSQUERY_SESSION_TIMEOUT)
     except subprocess.TimeoutExpired:
-        process.kill()
+        child_usage.stop_and_reap(process)
         return None, "osqueryi session timed out after {}s".format(OSQUERY_SESSION_TIMEOUT)
     # OSError includes BrokenPipeError, which is the one a session that died early raises.
     except OSError as pipe_error:
-        process.kill()
+        child_usage.stop_and_reap(process)
         return None, "osqueryi session failed: {}".format(pipe_error)
+    except BaseException:
+        child_usage.stop_and_reap(process)
+        raise
+    child_usage.untrack(process.pid)
 
     lowered = stdout.lower()
     if "no such table" in lowered:
@@ -653,13 +704,20 @@ def evaluate_beta_track(
     feed, feed_error, cache_state = fetch_sofa_feed(
         beta_feed_url, cache_path, "sofa-beta-feed", retry_policy
     )
-    # Logged rather than returned: this path runs only on a pre-release build, so threading a
-    # third element up through evaluate_sofa_light would be dead weight on every other run.
     dtcommon.log("apple: beta feed " + cache_state)
     if feed_error or feed is None:
         return (
-            ["Beta feed: " + str(feed_error)],
+            [BETA_DETAIL_PREFIX + str(feed_error)],
             [text_keys.failure("beta_feed_unavailable")],
+        )
+    # A detail line rather than a third value: this path runs only on a pre-release build, and
+    # `sofa_signal` lifts the line into the summary's caveats.
+    cached: List[str] = []
+    if cache_state.startswith(UNVERIFIED_CACHE):
+        cached.append(
+            BETA_DETAIL_PREFIX
+            + BETA_CACHED_CAVEAT
+            + " ({}), as its refetch failed".format(cache_state[len(UNVERIFIED_CACHE) :])
         )
 
     train = product_version.split(".")[0]
@@ -672,7 +730,7 @@ def evaluate_beta_track(
     ]
     if not candidates:
         return (
-            ["Beta feed: no macOS {}.x betas listed".format(train)],
+            ["Beta feed: no macOS {}.x betas listed".format(train)] + cached,
             [
                 dtcommon.failure(
                     "no_feed_knows_this_build",
@@ -688,7 +746,7 @@ def evaluate_beta_track(
             train, newest.get("version", "?"), newest_build, newest.get("released", "?")
         ),
         "Running build {} on the beta track".format(build_version),
-    ]
+    ] + cached
     running_key = apple_build_key(build_version)
     newest_key = apple_build_key(newest_build)
     if running_key is None or newest_key is None:
@@ -784,8 +842,8 @@ def fetch_sofa_feed(
     conditional request honors that. A fetch that fails outright falls back to the expired body
     rather than to nothing, because a day-old feed still answers the XProtect comparison.
     """
-    meta = read_json_object(cache_path + CACHE_META_SUFFIX)
-    cached = read_json_object(cache_path)
+    # One open of the body, so the sidecar is compared with the bytes served (`read_bound_cache`).
+    meta, cached = read_bound_cache(cache_path)
     stale, freshness = cache_is_stale(meta, feed_url)
     if not stale and cached is not None:
         return cached, None, "cache hit, " + freshness
@@ -801,33 +859,53 @@ def fetch_sofa_feed(
 
     response, error = dtcommon.retry_with_backoff(retry_label, attempt, retry_policy)
     if error or response is None:
-        if cached is not None:
-            return cached, None, "unverified cache, " + freshness
-        return None, error or "feed unavailable", "miss, nothing cached"
+        if cached is None:
+            return None, error or "feed unavailable", "miss, nothing cached"
+        age = cache_age_seconds(meta or pre_identity_meta(cache_path), feed_url)
+        if age is None or age > STALE_FEED_LIMIT_SECONDS:
+            # Refused rather than used: the cache is past the limit, or its age is unknown.
+            return (
+                None,
+                "{}; the cached feed is {}, past the {}-day limit for a failed fetch".format(
+                    error or "feed unavailable",
+                    "of unknown age" if age is None else "{}h old".format(age // 3600),
+                    STALE_FEED_LIMIT_SECONDS // 86400,
+                ),
+                "refused stale cache, " + freshness,
+            )
+        return cached, None, UNVERIFIED_CACHE + freshness
 
     if response["status"] == 304:
         if cached is None:
             return None, "feed answered 304 with no cached body to serve", "miss, cache unusable"
-        meta_error = write_cache_meta(cache_path, feed_url, etag, True)
+        # The body the sidecar vouched for when it was read, not whatever is there now.
+        meta_error = write_cache_meta(
+            cache_path, feed_url, etag, True, list((meta or {}).get("body_identity") or [])
+        )
         if meta_error:
             dtcommon.log("sofa feed sidecar not written: " + meta_error)
         return cached, None, "not modified (304)"
 
     body = response["body"]
-    write_error = write_feed_cache(cache_path, body)
-    if write_error:
-        dtcommon.log("sofa feed not cached: " + write_error)
-    else:
-        meta_error = write_cache_meta(cache_path, feed_url, response["etag"], False)
-        if meta_error:
-            # Drop the old sidecar rather than leave one describing the body just replaced: it
-            # would otherwise offer a stale ETag for fresh bytes. The next run then refetches
-            # unconditionally, which is wasteful and never wrong.
-            dtcommon.log("sofa feed sidecar not written: " + meta_error)
-            try:
-                os.remove(cache_path + CACHE_META_SUFFIX)
-            except OSError as remove_error:
-                dtcommon.log("stale sofa sidecar not removed: {}".format(remove_error))
+    # Both renames inside one hold, on whichever thread this runs: a stop between them left the
+    # new body under the old sidecar, which the next run read as verified.
+    with child_usage.stop_signals_held():
+        write_error, body_identity = write_feed_cache(cache_path, body)
+        if write_error:
+            dtcommon.log("sofa feed not cached: " + write_error)
+        else:
+            meta_error = write_cache_meta(
+                cache_path, feed_url, response["etag"], False, body_identity
+            )
+            if meta_error:
+                # Drop the old sidecar rather than leave one describing the body just replaced:
+                # it would otherwise offer a stale ETag for fresh bytes. The next run then
+                # refetches unconditionally, which is wasteful and never wrong.
+                dtcommon.log("sofa feed sidecar not written: " + meta_error)
+                try:
+                    os.remove(cache_path + CACHE_META_SUFFIX)
+                except OSError as remove_error:
+                    dtcommon.log("stale sofa sidecar not removed: {}".format(remove_error))
     return response["feed"], None, "downloaded {} bytes".format(len(body))
 
 
@@ -839,6 +917,35 @@ def read_json_object(path: str) -> Optional[Dict[str, Any]]:
     except (OSError, ValueError):
         return None
     return loaded if isinstance(loaded, dict) else None
+
+
+def read_bound_cache(
+    cache_path: str,
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """(the sidecar when it names the body read, the body), the body parsed from the same open
+    its identity is taken of (`artifacts.read_bound_json`). Checked by path and read by path
+    again, a body replaced between the two was served as a verified hit for the feed the sidecar
+    named. The body is None when it does not read or is not an object.
+
+    A sidecar that does not name the body (`body_identity`) reads as no sidecar: a miss,
+    refetched with no ETag. A stop between the body's rename and the sidecar's, past the
+    handler's wait, left the old sidecar vouching for the new body."""
+    meta = read_json_object(cache_path + CACHE_META_SUFFIX)
+    loaded, identity = artifacts.read_bound_json(cache_path)
+    body = loaded if isinstance(loaded, dict) else None
+    if meta is None or not identity or meta.get("body_identity") != identity:
+        return None, body
+    return meta, body
+
+
+def pre_identity_meta(cache_path: str) -> Optional[Dict[str, Any]]:
+    """A sidecar written before sidecars named their body (no `body_identity` key at all), else
+    None. Only for dating the body when a fetch failed: offline, the first run after the upgrade
+    refused the cached feed as of unknown age. A body that replaced the one it dated (a stop
+    between the renames) is newer than it says, so the age it gives errs old. Never for the TTL
+    or the ETag, and gone with the next fetch, whose sidecar names its body."""
+    meta = read_json_object(cache_path + CACHE_META_SUFFIX)
+    return meta if meta is not None and "body_identity" not in meta else None
 
 
 def cache_is_stale(meta: Optional[Dict[str, Any]], expected_source: str) -> Tuple[bool, str]:
@@ -859,9 +966,25 @@ def cache_is_stale(meta: Optional[Dict[str, Any]], expected_source: str) -> Tupl
             meta.get("source"), expected_source
         )
     age = int(time.time()) - fetched
+    if age < 0:
+        # A clock set back since: the age is unknown, not fresh.
+        return True, "sidecar dated in the future"
     if age > WIDEST_CONVERGENCE_WINDOW_SECONDS:
         return True, "verified {}h ago".format(age // 3600)
     return False, "verified {}m ago".format(age // 60)
+
+
+def cache_age_seconds(meta: Optional[Dict[str, Any]], expected_source: str) -> Optional[int]:
+    """Seconds since the cached body was last known good, from its sidecar; None when the sidecar
+    is absent, has no timestamp or describes another feed, since the body's age is then unknown."""
+    if meta is None or str(meta.get("source", "")) != expected_source:
+        return None
+    fetched = meta.get("fetched_epoch")
+    if not isinstance(fetched, int):
+        return None
+    age = int(time.time()) - fetched
+    # A stamp in the future (a clock set back since) is of unknown age, not fresh.
+    return age if age >= 0 else None
 
 
 def conditional_fetch(url: str, etag: str) -> Tuple[Optional[FeedResponse], Optional[str]]:
@@ -871,7 +994,7 @@ def conditional_fetch(url: str, etag: str) -> Tuple[Optional[FeedResponse], Opti
     what it got. JSON is parsed here, inside the retried operation, so a truncated body is
     retried rather than handed upwards as a permanent decode failure.
     """
-    argv = [CURL, "-sfL", "-D", "-", "--max-time", "30"]
+    argv = [CURL, "-q", "-sfL", "-D", "-", "--max-time", "30"]
     if etag:
         argv.extend(["-H", "If-None-Match: " + etag])
     argv.append(url)
@@ -916,8 +1039,11 @@ def split_curl_response(stdout: str) -> Tuple[int, Dict[str, str], str]:
     return status, headers, remaining
 
 
-def write_feed_cache(cache_path: str, body: str) -> Optional[str]:
-    """The body verbatim, so the ETag recorded beside it describes exactly these bytes.
+def write_feed_cache(cache_path: str, body: str) -> Tuple[Optional[str], List[int]]:
+    """(error, the `file_identity` of the body this wrote). The body verbatim, so the ETag
+    recorded beside it describes exactly these bytes, and the identity from the write itself
+    (`artifacts.write_atomically`), so the sidecar names this body and not one another writer
+    put there before the sidecar landed.
 
     Replaced whole or not at all: a body that fails to land leaves the previous one beside the
     previous sidecar, a pair that still agrees, where a truncating write left a prefix under it.
@@ -927,12 +1053,18 @@ def write_feed_cache(cache_path: str, body: str) -> Optional[str]:
         if parent:
             os.makedirs(parent, exist_ok=True)
     except OSError as directory_error:
-        return "{}: {}".format(cache_path, directory_error)
-    return artifacts.write_atomically(cache_path, body) or None
+        return "{}: {}".format(cache_path, directory_error), []
+    landed: List[int] = []
+    return artifacts.write_atomically(cache_path, body, landed=landed) or None, landed
 
 
-def write_cache_meta(cache_path: str, source: str, etag: str, revalidated: bool) -> Optional[str]:
+def write_cache_meta(
+    cache_path: str, source: str, etag: str, revalidated: bool, body_identity: List[int]
+) -> Optional[str]:
     """Record that the cached body was known good just now. Written after the body, never before.
+
+    `body_identity` is the body this vouches for (`read_bound_cache`): the one `write_feed_cache`
+    wrote, or on a 304 the one the old sidecar named. An empty one vouches for nothing.
 
     Order matters: a sidecar without its body would claim freshness for a cache that does not
     exist, which is worse than no sidecar at all. A 304 rewrites only this file, which is what
@@ -945,6 +1077,8 @@ def write_cache_meta(cache_path: str, source: str, etag: str, revalidated: bool)
         "source": source,
         "etag": etag,
         "revalidated": revalidated,
+        # The body this describes (`read_bound_cache`).
+        "body_identity": body_identity,
     }
     return artifacts.write_json_atomically(cache_path + CACHE_META_SUFFIX, payload) or None
 
@@ -1072,9 +1206,11 @@ def read_bundle_version(plist_path: str) -> str:
 
 
 def check_softwareupdate(
-    retry_policy: Dict[str, Any], cache_dir: str, running_macos: str
+    retry_policy: Dict[str, Any], cache_dir: str, running_macos: str, feed_url: str = ""
 ) -> Tuple[List[str], List[dtcommon.LightFailure]]:
     """A full (non-cached) scan; any offered update fails, but a flaky scan is retried first.
+    `feed_url` is SOFA's, whose cached feed each macOS update is compared with
+    (`sofa_latest_by_major`).
 
     Every outcome is published to `apple-updates.json`, a scan that could not run included, so
     the file never outlives the scan that wrote it: the window builds its row from that file, and
@@ -1110,7 +1246,7 @@ def check_softwareupdate(
     updates = parse_offered_updates(combined)
     entries, preferences_note = read_recommended_updates(SOFTWAREUPDATE_PREFERENCES, scan_started)
     unmatched = attach_recommended_updates(updates, entries)
-    compare_with_sofa(updates, sofa_latest_by_major(cache_dir))
+    compare_with_sofa(updates, sofa_latest_by_major(cache_dir, feed_url))
     publish_offered_updates(
         cache_dir, updates, running_macos, preferences=preferences_note, unmatched=unmatched
     )
@@ -1273,13 +1409,31 @@ def attach_recommended_updates(
     ]
 
 
-def sofa_latest_by_major(cache_dir: str) -> Dict[str, str]:
+def sofa_latest_by_major(cache_dir: str, feed_url: str) -> Dict[str, str]:
     """Major version -> the newest release the cached SOFA feed lists for it; empty with no feed.
 
     Keyed by the major of each `Latest.ProductVersion` rather than by parsing `OSVersion`, whose
     value is a marketing name such as `Golden Gate 27`.
+
+    Empty too for a cache past `STALE_FEED_LIMIT_SECONDS`, or of unknown age or of another feed
+    (`cache_age_seconds`): the same limit the SOFA signal refuses such a cache at, since a
+    week-old feed calls a release out since then newer than SOFA's newest.
     """
-    feed = read_json_object(os.path.join(cache_dir, SOFA_CACHE_NAME)) or {}
+    cache_path = os.path.join(cache_dir, SOFA_CACHE_NAME)
+    # The feed compared is the one its sidecar dates (`read_bound_cache`).
+    meta, cached = read_bound_cache(cache_path)
+    age = cache_age_seconds(meta, feed_url)
+    if age is None or age > STALE_FEED_LIMIT_SECONDS:
+        if os.path.exists(cache_path):
+            dtcommon.log(
+                "softwareupdate: SOFA's cached feed is {}, past the {}-day limit, "
+                "so it is not compared".format(
+                    "of unknown age" if age is None else "{}h old".format(age // 3600),
+                    STALE_FEED_LIMIT_SECONDS // 86400,
+                )
+            )
+        return {}
+    feed = cached or {}
     latest: Dict[str, str] = {}
     for entry in feed.get("OSVersions", []) or []:
         newest = entry.get("Latest") if isinstance(entry, dict) else None
@@ -1750,6 +1904,8 @@ def read_store_offers(database: str = "") -> StoreOffers:
         offers["error"] = "no App Store update table at {}".format(path)
         return offers
     scratch = tempfile.mkdtemp(prefix="downtimer-appstore-")
+    # Held for the stop handler, which ends the process without running the `finally` below.
+    child_usage.hold_temporary(scratch)
     try:
         mtimes = []
         for suffix in ("", "-wal", "-shm"):
@@ -1776,6 +1932,7 @@ def read_store_offers(database: str = "") -> StoreOffers:
     except (OSError, sqlite3.Error) as read_error:
         offers["error"] = "App Store update table unreadable: {}".format(read_error)
     finally:
+        child_usage.release_temporary(scratch)
         shutil.rmtree(scratch, ignore_errors=True)
     return offers
 
@@ -2050,7 +2207,7 @@ def fetch_json(url: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     run, so there is no stable document for an ETag to describe. TTL caching above is the lever
     that applies here instead."""
     code, stdout, stderr = dtcommon.run(
-        [CURL, "-sfL", "--max-time", "30", url], timeout=FEED_TIMEOUT
+        [CURL, "-q", "-sfL", "--max-time", "30", url], timeout=FEED_TIMEOUT
     )
     if code != 0:
         return None, "curl {} for {}: {}".format(code, url, stderr.strip()[:120])

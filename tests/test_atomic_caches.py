@@ -13,19 +13,22 @@ write to a file reappears anywhere in the daemon.
 """
 
 import ast
+import contextlib
 import errno
 import json
 import os
 import stat
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock
-from typing import Any, Callable, Dict, List, Optional, Tuple, cast
+from typing import Any, Callable, Dict, Generator, List, Optional, Tuple, cast
 
 import artifacts
 import checks_apple
 import checks_git
+import child_usage
 import cli_tools
 import recipe_index
 
@@ -159,9 +162,9 @@ def recording_writes() -> Tuple[List[str], Any]:
     order: List[str] = []
     real = artifacts.write_atomically
 
-    def record(path: str, content: Any, mode: int = artifacts.FILE_MODE) -> str:
+    def record(path: str, content: Any, *args: Any, **kwargs: Any) -> str:
         order.append(os.path.basename(path))
-        return real(path, content, mode)
+        return real(path, content, *args, **kwargs)
 
     return order, unittest.mock.patch.object(artifacts, "write_atomically", record)
 
@@ -219,6 +222,213 @@ class BodyBeforeSidecar(unittest.TestCase):
             order, ["autopkg-search-index.json", "autopkg-search-index.json.meta.json"]
         )
 
+    def test_each_body_and_its_sidecar_are_replaced_inside_one_stop_hold(self) -> None:
+        # A stop between the two renames left a new body under the old sidecar, read as verified.
+        held: List[bool] = []
+        writes: List[Tuple[str, bool]] = []
+        real = artifacts.write_atomically
+
+        @contextlib.contextmanager
+        def recording_hold() -> Generator[None, None, None]:
+            held.append(True)
+            try:
+                yield
+            finally:
+                held.pop()
+
+        def record(path: str, content: Any, *args: Any, **kwargs: Any) -> str:
+            writes.append((os.path.basename(path), bool(held)))
+            return real(path, content, *args, **kwargs)
+
+        with (
+            unittest.mock.patch.object(child_usage, "stop_signals_held", recording_hold),
+            unittest.mock.patch.object(artifacts, "write_atomically", record),
+        ):
+            self.fetch_feed(os.path.join(self.directory, checks_apple.SOFA_CACHE_NAME))
+            self.fetch_index(os.path.join(self.directory, "autopkg-search-index.json"))
+        self.assertEqual(len(writes), 4)
+        self.assertTrue(all(inside for _, inside in writes), writes)
+
+    def test_a_body_its_sidecar_does_not_describe_is_a_miss_sent_without_an_etag(self) -> None:
+        # A stop between the renames, past the handler's wait, leaves a new body under the old
+        # sidecar: read as a verified hit, the wrong body answered the XProtect comparison.
+        cache_path = os.path.join(self.directory, checks_apple.SOFA_CACHE_NAME)
+        self.fetch_feed(cache_path)
+        artifacts.write_atomically(cache_path, '{"other": true}')
+        asked: List[str] = []
+
+        def conditional(url: str, etag: str) -> Tuple[Any, Optional[str]]:
+            asked.append(etag)
+            return {"status": 200, "body": "{}", "feed": {}, "etag": "f"}, None
+
+        with unittest.mock.patch.object(checks_apple, "conditional_fetch", conditional):
+            _, _, state = checks_apple.fetch_sofa_feed(FEED_URL, cache_path, "sofa", NO_RETRY)
+        self.assertEqual(asked, [""], state)
+
+    def swapped_after_its_identity_is_taken(self, path: str, other: str) -> Any:
+        """A patcher under which `path` is replaced by another writer just after its identity
+        was taken, as a stat followed by a read by path allows."""
+        real = artifacts.file_identity
+
+        def identity(stat_path: str) -> List[int]:
+            found = real(stat_path)
+            if stat_path == path:
+                artifacts.write_atomically(path, other)
+            return found
+
+        return unittest.mock.patch.object(artifacts, "file_identity", identity)
+
+    def test_a_cache_hit_is_the_body_its_sidecar_named(self) -> None:
+        # Checked by path and then read by path again: a body replaced between the two was
+        # served as "cache hit, verified 0m ago" for the feed the sidecar named.
+        cache_path = os.path.join(self.directory, checks_apple.SOFA_CACHE_NAME)
+        self.fetch_feed(cache_path)
+        with (
+            self.swapped_after_its_identity_is_taken(cache_path, '{"other": true}'),
+            unittest.mock.patch.object(
+                checks_apple, "conditional_fetch", return_value=(None, "offline")
+            ),
+        ):
+            feed, _, state = checks_apple.fetch_sofa_feed(FEED_URL, cache_path, "sofa", NO_RETRY)
+        self.assertNotEqual(feed, {"other": True}, state)
+
+    def test_the_newest_releases_are_read_from_the_feed_the_sidecar_named(self) -> None:
+        cache_path = os.path.join(self.directory, checks_apple.SOFA_CACHE_NAME)
+        self.fetch_feed(cache_path)
+        other = json.dumps({"OSVersions": [{"Latest": {"ProductVersion": "99.1"}}]})
+        with self.swapped_after_its_identity_is_taken(cache_path, other):
+            latest = checks_apple.sofa_latest_by_major(self.directory, FEED_URL)
+        self.assertNotIn("99", latest)
+
+    def test_a_fresh_index_is_the_index_its_sentinel_named(self) -> None:
+        cache_path = os.path.join(self.directory, "autopkg-search-index.json")
+        self.fetch_index(cache_path)
+        other = json.dumps({"shortnames": {"Other.download": []}})
+        with (
+            self.swapped_after_its_identity_is_taken(cache_path, other),
+            unittest.mock.patch.object(recipe_index, "fetch_index", return_value=(None, "offline")),
+        ):
+            index, source, _ = recipe_index.load_index(cache_path, NO_RETRY)
+        self.assertNotIn("Other.download", (index or {}).get("shortnames", {}), source)
+
+    def decodes_of(self, cache_path: str) -> Any:
+        """(the list of decodes of `cache_path`, a patcher recording them)."""
+        decodes: List[str] = []
+        real = json.load
+
+        def load(handle: Any, *args: Any, **kwargs: Any) -> Any:
+            if getattr(handle, "name", "") == cache_path:
+                decodes.append(cache_path)
+            return real(handle, *args, **kwargs)
+
+        return decodes, unittest.mock.patch.object(json, "load", load)
+
+    def test_an_expired_index_is_decoded_at_most_once(self) -> None:
+        # Decoded before its age was checked, then again as the fallback of a failed refetch:
+        # two decodes of a 4 MB index, and one for nothing on a refetch that worked.
+        cache_path = os.path.join(self.directory, "autopkg-search-index.json")
+        self.fetch_index(cache_path)
+        sentinel = recipe_index.sentinel_path(cache_path)
+        with open(sentinel) as handle:
+            meta = json.load(handle)
+        meta["fetched_epoch"] = 1
+        with open(sentinel, "w") as handle:
+            json.dump(meta, handle)
+        for fetched, most in (((None, "offline"), 1), (({"shortnames": {}}, None), 0)):
+            with self.subTest(fetched=fetched):
+                decodes, patcher = self.decodes_of(cache_path)
+                with (
+                    patcher,
+                    unittest.mock.patch.object(recipe_index, "fetch_index", return_value=fetched),
+                ):
+                    index, _, _ = recipe_index.load_index(cache_path, NO_RETRY)
+                self.assertIsNotNone(index)
+                self.assertEqual(len(decodes), most)
+
+    def test_an_offline_run_after_an_upgrade_still_dates_the_cached_feed(self) -> None:
+        # A sidecar from before bodies were identified has no `body_identity`: offline, the
+        # first run after the upgrade refused the cached feed as of unknown age.
+        cache_path = os.path.join(self.directory, checks_apple.SOFA_CACHE_NAME)
+        self.fetch_feed(cache_path)
+        sidecar = cache_path + checks_apple.CACHE_META_SUFFIX
+        with open(sidecar) as handle:
+            meta = json.load(handle)
+        del meta["body_identity"]
+        with open(sidecar, "w") as handle:
+            json.dump(meta, handle)
+        with unittest.mock.patch.object(
+            checks_apple, "conditional_fetch", return_value=(None, "curl 6: offline")
+        ):
+            feed, error, state = checks_apple.fetch_sofa_feed(
+                FEED_URL, cache_path, "sofa", NO_RETRY
+            )
+        self.assertEqual((feed, error), ({"fresh": True}, None), state)
+        self.assertTrue(state.startswith(checks_apple.UNVERIFIED_CACHE), state)
+
+    def test_an_index_its_sentinel_does_not_describe_is_stale(self) -> None:
+        cache_path = os.path.join(self.directory, "autopkg-search-index.json")
+        self.fetch_index(cache_path)
+        self.assertFalse(recipe_index.is_stale(cache_path, recipe_index.INDEX_RAW_URL)[0])
+        artifacts.write_atomically(cache_path, '{"shortnames": {"Other.download": []}}')
+        self.assertTrue(recipe_index.is_stale(cache_path, recipe_index.INDEX_RAW_URL)[0])
+
+    def replaced_after_landing(self, body_name: str, other: str) -> Any:
+        """A patcher around the atomic writer under which another writer replaces `body_name`
+        just after this one landed it, before its sidecar is written."""
+        real = artifacts.write_atomically
+
+        def write(path: str, content: Any, *args: Any, **kwargs: Any) -> str:
+            error = real(path, content, *args, **kwargs)
+            if os.path.basename(path) == body_name:
+                real(path, other)
+            return error
+
+        return unittest.mock.patch.object(artifacts, "write_atomically", write)
+
+    def test_a_body_replaced_before_its_sidecar_landed_is_not_vouched_for(self) -> None:
+        # The sidecar stat'ed the body when it was written, so a body another writer put there
+        # in between was the one it named, and read as verified.
+        cache_path = os.path.join(self.directory, checks_apple.SOFA_CACHE_NAME)
+        with self.replaced_after_landing(checks_apple.SOFA_CACHE_NAME, '{"other": true}'):
+            self.fetch_feed(cache_path)
+        self.assertIsNone(checks_apple.read_bound_cache(cache_path)[0])
+
+    def test_an_index_replaced_before_its_sentinel_landed_is_not_vouched_for(self) -> None:
+        cache_path = os.path.join(self.directory, "autopkg-search-index.json")
+        with self.replaced_after_landing(
+            "autopkg-search-index.json", '{"shortnames": {"Other.download": []}}'
+        ):
+            self.fetch_index(cache_path)
+        self.assertIsNone(recipe_index.read_sentinel(cache_path))
+
+    def test_an_index_fetched_in_the_future_is_stale(self) -> None:
+        # A clock set back since: the age is unknown, not fresh, as the SOFA sidecar's is.
+        sentinel = {
+            "fetched_epoch": int(time.time()) + 3600,
+            "source": recipe_index.INDEX_RAW_URL,
+        }
+        stale, reason = recipe_index.sentinel_staleness(sentinel, recipe_index.INDEX_RAW_URL)
+        self.assertTrue(stale, reason)
+
+    def test_an_index_whose_sentinel_did_not_land_drops_the_old_one(self) -> None:
+        cache_path = os.path.join(self.directory, "autopkg-search-index.json")
+        with open(cache_path, "w") as handle:
+            json.dump({"shortnames": {"Old.download": []}}, handle)
+        recipe_index.write_sentinel(
+            cache_path,
+            recipe_index.INDEX_RAW_URL,
+            {"shortnames": {}},
+            artifacts.file_identity(cache_path),
+        )
+        # Past its age, so the index is fetched again.
+        sentinel = recipe_index.read_sentinel(cache_path) or {}
+        sentinel["fetched_epoch"] = 1
+        with open(recipe_index.sentinel_path(cache_path), "w") as handle:
+            json.dump(sentinel, handle)
+        with unittest.mock.patch.object(recipe_index, "write_sentinel", return_value="refused"):
+            self.fetch_index(cache_path)
+        self.assertFalse(os.path.exists(recipe_index.sentinel_path(cache_path)))
+
     def test_an_index_that_does_not_land_gets_no_sentinel(self) -> None:
         cache_path = os.path.join(self.directory, "autopkg-search-index.json")
         with unittest.mock.patch.object(artifacts.os, "write", failing_after_first_write()):
@@ -269,7 +479,7 @@ class EveryCacheWriterKeepsThePromise(unittest.TestCase):
             (
                 "recipe index sentinel",
                 os.path.basename(recipe_index.sentinel_path(index)),
-                lambda: recipe_index.write_sentinel(index, FEED_URL, {"shortnames": {}}),
+                lambda: recipe_index.write_sentinel(index, FEED_URL, {"shortnames": {}}, []),
             ),
             (
                 "sofa feed body",
@@ -279,7 +489,7 @@ class EveryCacheWriterKeepsThePromise(unittest.TestCase):
             (
                 "sofa feed sidecar",
                 checks_apple.SOFA_CACHE_NAME + checks_apple.CACHE_META_SUFFIX,
-                lambda: checks_apple.write_cache_meta(feed, FEED_URL, "e", False),
+                lambda: checks_apple.write_cache_meta(feed, FEED_URL, "e", False, []),
             ),
             (
                 "app store lookup cache",

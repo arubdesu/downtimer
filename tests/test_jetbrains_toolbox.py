@@ -704,6 +704,12 @@ class TheLightHookStaysOutOfTheRecipeLogic(ToolboxRoot):
             unittest.mock.patch.object(checks_autopkg.cli_tools, "publish"),
             unittest.mock.patch.object(resolution_model, "index_override_stems", return_value={}),
             unittest.mock.patch.object(jetbrains_toolbox, "load_state", return_value=state),
+            # autopkg's own cache, which the light walks, at a fixture path rather than the Mac's.
+            unittest.mock.patch.object(
+                resolutions,
+                "operator_autopkg_cache",
+                return_value=os.path.join(self.toolbox, "no-operator-cache"),
+            ),
             # The feed, answered here: the light passes no runner, so the default is real curl.
             unittest.mock.patch.object(
                 jetbrains_toolbox,

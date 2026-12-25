@@ -8,7 +8,9 @@ Consumed by the app's Resolution window and by `resolutions.py --json`.
 """
 
 import argparse
+import contextlib
 import json
+import math
 import os
 import platform
 import plistlib
@@ -20,6 +22,7 @@ from typing import (
     Any,
     Callable,
     Dict,
+    Generator,
     List,
     Mapping,
     Optional,
@@ -41,6 +44,7 @@ import cache_prune
 import categories
 import checks_apple
 import checks_git
+import child_usage
 import cli_removal
 import cli_tools
 import dependencies
@@ -151,6 +155,8 @@ CLI_TOOLS_FILENAME = "cli-tools.json"
 RESOLUTIONS_FILENAME = "resolutions.json"
 # status.json's shape, checked when this module rewrites a light's verdict into it.
 STATUS_SCHEMA = 1
+# status.json's key while resolutions.json is an earlier pass's (`downtimer.publish_report`).
+REPORT_NOT_REFRESHED_KEY = "report_not_refreshed"
 # Which light each category belongs under, so the window groups by light without a second map.
 # Prunes only entries whose directory is absent, leaving order and everything else intact.
 # Written as one line so it is copy-pasteable from the Resolution window.
@@ -493,6 +499,12 @@ def unreadable_backing(category: str, config: Dict[str, Any], status_path: str) 
         return ""
     if not path:
         return "no path is configured for the artifact it reads"
+    return unreadable_document(path, schema, key)
+
+
+def unreadable_document(path: str, schema: int, key: str) -> str:
+    """Why the artifact at `path` does not read with `schema` and its `key` list, or "". With no
+    key it is a pin report, whose own reader knows its shape."""
     if not key:
         _, report_error = pin_reports.load_report(path)
         return "{}: {}".format(os.path.basename(path), report_error) if report_error else ""
@@ -503,6 +515,8 @@ def unreadable_backing(category: str, config: Dict[str, Any], status_path: str) 
         return error
     if not isinstance(document.get(key), list):
         return "{} has no `{}` list".format(os.path.basename(path), key)
+    if not all(isinstance(member, dict) for member in document[key]):
+        return "{} has a `{}` member that is not an object".format(os.path.basename(path), key)
     return ""
 
 
@@ -513,8 +527,12 @@ def recheck_category(
     only_path: str = "",
     refiled: Optional[Dict[str, Dict[str, Any]]] = None,
     measured: Optional[List[str]] = None,
+    walked: Optional[List[operator_cache.Survey]] = None,
 ) -> Tuple[List[Resolution], str, bool]:
     """Re-derive one category from live state.
+
+    `walked` receives an autopkg-cache re-check's walk, for `publish_recheck` to publish under
+    the lock with the rows, and only when it publishes them.
 
     `refiled` receives the fresh record of each repo a git-repos re-check filed in another
     class, for `publish_recheck` to record; see `narrow_git_rows_measured`.
@@ -688,6 +706,8 @@ def recheck_category(
             return [], "{}: {}, so nothing was verified".format(category, not_looked), False
         rows = [row for row in fresh if row["category"] in scope]
     elif category == operator_cache.CATEGORY:
+        # Walked live, and handed back to be written with the rows, so the next report build does
+        # not restore what this cleared from light 3's older walk.
         cache_survey = operator_cache_survey(config, status_path)
         not_looked = (
             operator_cache.measured(cache_survey)
@@ -697,6 +717,8 @@ def recheck_category(
         if not_looked:
             return [], "{}: {}, so nothing was verified".format(category, not_looked), False
         rows = operator_cache.resolve(cache_survey)
+        if walked is not None:
+            walked.append(cache_survey)
         if measured is not None:
             measured.append(operator_cache.standing_sentence(cache_survey))
     elif category in build_caches.TOOL_BY_CATEGORY:
@@ -1633,9 +1655,9 @@ def read_json_rows(path: str, key: str) -> Tuple[List[Dict[str, Any]], bool]:
         except (OSError, ValueError):
             return [], False
         rows = payload.get(key) if isinstance(payload, dict) else payload
-        if not isinstance(rows, list):
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             return [], False
-        return [row for row in rows if isinstance(row, dict)], True
+        return rows, True
     return artifacts.rows_if_written(path, schema, key)
 
 
@@ -1726,9 +1748,9 @@ def build_report(
     # Each finding with fast-forward pull items gets the one line that hands them to the batch
     # tool; the git rows are all in by now, and no row added below has such an item.
     batch_handover.attach(cast(List[Dict[str, Any]], resolutions))
-    cache_survey = operator_cache_survey(config, status_path)
+    # Both read from light 3's surveys, so a report build walks no cache and runs no tool.
+    cache_survey = reported_operator_cache(config, status_path)
     resolutions.extend(operator_cache.resolve(cache_survey))
-    # Read from light 3's survey, so a report build walks no cache and runs no tool.
     resolutions.extend(build_caches.resolve(status_path, config))
     # Hidden items by category: a category whose every item was hidden is not called examined.
     toolchain_hidden: Dict[str, int] = {}
@@ -1738,7 +1760,24 @@ def build_report(
         resolutions.extend(terraform_rows + precommit_rows)
     # Last, once every row that can hand over an `autopkg run` is in, the pin audits' included.
     override_trust.mark_refused(cast(List[Dict[str, Any]], resolutions), trust_verdicts)
-    checked = checked_categories(config, status_path)
+    # A category whose artifact is on disk and did not read shows one row saying so, never none,
+    # in place of the rows read from it. Some resolvers read the same facts from elsewhere, or
+    # read a foreign schema anyway, so a row is kept only when its key is not from the artifact.
+    unreadable = unreadable_backing_rows(config, status_path)
+    lost: Set[str] = set()
+    if unreadable:
+        lost = {row["category"] for row in unreadable}
+        # A list comprehension of the rows not lost with their category's artifact.
+        resolutions = [
+            row
+            for row in resolutions
+            if row["category"] not in lost or row["title_key"] in ROWS_NOT_FROM_THEIR_ARTIFACT
+        ] + unreadable
+    # A category whose artifact did not read is not examined, whatever else examines it: munki's
+    # by the recipe map, while its records are torn.
+    checked = [
+        category for category in checked_categories(config, status_path) if category not in lost
+    ]
     # An empty category reads as checked and clean, which items found and not shown are not, so
     # it reads as not checked instead (decision *A pre-commit or Terraform item is shown only when
     # downtimer knows its fix*).
@@ -1748,7 +1787,7 @@ def build_report(
         if not toolchain_hidden.get(category)
         or any(row["category"] == category for row in resolutions)
     ]
-    # Live rather than read from an artifact, so examined means this build measured the total.
+    # Examined means light 3's last walk measured the total, which `measured` says.
     if cache_survey["threshold_bytes"] and not operator_cache.measured(cache_survey):
         checked = sorted(set(checked + [operator_cache.CATEGORY]))
     report: Dict[str, Any] = {
@@ -1763,6 +1802,100 @@ def build_report(
     }
     drop_switched_off(report, config)
     return report
+
+
+# Every category read from one artifact beside status.json or from the recipe map, which is what
+# `unreadable_backing_rows` checks.
+# Categories whose rows are read from an artifact their re-check does not read, so they are not
+# in `RECHECK_BACKING`: (file beside status.json, schema, list key).
+REPORT_ONLY_BACKING: Dict[str, Tuple[str, int, str]] = {
+    "autopkg-checks": ("recipe-checks.json", RECIPE_CHECKS_SCHEMA, "checks"),
+    # Each manager's category, whose rows `team_managed.resolve` reads from light 3's records.
+    **{
+        category: (team_managed.RECORDS_NAME, team_managed.RECORDS_SCHEMA, "packages")
+        for category in team_managed.CATEGORY_BY_MANAGER.values()
+    },
+}
+# Rows of those categories read from somewhere other than the category's artifact, kept when the
+# artifact does not read: the search-directory row is read from autopkg's preferences, and the
+# two trust rows from the overrides themselves, hashed live (`override_trust`).
+ROWS_NOT_FROM_THEIR_ARTIFACT = (
+    "autopkg-repos.search-path-gone",
+    override_trust.DIFFERS_KEY,
+    override_trust.UNKNOWN_KEY,
+)
+UNREADABLE_ROW_CATEGORIES: Tuple[str, ...] = tuple(
+    sorted(set(RECHECK_BACKING) | set(RECIPE_MAP_CATEGORIES) | set(REPORT_ONLY_BACKING))
+)
+
+
+def unreadable_backing_rows(config: Dict[str, Any], status_path: str) -> List[Resolution]:
+    """One row per category whose artifact is on disk and does not read: torn, not JSON, a
+    schema this daemon does not know, or without its list. Its resolver reads that as no rows,
+    and no rows is how *nothing to do* is spelled, while the light that wrote the artifact can
+    still be failing for it. The re-check refuses the same input (`unreadable_backing`); this is
+    the report saying it. A missing artifact is a light that has not run, which the window shows
+    as not checked, and has no row.
+
+    The row blocks when its light measured a failure for a reason in its category, snoozed or
+    not (`snoozes.measured_failing`), so the reason stays open: with no blocking row left, a
+    re-check of a sibling category would close it. A reason can name several categories,
+    comma-joined. Each file is read once however many categories it
+    backs, since this runs under the state lock on every publish."""
+    status, _ = artifacts.load(status_path, STATUS_SCHEMA)
+    failing: Set[str] = set()
+    for light in status.get("lights") or []:
+        # Measured, not `passed`: a snooze passes the light, and a row that stopped blocking
+        # then would leave the snoozed reason with no blocking row to cover it.
+        if isinstance(light, dict) and snoozes.measured_failing(light):
+            # A set comprehension of the categories this failing light names in its reasons,
+            # each comma-joined list split into its members.
+            failing |= {
+                part
+                for reason in light.get("failures") or []
+                if isinstance(reason, dict)
+                for part in str(reason.get("category", "")).split(",")
+            }
+    rows: List[Resolution] = []
+    # Why each file did not read, by path, so a file backing four categories is parsed once.
+    read_once: Dict[str, str] = {}
+    for unread_category in UNREADABLE_ROW_CATEGORIES:
+        if unread_category in REPORT_ONLY_BACKING:
+            filename, schema, key = REPORT_ONLY_BACKING[unread_category]
+            path = os.path.join(os.path.dirname(status_path), filename)
+        else:
+            path, schema, key = backing_artifact(unread_category, config, status_path)
+        if not path or not os.path.lexists(path):
+            continue
+        if path not in read_once:
+            read_once[path] = unreadable_document(path, schema, key)
+        why = read_once[path]
+        if not why:
+            continue
+        rows.append(
+            make_resolution(
+                category=unread_category,
+                tier=TIER_PER_ITEM,
+                # Never in a category whose rows never block, whatever a reason names.
+                blocks_light=unread_category in failing
+                and unread_category not in categories.QUIET_CATEGORIES,
+                actionable=False,
+                key="report.backing-unreadable",
+                title_args={"name": os.path.basename(path)},
+                detail=(
+                    "The findings in this category are read from {}, which did not read: {}. "
+                    "Unknown is not nothing to do, so this row stands in for them until the "
+                    "file reads again.".format(path, why)
+                ),
+                count=0,
+                command="",
+                command_note=(
+                    "Nothing to run here. The next run of the light that writes it writes it "
+                    "again; Re-check This refuses until then, because it reads the same file."
+                ),
+            )
+        )
+    return rows
 
 
 def build_not_compared(status_path: str, config: Dict[str, Any]) -> List[not_compared.Rollup]:
@@ -2033,13 +2166,20 @@ def recheck_with_evidence(
         only_path = ""
     backing, _, _ = backing_artifact(category, config, status_path)
     watched = [status_path, target] + ([backing] if backing else [])
+    if category == operator_cache.CATEGORY:
+        # Light 3 publishing its walk while this one ran is a newer view, as a republished report
+        # is. Not a clearance basis: this category records none.
+        watched.append(os.path.join(os.path.dirname(target), operator_cache.SURVEY_NAME))
     note = ""
     for attempt in range(1, RECHECK_ATTEMPTS + 1):
         before = published_generation(*watched)
         refiled: Dict[str, Dict[str, Any]] = {}
         measured: List[str] = []
+        walked: List[operator_cache.Survey] = []
+        # Before the walk `recheck_category` takes, for `publish_operator_cache_survey`.
+        attempt_started = time.time()
         rows, note, verified = recheck_category(
-            category, config, status_path, only_path, refiled, measured
+            category, config, status_path, only_path, refiled, measured, walked
         )
         if not verified:
             return observed_result(category, status_path, note)
@@ -2060,6 +2200,8 @@ def recheck_with_evidence(
             asked_path,
             config,
             measured,
+            # A partial over this attempt's walk, run under the lock once the rows will publish.
+            rechecked_survey_steps(status_path, walked[0], attempt_started) if walked else None,
         )
         if not retry:
             return result
@@ -2079,6 +2221,17 @@ def recheck_with_evidence(
     )
 
 
+@contextlib.contextmanager
+def undone_on_exception(steps: List[Callable[[], None]]) -> Generator[None, None, None]:
+    """Runs each of `steps`, as they are by then, when the block raises, then raises again."""
+    try:
+        yield
+    except BaseException:
+        for step in steps:
+            step()
+        raise
+
+
 def publish_recheck(
     category: str,
     status_path: str,
@@ -2092,8 +2245,14 @@ def publish_recheck(
     asked_path: str = "",
     config: Optional[Dict[str, Any]] = None,
     measured: Optional[List[str]] = None,
+    publish_first: Optional[Tuple[Callable[[], str], Callable[[], None]]] = None,
 ) -> Tuple[RecheckResult, bool]:
     """Merge one category's fresh rows in and reconcile its light. (result, retry).
+
+    `publish_first` is (publish, restore) for what the measurement read: an autopkg-cache
+    re-check's walk. Published under the lock before the rows, and put back when the rows then do
+    not write, so the walk and the rows land together. A failed publish writes nothing and
+    answers unknown, since a report build would otherwise restore the rows from the older walk.
 
     `asked_path` is the line the window asked about when the category was re-derived whole
     (`only_path` empty). The merge is the category's and the verdict is the line's: a line that
@@ -2120,7 +2279,15 @@ def publish_recheck(
     # Everything from here on is a read-modify-write of the two published documents, and a
     # scheduled light can be doing the same thing at the same moment - the lights run from
     # LaunchAgents while this runs from the window's button.
-    with artifacts.state_lock(status_path) as lock_error:
+    undo_on_exception: List[Callable[[], None]] = []
+    # A stop signal is held until the documents are written or put back: the handler ends the
+    # process without raising, so neither `undone_on_exception` nor a restore would run, and an
+    # autopkg-cache re-check's walk was left published without its rows.
+    with (
+        artifacts.state_lock(status_path) as lock_error,
+        child_usage.stop_signals_held(),
+        undone_on_exception(undo_on_exception),
+    ):
         if lock_error:
             # Nothing is published without the lock. The fingerprint below narrows the window
             # but cannot close it: with no mutual exclusion a scheduled light can publish in
@@ -2141,6 +2308,17 @@ def publish_recheck(
             return observed_result(
                 category, status_path, ("could not read {}: {}".format(target, load_error))
             ), False
+        if publish_first is not None:
+            first_error = publish_first[0]()
+            if first_error:
+                return observed_result(
+                    category,
+                    status_path,
+                    "{}; nothing was published, so nothing was verified".format(first_error),
+                ), False
+            # Put back on an exception too, before the lock is let go: a resolver that raises
+            # or a stop signal would otherwise leave the walk published without its rows.
+            undo_on_exception.append(publish_first[1])
         status_before, _ = artifacts.load(status_path, STATUS_SCHEMA)
 
         # Widened to plain dicts deliberately: rows kept from the file were not
@@ -2196,6 +2374,16 @@ def publish_recheck(
             # Comprehension: the merged rows without those of a light switched off.
             off_keys = categories.keys_of_lights(dtconfig.lights_off(config))
             ordered = [row for row in ordered if row.get("category") not in off_keys]
+        # A walk this re-check publishes with the rows (`publish_first`, autopkg-cache's) makes
+        # its category examined as a report build reading that walk would: kept as the report
+        # had it, with no walk to read then, the sidebar showed the cleared category as never
+        # looked at until the next report build.
+        examined_before = payload.get("checked")
+        newly_examined = (
+            publish_first is not None
+            and isinstance(examined_before, list)
+            and category not in examined_before
+        )
         # A re-check that found nothing new leaves the file alone. The window re-reads on every
         # rename, and a second click on a row already cleared should change nothing on disk.
         # Compared without snooze marks: rows kept from the file include them and fresh rows do
@@ -2205,8 +2393,11 @@ def publish_recheck(
             != canonical(snoozes.unmarked(payload.get("resolutions")))
             or (canonical(clearances) != canonical(payload.get(CLEARANCES_KEY)))
             or switched_off
+            or newly_examined
         ):
             payload["resolutions"] = ordered
+            if newly_examined and isinstance(examined_before, list):
+                payload["checked"] = sorted(set(examined_before) | {category})
             if clearances:
                 payload[CLEARANCES_KEY] = clearances
             else:
@@ -2215,7 +2406,12 @@ def publish_recheck(
             payload["rechecked_category"] = category
             error = artifacts.publish(target, RESOLUTIONS_SCHEMA, payload)
             if error:
+                if publish_first is not None:
+                    publish_first[1]()
                 return observed_result(category, status_path, error), False
+        # The rows are on disk, or already agreed with the walk, so the walk stays with them
+        # from here: put back on a later exception, it brought a removed folder back.
+        undo_on_exception.clear()
         # Reconciled whenever something was actually verified, not only when the category is
         # empty. What blocks a light is a *blocking* row, and the decision stays where it
         # belongs, in `reconcile_light_verdict`, which reads the whole remaining report and
@@ -2226,6 +2422,7 @@ def publish_recheck(
             status_path,
             ordered,
             examined if isinstance(examined, list) else None,
+            only_path,
         )
         snooze_error = snoozes.apply_published(status_path)
         if snooze_error:
@@ -2596,6 +2793,7 @@ def reconcile_light_verdict(
     status_path: str,
     remaining: List[Dict[str, Any]],
     examined: Optional[List[Any]] = None,
+    only_path: str = "",
 ) -> str:
     """Clear the reasons a light is failing for that the window can show are closed.
 
@@ -2615,9 +2813,12 @@ def reconcile_light_verdict(
     Three limits keep "no blocking rows left" from being a guess:
 
     - **Only about categories somebody looked at.** A category this re-check verified, or one
-      the report build examined (`examined`, the report's `checked`). Absent rows for anything
-      else are not evidence - pin rows with no repo in `GitToolchainRepos`, update rows when
-      recipe-checks.json would not read - and closing a reason over them is the false green.
+      the report build examined (`examined`, the report's `checked`), unless status.json says
+      that report is an earlier pass's (`REPORT_NOT_REFRESHED_KEY`); then a re-check of one item
+      (`only_path`) closes nothing, since the category's other rows are that report's. Absent
+      rows for anything else are not evidence - pin rows with no repo in `GitToolchainRepos`,
+      update rows when recipe-checks.json would not read - and closing a reason over them is the
+      false green.
     - **Blocking rows count whichever light files them.** `dependencies` rows sit under apple
       and back the dependency reasons git and third-party fail for, so filtering rows by this
       light's key closed git's "git is unusable" on any git re-check.
@@ -2633,7 +2834,14 @@ def reconcile_light_verdict(
     if error:
         return "; status.json not updated: {}".format(error)
     verified = set(recheck_scope(category))
-    closable = verified | {str(entry) for entry in (examined or [])}
+    # While the report is an earlier pass's, its `checked` says nothing about a failure this
+    # pass found, so only what this re-check verified closes a reason.
+    stale = REPORT_NOT_REFRESHED_KEY in status
+    if stale and only_path:
+        # One item verified, the category's other rows the stale report's: an empty category
+        # then says nothing about the reason, so nothing closes.
+        return ""
+    closable = verified | (set() if stale else {str(entry) for entry in (examined or [])})
     blocking_categories = {
         str(row.get("category", "")) for row in remaining if row.get("blocks_light")
     }
@@ -2663,8 +2871,12 @@ def reconcile_light_verdict(
         if len(open_reasons) == len(reasons):
             continue
         target["failures"] = open_reasons
+        # What the light could not verify (`caveat`) is no reason, so it stays said, as a snooze
+        # keeps it (`snoozes.apply`).
+        caveat = str(target.get("caveat", ""))
         if open_reasons:
-            target["summary"] = "; ".join(str(reason.get("text", "")) for reason in open_reasons)
+            texts = [str(reason.get("text", "")) for reason in open_reasons]
+            target["summary"] = "; ".join(texts + ([caveat] if caveat else []))
             notes.append(
                 "; {} light: {} cleared, {} left".format(
                     light_key,
@@ -2674,7 +2886,9 @@ def reconcile_light_verdict(
             )
         else:
             target["passed"] = True
-            target["summary"] = "every finding closed; re-scan to measure again"
+            target["summary"] = "every finding closed; re-scan to measure again" + (
+                "; " + caveat if caveat else ""
+            )
             target.pop("verdict_superseded", None)
             notes.append(
                 "; {} light passes: every reason it was failing for is closed".format(light_key)
@@ -2765,7 +2979,10 @@ def resolve_dependencies(
     `measured` is a verdict per tool the caller already took; absent, each is verified here.
     """
     resolutions: List[Resolution] = []
-    # A dict comprehension: the caller's (ok, detail) per tool, or a fresh verification.
+    off = dtconfig.lights_off(config)
+    # A dict comprehension: the caller's (ok, detail) per tool, or a fresh verification. A tool
+    # only a light that is off reads is neither: the caller did not run it and nor does this, so
+    # it has no verdict and no row, as that light's rows are dropped (`drop_switched_off`).
     verdicts = {
         dependency["name"]: (
             measured[dependency["name"]][:2]
@@ -2773,6 +2990,8 @@ def resolve_dependencies(
             else dependencies.verify_dependency(dependency["name"], config)
         )
         for dependency in dependencies.DEPENDENCIES
+        if dependency["required_by"] not in off
+        or (measured is not None and dependency["name"] in measured)
     }
     # Gated on the autopkg binary being *there*, not on it passing its own checks. A recipe is
     # not a remedy you can run through a tool that is missing - and `autopkg` is one of the
@@ -2786,6 +3005,8 @@ def resolve_dependencies(
     degraded, _ = dtconfig.degraded_checks(config)
     for dependency in dependencies.DEPENDENCIES:
         name = dependency["name"]
+        if name not in verdicts:
+            continue
         ok, detail = verdicts[name]
         if ok:
             continue
@@ -5087,7 +5308,10 @@ def read_offered_updates(status_path: str) -> Tuple[List[Dict[str, Any]], str, s
     updates = document.get("updates")
     if not isinstance(updates, list):
         return [], running, "it has no `updates` list"
-    return [entry for entry in updates if isinstance(entry, dict)], running, ""
+    if not all(isinstance(entry, dict) for entry in updates):
+        # `[null]` is no scan that found nothing, so the category is not examined.
+        return [], running, "it has an `updates` member that is not an object"
+    return updates, running, ""
 
 
 def offered_update_name(update: Dict[str, Any]) -> str:
@@ -5130,13 +5354,21 @@ def resolve_mac_app_store(
     a light that had not failed for it, until light 1 next ran; a re-check cannot add a reason.
     """
     path = os.path.join(os.path.dirname(status_path), MAC_APP_STORE_FILENAME)
-    try:
-        with open(path) as handle:
-            payload = json.load(handle)
-    except (OSError, ValueError):
+    # Through the shared reader, schema and list both: read here first, a root array or
+    # `"apps": null` raised in build_report and the whole report kept its earlier copy. What
+    # does not read gives no rows here and one `report.backing-unreadable` row in its place
+    # (`unreadable_backing_rows`).
+    if unreadable_document(path, checks_apple.STORE_RECORDS_SCHEMA, "apps"):
         return []
-    apps = [app for app in payload.get("apps", []) if isinstance(app, dict)]
-    grace_days = int(payload.get("grace_days") or 0)
+    payload, _ = artifacts.load(path, checks_apple.STORE_RECORDS_SCHEMA)
+    apps = list(payload["apps"]) if isinstance(payload.get("apps"), list) else []
+    grace = payload.get("grace_days")
+    # Finite numbers only: `int()` of NaN, or of the infinity JSON reads 1e999 as, raised.
+    grace_days = (
+        int(grace)
+        if isinstance(grace, (int, float)) and not isinstance(grace, bool) and math.isfinite(grace)
+        else 0
+    )
     running_macos = str(payload.get("running_macos", ""))
     if installed is not None:
         # Re-read where the bundle answered, kept as recorded where it is present but unreadable.
@@ -5929,31 +6161,143 @@ def built_package(cache_dir: str, target: str, check: Mapping[str, Any]) -> Tupl
     return package, ""
 
 
-def operator_cache_survey(config: Dict[str, Any], status_path: str) -> operator_cache.Survey:
+def operator_cache_survey(
+    config: Dict[str, Any], status_path: str, derive: bool = True
+) -> operator_cache.Survey:
     """autopkg's own cache measured against its threshold; nothing is walked when that is 0.
 
     The protected paths are gathered here because both are this module's: the package an *already
     built* row hands over (`built_package`, from the light's recipe checks) and the pin reports
     light 2 reads. Clearing the cache removes them, so the row names those inside it.
+
+    `derive` False walks without the held paths and the overrides' folders, for light 3's
+    published walk: every report build derives both again (`reported_operator_cache`), so
+    deriving them for the walk as well spent them twice.
     """
     threshold = operator_cache.threshold_bytes(config)
     if not threshold:
         return operator_cache.survey("", 0, set())
     started = time.monotonic()
     cache_dir = operator_autopkg_cache()
-    protected = protected_cache_paths(config, status_path, cache_dir)
-    found = operator_cache.survey(cache_dir, threshold, protected, cache_download_pins(config))
+    if derive:
+        protected = protected_cache_paths(config, status_path, cache_dir)
+        found = operator_cache.survey(cache_dir, threshold, protected, cache_download_pins(config))
+    else:
+        found = operator_cache.survey(cache_dir, threshold, set())
     unmeasured = operator_cache.measured(found)
     dtcommon.log(
-        "operator cache: {:.2f}s ({}, threshold {}, {} held{})".format(
+        "operator cache: {:.2f}s ({}, threshold {}{}{})".format(
             time.monotonic() - started,
             cache_prune.size_text(found["total_bytes"]),
             cache_prune.size_text(threshold),
-            len(found["held"]),
+            ", {} held".format(len(found["held"])) if derive else "",
             "; not measured: " + unmeasured if unmeasured else "",
         )
     )
     return found
+
+
+def publish_operator_cache_survey(config: Dict[str, Any], status_path: str) -> str:
+    """Light 3: walk autopkg's cache now and publish the walk for report builds to read. Returns
+    an error, "" when published or when a newer walk is already there.
+
+    Walked outside the state lock, published under it, and only when the walk on disk did not
+    start after this one (`operator_cache.published_start`): a re-check that cleared the cache
+    while this was walking published a walk taken after this one's start, and replacing it would
+    bring the cleared total back. Compared by start, not by when the file was written, so a
+    re-check that started first and published while this walked does not refuse this later walk.
+    Written every run even when unchanged, so its date says the walk is current
+    (`operator_cache.SURVEY_MAX_AGE_SECONDS`)."""
+    started = time.time()
+    found = operator_cache_survey(config, status_path, derive=False)
+    support_dir = os.path.dirname(os.path.expanduser(status_path))
+    with artifacts.state_lock(status_path) as lock_error:
+        if lock_error:
+            return lock_error
+        if operator_cache.published_start(support_dir) > started:
+            dtcommon.log("operator cache: a newer walk was published while this one ran; kept it")
+            return ""
+        return operator_cache.publish(support_dir, found, started)
+
+
+def rechecked_survey_steps(
+    status_path: str, found: operator_cache.Survey, started: float
+) -> Tuple[Callable[[], str], Callable[[], None]]:
+    """(publish, restore) for the re-check's walk, both run under the state lock its caller holds.
+
+    `publish` writes the walk unless the stored one is the same, younger than
+    `operator_cache.SURVEY_REFRESH_SECONDS` and started no earlier than this re-check, so a walk
+    that matches an old one still renews its date and the stored start is never older than the
+    re-check that agrees with it; it returns an error. `restore` puts back the
+    file `publish` replaced, for a re-check whose rows then did not publish: the walk and the rows
+    land together or neither does. Its bytes hold the walk's start, and its modification time is
+    kept too, which is what a light's walk is compared with for a file written before walks were
+    stamped (`operator_cache.published_start`): a new one refused that walk."""
+    support_dir = os.path.dirname(os.path.expanduser(status_path))
+    path = os.path.join(support_dir, operator_cache.SURVEY_NAME)
+    # The file's bytes and (atime, mtime) in nanoseconds; None for no file.
+    replaced: List[Optional[Tuple[bytes, Tuple[int, int]]]] = []
+
+    def publish() -> str:
+        stored, _ = operator_cache.published(status_path)
+        age = dtcommon.age_seconds(stored["surveyed_utc"]) if stored is not None else None
+        if stored is not None:
+            stored["surveyed_utc"] = ""
+        # Skipped only while the stored walk started no earlier than this one: kept with an
+        # earlier start, a light walk that started before this re-check could replace it.
+        if (
+            stored == found
+            and age is not None
+            and age < operator_cache.SURVEY_REFRESH_SECONDS
+            and operator_cache.published_start(support_dir) >= started
+        ):
+            return ""
+        try:
+            with open(path, "rb") as handle:
+                previous: Optional[Tuple[bytes, Tuple[int, int]]] = (
+                    handle.read(),
+                    (os.fstat(handle.fileno()).st_atime_ns, os.fstat(handle.fileno()).st_mtime_ns),
+                )
+        except OSError:
+            previous = None
+        error = operator_cache.publish(support_dir, found, started)
+        if not error:
+            replaced.append(previous)
+        return error
+
+    def restore() -> None:
+        if not replaced:
+            return
+        previous = replaced[0]
+        try:
+            if previous is None:
+                os.unlink(path)
+                return
+            error = artifacts.write_atomically(path, previous[0])
+            if error:
+                dtcommon.log("operator cache survey not restored: " + error)
+                return
+            os.utime(path, ns=previous[1])
+        except OSError as restore_error:
+            if previous is not None:
+                dtcommon.log("operator cache survey not restored: {}".format(restore_error))
+
+    return publish, restore
+
+
+def reported_operator_cache(config: Dict[str, Any], status_path: str) -> operator_cache.Survey:
+    """Light 3's last walk of autopkg's cache, for a report build: today's threshold, and the held
+    paths derived again, since a package an *Updates ready* row hands over can postdate the walk."""
+    threshold = operator_cache.threshold_bytes(config)
+    # Lambdas, so the protected paths are gathered only once the survey names a root, and the
+    # overrides' folders only once it has two folders to group.
+    return operator_cache.reported(
+        status_path,
+        threshold,
+        lambda root: protected_cache_paths(config, status_path, root),
+        operator_autopkg_cache,
+        lambda: cache_download_pins(config),
+    )
 
 
 def cache_download_pins(config: Dict[str, Any]) -> Dict[str, override_download.Pin]:
@@ -6429,9 +6773,15 @@ def publish(
     snoozes.apply_documents(status_path, status, report)
     error = artifacts.publish(target, RESOLUTIONS_SCHEMA, report)
     if not error and not status_error and canonical(status) != status_before:
-        error = artifacts.publish(status_path, STATUS_SCHEMA, status)
+        # The report landed, so this is no report error: returned as one, the pass marked the
+        # new report not refreshed. The light draws without its snooze until the next pass.
+        snooze_error = artifacts.publish(status_path, STATUS_SCHEMA, status)
+        if snooze_error:
+            dtcommon.log("status.json snooze marks not written: " + snooze_error)
     return error or None
 
 
 if __name__ == "__main__":
+    # Its children run in sessions of their own, so a stop meant for this process stops them too.
+    child_usage.stop_children_on_signals()
     sys.exit(main(sys.argv[1:]))

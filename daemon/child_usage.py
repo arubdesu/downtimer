@@ -23,17 +23,41 @@ osquery's watchdog stops a worker over its limits; the caller keeps the child ou
 are drained by daemon threads that are given up on after `READER_GRACE_SECONDS` once the child is
 reaped, because a grandchild holding a pipe open must not hang a light.
 
+**Process groups.** Every child starts in a session of its own (`start_new_session`), so it leads
+a process group holding everything it starts, and a stop signals that group (`stop`): `autopkg`'s
+`curl` and `hdiutil` are stopped with it rather than left running after a timeout. A grandchild
+that starts a session of its own is out of reach, as it is of any signal sent here.
+
+A child in a session of its own is also out of reach of a signal meant for the daemon: the app's
+re-check ceiling signals the re-check's group, launchd its job, a terminal its foreground group.
+So every child group is recorded while its leader is unreaped (`track`, `untrack`), and each entry
+point that runs children calls `stop_children_on_signals`: on SIGTERM, SIGINT or SIGHUP the
+handler stops every recorded group (`stop_live_groups`), then hands the signal on. SIGKILL cannot
+be caught, so a daemon killed outright still leaves its children; the app and launchd send SIGTERM
+first.
+
+The handler first sets a stopping flag (`stopping`). From then on `spawn` refuses to start a child
+(`Stopping`, which `dtcommon.run` answers as a timeout), and `track` kills a group recorded after
+it: a worker thread between its Popen and its `track` when the signal lands. A signal landing
+while the main thread is inside `spawn` is held until the child is recorded, then handled, so the
+handler never ends the process between a fork and its record. The record's lock is reentrant,
+because the handler runs on the main thread between any two bytecodes, including inside `track`.
+
 Seam: everything that measures a child is behind `run_measured` and `process_usage`, so T51 can
 replace this module with the Swift helper or a Swift runner without touching a caller.
 """
 
+import contextlib
 import ctypes
 import os
 import resource
+import shutil
+import signal
 import subprocess
+import sys
 import threading
 import time
-from typing import IO, Dict, List, Optional, Sequence, Tuple, TypedDict
+from typing import IO, Any, Dict, Generator, List, Optional, Sequence, Set, Tuple, TypedDict
 
 RUSAGE_INFO_V6 = 6
 # <sys/wait.h>: idtype P_PID, and the options. WNOWAIT leaves the child waitable.
@@ -51,6 +75,44 @@ FIRST_POLL_SECONDS = 0.005
 LAST_POLL_SECONDS = 0.25
 KILL_GRACE_SECONDS = 2.0
 READER_GRACE_SECONDS = 5.0
+# How long a stop on the daemon's own signal waits for the groups' SIGTERM before SIGKILL: short,
+# because the app sends SIGKILL to the daemon 2 seconds after its SIGTERM, and a handler cut off
+# by it would leave the groups running.
+SIGNAL_STOP_GRACE_SECONDS: float = 0.5
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+# The process group of every child started in a session of its own and not yet reaped.
+_live_groups: "set[int]" = set()
+# Reentrant: the stop handler takes it on the main thread, which may already hold it.
+_live_groups_lock = threading.RLock()
+# Set by the stop handler before anything else; never cleared, since the process is ending.
+_stop_requested: List[bool] = []
+# How deep the main thread is in `spawn`, and the stop signals held until it is out.
+_main_spawn_depth: List[int] = [0]
+_held_signals: List[int] = []
+# Set while a stop handler's cleanup runs, so a second stop signal does not cut it short.
+_cleanup_running: List[bool] = []
+# Files and folders made for a child and removed by its caller once done (`hold_temporary`),
+# which the stop handler removes too, since it ends the process without running a `finally`.
+_temporary_paths: Set[str] = set()
+# Processes outside every recorded group that the stop handler sends SIGTERM (`hold_process`):
+# pid to the name it must still have, so a pid reused since is left alone.
+_held_processes: Dict[int, str] = {}
+# `proc_name`'s buffer: MAXCOMLEN is 16, and a longer buffer holds the 32-byte p_name.
+PROCESS_NAME_BYTES = 64
+# Launches under way on threads other than the main one, which the handler waits for.
+_spawns_in_flight: List[int] = [0]
+_in_flight_lock = threading.Lock()
+# How long the handler waits for those launches to be recorded, each then killed by `track`.
+# With `SIGNAL_STOP_GRACE_SECONDS`, inside the 2 seconds the app gives a daemon before its
+# SIGKILL (`RecheckOutcome.terminationGrace`).
+IN_FLIGHT_WAIT_SECONDS = 1.0
+# How long `stop` waits for a leader to exit after its SIGKILL before it returns anyway.
+SIGKILL_WAIT_SECONDS = 5.0
+# How long a caller's reap after `stop` waits (`reap`) before it leaves the child unreaped.
+REAP_WAIT_SECONDS = 1.0
+# How often a retry's pause (`pause_unless_stopping`) and `dtcommon.in_parallel`'s main thread look
+# at the stopping flag.
+STOP_POLL_SECONDS = 0.25
 # The fields of `struct rusage_info_v6` after ri_uuid, in the SDK header's order (macOS 27.3 SDK,
 # <sys/resource.h>). The buffer is the header's size; an older kernel fills a prefix of it.
 RUSAGE_V6_FIELDS = (
@@ -177,6 +239,8 @@ def library() -> Optional[ctypes.CDLL]:
                     ctypes.c_int,
                 ]
                 loaded.waitid.restype = ctypes.c_int
+                loaded.proc_name.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+                loaded.proc_name.restype = ctypes.c_int
                 loaded.mach_absolute_time.argtypes = []
                 loaded.mach_absolute_time.restype = ctypes.c_uint64
             _library.append(loaded)
@@ -334,14 +398,30 @@ def run_measured(
     OSError as Popen does when the program cannot be started, for the caller to word.
     """
     started = time.monotonic()
-    process = subprocess.Popen(
-        list(argv),
-        cwd=cwd,
-        env=env,
-        stdin=subprocess.PIPE if stdin_bytes is not None else None,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
+    process = spawn(argv, cwd, env, stdin_bytes is not None)
+    try:
+        return wait_measured(process, started, timeout, limits, stdin_bytes)
+    except BaseException:
+        # Any exception out of the wait stops the group: only untracked, the child ran on. Its
+        # pipes are left to their threads (`drain`, `feed`, which closes stdin): closed under a
+        # thread blocked in `read`, the close waited for that read, so on a pipe an escaped
+        # descendant holds, Control-C waited for the descendant to exit.
+        if process.returncode is None:
+            stop(process)
+            reap(process)
+        raise
+    finally:
+        untrack(process.pid)
+
+
+def wait_measured(
+    process: "subprocess.Popen[bytes]",
+    started: float,
+    timeout: float,
+    limits: Limits,
+    stdin_bytes: Optional[bytes],
+) -> MeasuredRun:
+    """`run_measured`'s polling loop, from the child's start to its reap."""
     out_chunks: List[bytes] = []
     err_chunks: List[bytes] = []
     readers = [drain(process.stdout, out_chunks), drain(process.stderr, err_chunks)]
@@ -368,12 +448,35 @@ def run_measured(
             break
         time.sleep(delay)
         delay = min(delay * 2, LAST_POLL_SECONDS)
+    # The timeout also covers reading the output and writing the input: a descendant left in the
+    # group holding a pipe is stopped at the deadline, while the unreaped leader still holds the
+    # group id.
+    pipes = readers + ([writer] if writer else [])
+    if not (timed_out or stopped):
+        for thread in pipes:
+            thread.join(max(0.0, started + timeout - time.monotonic()))
+        if any(thread.is_alive() for thread in pipes):
+            timed_out = True
+            stop(process)
     mark = time.perf_counter()
     usage = process_usage(process.pid)
     measuring += time.perf_counter() - mark
-    code = process.wait()
-    for thread in readers + ([writer] if writer else []):
-        thread.join(READER_GRACE_SECONDS)
+    reaped = reap(process) if (timed_out or stopped) else process.wait()
+    # Answered as the SIGKILL it was sent when it did not exit: a stop, timed out or over a limit.
+    code = reaped if reaped is not None else -signal.SIGKILL
+    # One grace for all of them: joined one after another, each took the whole grace on a pipe
+    # an escaped descendant holds, up to three times `READER_GRACE_SECONDS` in all.
+    readers_deadline = time.monotonic() + READER_GRACE_SECONDS
+    for thread in pipes:
+        thread.join(max(0.0, readers_deadline - time.monotonic()))
+    # Closed once its reader is done; a reader still blocked on a pipe a descendant holds keeps
+    # it, since closing under a read raises in that thread.
+    for stream, reader in zip((process.stdout, process.stderr), readers):
+        if stream is not None and not reader.is_alive():
+            try:
+                stream.close()
+            except OSError:
+                pass
     return {
         "code": code,
         "stdout": b"".join(out_chunks),
@@ -385,20 +488,358 @@ def run_measured(
     }
 
 
-def stop(process: "subprocess.Popen[bytes]") -> None:
-    """SIGTERM, then SIGKILL past the grace, waiting for the exit without reaping it."""
-    try:
-        process.terminate()
-    except OSError:
+def stop(process: "subprocess.Popen[Any]") -> None:
+    """SIGTERM to the child's process group, then SIGKILL to the group past the grace, waiting for
+    the child's exit without reaping it. The group is the child's own (`start_new_session`), and
+    its id cannot be reused while the unreaped child holds it, so the signal reaches nothing else.
+
+    The SIGKILL goes to the group whether or not the leader exited inside the grace: a grandchild
+    that ignores SIGTERM outlives a leader that obeys it, and an early return left it running."""
+    if not signal_group(process, signal.SIGTERM):
         return
     deadline = time.monotonic() + KILL_GRACE_SECONDS
-    while time.monotonic() < deadline:
-        if exited_unreaped(process.pid):
-            return
+    while time.monotonic() < deadline and not exited_unreaped(process.pid):
         time.sleep(FIRST_POLL_SECONDS * 4)
-    try:
-        process.kill()
-    except OSError:
-        return
-    while not exited_unreaped(process.pid):
+    signal_group(process, signal.SIGKILL)
+    # Bounded: a leader stuck in the kernel does not exit on SIGKILL. The caller's reap is
+    # bounded too (`reap`).
+    deadline = time.monotonic() + SIGKILL_WAIT_SECONDS
+    while time.monotonic() < deadline and not exited_unreaped(process.pid):
         time.sleep(FIRST_POLL_SECONDS)
+
+
+def signal_group(process: "subprocess.Popen[Any]", signal_number: int) -> bool:
+    """Send `signal_number` to the group `process` leads; False when nothing is left to signal.
+
+    The group is known from the start (`start_new_session` makes the child's pid its group id),
+    so it is signaled by that id even after the leader exited, while it is unreaped and holds the
+    id. `getpgid` fails on a zombie leader, which is why it is not asked. A group with only a
+    zombie left answers EPERM on macOS, which is nothing to signal; ESRCH is no group at all."""
+    try:
+        os.killpg(process.pid, signal_number)
+    except (ProcessLookupError, PermissionError):
+        return False
+    except OSError:
+        try:
+            process.send_signal(signal_number)
+        except OSError:
+            return False
+    return True
+
+
+class Stopping(OSError):
+    """A child not started because this process is stopping."""
+
+
+def stopping() -> bool:
+    """Whether a stop signal has reached this process's handler."""
+    return bool(_stop_requested)
+
+
+def pause_unless_stopping(seconds: float) -> bool:
+    """Sleep `seconds`, waking within `STOP_POLL_SECONDS` of a stop signal; True when stopping.
+
+    For a retry's pause on a pool worker: Python joins running workers at exit, so a 120-second
+    pause held Control-C for as long. A poll, not an Event the handler sets, because the handler
+    runs on the main thread between any two bytecodes, and setting an Event there while the main
+    thread holds its lock would wait for ever."""
+    deadline = time.monotonic() + seconds
+    while not _stop_requested:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(remaining, STOP_POLL_SECONDS))
+    return True
+
+
+def spawn(
+    argv: Sequence[str],
+    cwd: Optional[str],
+    env: Optional[Dict[str, str]],
+    with_stdin: bool,
+    text: bool = False,
+    stderr_to_stdout: bool = False,
+) -> "subprocess.Popen[Any]":
+    """Popen in a session of its own, piped, and recorded (`track`). Raises `Stopping` once a stop
+    signal arrived, and OSError as Popen does. On the main thread a stop signal arriving inside
+    is held until the child is recorded, then handled; on any other the launch is counted in
+    flight, and the handler waits for it before the process ends. `text` and
+    `stderr_to_stdout` are Popen's `text` and `stderr=STDOUT`."""
+    on_main = threading.current_thread() is threading.main_thread()
+    if on_main:
+        _main_spawn_depth[0] += 1
+    else:
+        with _in_flight_lock:
+            _spawns_in_flight[0] += 1
+    try:
+        if _stop_requested:
+            raise Stopping("not started, because this process is stopping: " + argv[0])
+        process = subprocess.Popen(
+            list(argv),
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.PIPE if with_stdin else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT if stderr_to_stdout else subprocess.PIPE,
+            text=text,
+            start_new_session=True,
+        )
+        track(process.pid)
+        return process
+    finally:
+        if on_main:
+            release_held_signals()
+        else:
+            with _in_flight_lock:
+                _spawns_in_flight[0] -= 1
+
+
+def release_held_signals() -> None:
+    """End one hold on the main thread (`spawn`, `stop_signals_held`); when it was the last, raise
+    the first stop signal that arrived during it, so the handler runs now."""
+    _main_spawn_depth[0] -= 1
+    if not _main_spawn_depth[0] and _held_signals:
+        held = _held_signals[0]
+        _held_signals.clear()
+        signal.raise_signal(held)
+
+
+@contextlib.contextmanager
+def stop_signals_held() -> Generator[None, None, None]:
+    """A stop signal arriving inside the block is handled once the block ends, on the main thread,
+    where the handler runs. On another thread the block is counted with the launches in flight,
+    so the handler waits for it, for at most `IN_FLIGHT_WAIT_SECONDS`, before it ends the process
+    (`wait_for_launches_in_flight`). For a commit of more than one file and its rollback: the
+    handler ends the process without raising, so neither a `finally` nor an `except` in the block
+    would run, and the files would be left half committed."""
+    if threading.current_thread() is not threading.main_thread():
+        with _in_flight_lock:
+            _spawns_in_flight[0] += 1
+        try:
+            yield
+        finally:
+            with _in_flight_lock:
+                _spawns_in_flight[0] -= 1
+        return
+    _main_spawn_depth[0] += 1
+    try:
+        yield
+    finally:
+        release_held_signals()
+
+
+def reap(process: "subprocess.Popen[Any]") -> Optional[int]:
+    """The child's exit status, waited for at most `REAP_WAIT_SECONDS`; None, logged, when it has
+    not exited by then. For the reap after `stop`: a child stuck in uninterruptible I/O (a dead
+    network mount) does not exit on SIGKILL, and an unbounded `wait` held a pool worker, and
+    the light's run lock, for ever. Such a child is left for `subprocess` to reap later."""
+    try:
+        return process.wait(timeout=REAP_WAIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        sys.stderr.write("child {} did not exit after SIGKILL; left unreaped\n".format(process.pid))
+        return None
+
+
+def stop_and_reap(process: "subprocess.Popen[Any]") -> None:
+    """`stop` its group, reap it (`reap`, bounded), close its pipes and drop its record: for a
+    child `spawn` started that is abandoned on a timeout or a broken pipe."""
+    try:
+        # Once reaped, its pid, and so its group id, can be another process's.
+        if process.returncode is None:
+            stop(process)
+            reap(process)
+    finally:
+        untrack(process.pid)
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+
+
+def track(pid: int) -> None:
+    """Record a child's group, which its pid names, until `untrack` after its reap. A group
+    recorded after a stop signal is killed at once: the handler's list was taken before it."""
+    # The flag first, and the SIGKILL without the lock, so a child started while stopping is
+    # not left running while this thread waits for the lock the handler may hold.
+    if _stop_requested:
+        kill_group(pid)
+    with _live_groups_lock:
+        _live_groups.add(pid)
+    if _stop_requested:
+        kill_group(pid)
+
+
+def kill_group(pid: int) -> None:
+    """SIGKILL to the group `pid` leads; nothing when it is gone."""
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def untrack(pid: int) -> None:
+    with _live_groups_lock:
+        _live_groups.discard(pid)
+
+
+def stop_live_groups() -> int:
+    """SIGTERM every recorded child group, SIGKILL them all after `SIGNAL_STOP_GRACE_SECONDS`.
+    Returns how many groups were signaled. For the daemon's own stop; a group already gone, or
+    holding only a zombie, is skipped. The SIGKILL goes to the groups recorded by then too, so one
+    started during the grace is not missed."""
+    with _live_groups_lock:
+        groups = set(_live_groups)
+    signaled = 0
+    for group in sorted(groups):
+        try:
+            os.killpg(group, signal.SIGTERM)
+            signaled += 1
+        except OSError:
+            continue
+    if signaled:
+        time.sleep(SIGNAL_STOP_GRACE_SECONDS)
+    with _live_groups_lock:
+        groups |= _live_groups
+    for group in sorted(groups):
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except OSError:
+            continue
+    return signaled
+
+
+# Every handler `stopping_handler` made, so a second install recognizes its own.
+_stopping_handlers: List[Any] = []
+
+
+def stop_children_on_signals() -> None:
+    """Install the handler that stops every child group on SIGTERM, SIGINT and SIGHUP, then
+    passes the signal to what was there before: Python's KeyboardInterrupt for SIGINT, else the
+    default action, which ends the process with that signal. Only the main thread can install a
+    handler; from any other this does nothing. Installing twice keeps one handler."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+    for signal_number in STOP_SIGNALS:
+        previous = signal.getsignal(signal_number)
+        # An ignored signal stays ignored (`nohup`): handling it would set the stopping flag and
+        # refuse every later child while the process went on running.
+        if previous in _stopping_handlers or previous == signal.SIG_IGN:
+            continue
+        signal.signal(signal_number, stopping_handler(previous))
+
+
+def hold_temporary(path: str) -> None:
+    """Have the stop handler remove `path`, a file or folder made for a child, if the process is
+    stopped before its caller removes it and calls `release_temporary`."""
+    if path:
+        _temporary_paths.add(path)
+
+
+def release_temporary(path: str) -> None:
+    """`path` is removed, or about to be, by its caller."""
+    _temporary_paths.discard(path)
+
+
+def process_name(pid: int) -> str:
+    """The process's name (`proc_name`), or "" when it is gone or libSystem is not loaded yet.
+    Reads the library without its lock, since the stop handler calls it on the main thread,
+    which may hold that lock."""
+    libsystem = _library[0] if _library else None
+    if libsystem is None:
+        return ""
+    buffer = ctypes.create_string_buffer(PROCESS_NAME_BYTES)
+    if libsystem.proc_name(pid, buffer, PROCESS_NAME_BYTES) <= 0:
+        return ""
+    return buffer.value.decode("utf-8", "replace")
+
+
+def hold_process(pid: int, name: str) -> None:
+    """Have the stop handler SIGTERM `pid`, a process outside every recorded group that a child
+    left running, while it is still named `name`, until `release_process`."""
+    library()
+    _held_processes[pid] = name
+
+
+def release_process(pid: int) -> None:
+    """`pid` is stopped, or gone, by its caller's own means."""
+    _held_processes.pop(pid, None)
+
+
+def stop_held_processes() -> int:
+    """SIGTERM every held process that still has its name; for the stop handler. Returns how
+    many were signaled."""
+    signaled = 0
+    for pid, name in list(_held_processes.items()):
+        if process_name(pid) != name:
+            continue
+        try:
+            os.kill(pid, signal.SIGTERM)
+            signaled += 1
+        except OSError:
+            continue
+    return signaled
+
+
+def remove_temporaries() -> None:
+    """Remove every held path; for the stop handler, after the child groups are stopped."""
+    for path in list(_temporary_paths):
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        _temporary_paths.discard(path)
+
+
+def wait_for_launches_in_flight() -> None:
+    """Wait, for at most `IN_FLIGHT_WAIT_SECONDS`, for launches on other threads to be recorded.
+    Each is killed by `track`, since the flag is set; ending the process first would leave a
+    child forked and never recorded."""
+    deadline = time.monotonic() + IN_FLIGHT_WAIT_SECONDS
+    while _spawns_in_flight[0] and time.monotonic() < deadline:
+        time.sleep(FIRST_POLL_SECONDS)
+
+
+def stopping_handler(previous: Any) -> Any:
+    """A handler that stops the child groups, then does what `previous` would have."""
+
+    def handle(signal_number: int, frame: Any) -> None:
+        # First, so a child started from here on is refused or killed (`spawn`, `track`).
+        if not _stop_requested:
+            _stop_requested.append(True)
+        if _cleanup_running:
+            # A later stop signal, landing inside the first one's cleanup: the first owns it and
+            # ends the process once its SIGKILL is sent. Handled here, it found the record empty
+            # once a worker had reaped the leader, and ended the process before that SIGKILL.
+            return
+        if _main_spawn_depth[0]:
+            # The main thread is between a fork and its record, or inside a commit
+            # (`stop_signals_held`); raised again once that ends.
+            _held_signals.append(signal_number)
+            return
+        _cleanup_running.append(True)
+        try:
+            stop_live_groups()
+            # Outside every group, so not stopped by it: an ssh master `daemon()`ized itself.
+            stop_held_processes()
+            wait_for_launches_in_flight()
+            # After the groups are stopped, so nothing is still using them: ended by the
+            # signal, the process runs no `finally`, and an osquery session's socket folder and
+            # autoload file stayed behind on every stopped run.
+            remove_temporaries()
+        finally:
+            _cleanup_running.clear()
+        if callable(previous):
+            previous(signal_number, frame)
+            return
+        if previous == signal.SIG_IGN:
+            return
+        signal.signal(signal_number, signal.SIG_DFL)
+        os.kill(os.getpid(), signal_number)
+
+    _stopping_handlers.append(handle)
+    return handle

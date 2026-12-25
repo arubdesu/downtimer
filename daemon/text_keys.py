@@ -32,7 +32,7 @@ import dtcommon
 
 # Prefixes for keys whose call site writes rows into several categories (a cache per tool, a pin
 # audit per kind, a package manager per category). Every other key starts with its category.
-AREAS = frozenset({"build-caches", "pins", "team-managed"})
+AREAS = frozenset({"build-caches", "pins", "report", "team-managed"})
 # The catalog key of a failure reason: `reason.` and the reason, so it can never equal a title's
 # key or the English an app literal is keyed by.
 REASON_PREFIX = "reason."
@@ -84,6 +84,8 @@ TITLES: Dict[str, Title] = {
         "{} clear a second copy of a product from AutoPkg's cache", "line"
     ),
     "autopkg-cache.not-measured": fixed("AutoPkg's cache size was not measured"),
+    # resolutions: a category whose artifact is there and did not read, in any category
+    "report.backing-unreadable": fixed("{name} did not read, so these findings are not shown"),
     "autopkg-cache.over-threshold": counted(
         "{} clear AutoPkg's cache, {over} over its {threshold} threshold, by recipe", "line"
     ),

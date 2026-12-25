@@ -80,6 +80,14 @@ class TheInventoryReadsPastAForeignReceipt(unittest.TestCase):
         os.chmod(self.tool_path, os.stat(self.tool_path).st_mode | stat.S_IXUSR)
         self.receipt_readers: List[Optional[Callable[[str], str]]] = []
         self.swept: Dict[str, Tuple[str, str]] = {}
+        # Where the OS ships a copy, and each (path, runner) its version was asked with.
+        self.bundled_at = ""
+        self.flag_asked: List[Tuple[str, Any]] = []
+
+    def version_from_flag(self, path: str, runner: Any = None) -> str:
+        """`version_from_flag` answering 0.5, recording which runner each path was asked with."""
+        self.flag_asked.append((path, runner))
+        return "0.5"
 
     def without_executing(
         self, path: str, runner: Any = None, receipt_reader: Any = None
@@ -105,7 +113,7 @@ class TheInventoryReadsPastAForeignReceipt(unittest.TestCase):
                 binary_version, "read_version_without_executing", self.without_executing
             ),
             # A named tool may reach its flag; a fake that answers proves which path ran.
-            unittest.mock.patch.object(binary_version, "version_from_flag", return_value="0.5"),
+            unittest.mock.patch.object(binary_version, "version_from_flag", self.version_from_flag),
             unittest.mock.patch.object(
                 cli_tools,
                 "signing_for",
@@ -116,7 +124,7 @@ class TheInventoryReadsPastAForeignReceipt(unittest.TestCase):
             ),
             unittest.mock.patch.object(cli_tools, "annotate_recipe"),
             unittest.mock.patch.object(cli_tools, "other_copies_on_path", return_value=[]),
-            unittest.mock.patch.object(cli_tools, "os_bundled_copy", return_value=""),
+            unittest.mock.patch.object(cli_tools, "os_bundled_copy", return_value=self.bundled_at),
         ]
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
@@ -140,6 +148,15 @@ class TheInventoryReadsPastAForeignReceipt(unittest.TestCase):
     def test_the_tools_own_package_still_answers(self) -> None:
         tool = self.inventory([], "com.example.bootstrap")
         self.assertEqual((tool["version"], tool["receipt_refused"]), ("7.4.1", ""))
+
+    def test_the_os_copy_is_asked_its_version_through_the_daemons_runner(self) -> None:
+        # `dtcommon.run`, so the flag runs in a session of its own, recorded and stopped by group,
+        # not through binary_version's pid-only `subprocess.run`.
+        self.bundled_at = "/usr/bin/desktoppr"
+        tool = self.inventory([], TOOL_IDENTIFIER)
+        self.assertEqual(tool["os_bundled_version"], "0.5")
+        asked = [runner for path, runner in self.flag_asked if path == self.bundled_at]
+        self.assertEqual(asked, [cli_tools.dtcommon.run])
 
 
 class TheSweptReceiptIsHeldToTheSameTest(unittest.TestCase):

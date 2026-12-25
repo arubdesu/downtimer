@@ -181,7 +181,34 @@ def publish(path: str, schema: int, payload: Dict[str, Any]) -> str:
     return write_json_atomically(path, document)
 
 
-def write_json_atomically(path: str, document: Any, compact: bool = False) -> str:
+def file_identity(path: str) -> List[int]:
+    """[inode, size, mtime in ns] of the file at `path`, [] when it does not stat. For a sidecar
+    that describes a body: every `write_atomically` lands a new inode, so a body replaced after
+    its sidecar was written no longer matches the identity the sidecar recorded."""
+    try:
+        found = os.stat(path)
+    except OSError:
+        return []
+    return [found.st_ino, found.st_size, found.st_mtime_ns]
+
+
+def read_bound_json(path: str) -> Tuple[Any, List[int]]:
+    """(the JSON document at `path`, the `file_identity` of the file it was parsed from), from one
+    open: the identity is the open file's (`fstat`), so a sidecar compared with it names the bytes
+    parsed. A stat by path and then a read by path again could compare one file and parse another
+    put there in between. (None, []) when it does not open or parse."""
+    try:
+        with open(path, "rb") as handle:
+            found = os.fstat(handle.fileno())
+            document = json.load(handle)
+    except (OSError, ValueError):
+        return None, []
+    return document, [found.st_ino, found.st_size, found.st_mtime_ns]
+
+
+def write_json_atomically(
+    path: str, document: Any, compact: bool = False, landed: Optional[List[int]] = None
+) -> str:
     """`write_atomically` for a JSON document. Returns an error string, empty when it worked.
 
     Serialized before any file is created, so a document that will not encode leaves nothing
@@ -196,7 +223,7 @@ def write_json_atomically(path: str, document: Any, compact: bool = False) -> st
             serialized = json.dumps(document, indent=2, sort_keys=True) + "\n"
     except (TypeError, ValueError) as encode_error:
         return "could not encode {}: {}".format(path, encode_error)
-    return write_atomically(path, serialized)
+    return write_atomically(path, serialized, landed=landed)
 
 
 # What `write_atomically(..., replace=False)` returns when `path` already exists.
@@ -204,9 +231,18 @@ ALREADY_EXISTS = "already exists"
 
 
 def write_atomically(
-    path: str, content: Union[str, bytes], mode: int = FILE_MODE, replace: bool = True
+    path: str,
+    content: Union[str, bytes],
+    mode: int = FILE_MODE,
+    replace: bool = True,
+    landed: Optional[List[int]] = None,
 ) -> str:
     """Replace `path` whole or leave it untouched. Returns an error string, empty when it worked.
+
+    `landed`, when given, is filled with the `file_identity` of the file this call put at
+    `path`, taken from its own descriptor before the rename, which keeps the inode, size and
+    modification time: a sidecar that stat'ed `path` after the rename could describe a file
+    another writer put there in between.
 
     `replace=False` creates `path` only if nothing is there, and returns `ALREADY_EXISTS`
     otherwise: the temp file is published with `os.link`, which refuses an existing name where
@@ -233,6 +269,7 @@ def write_atomically(
     # where `sweep_abandoned` reads it.
     temporary = "{}.tmp.{}.{}".format(path, threading.get_ident(), os.getpid())
     replaced = False
+    identity: List[int] = []
     try:
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
         try:
@@ -249,6 +286,8 @@ def write_atomically(
             # Durable before it is visible: nothing else orders the data ahead of the rename, so
             # without this a crash just after it can leave the name on bytes never written out.
             os.fsync(descriptor)
+            written_file = os.fstat(descriptor)
+            identity = [written_file.st_ino, written_file.st_size, written_file.st_mtime_ns]
         finally:
             os.close(descriptor)
         if replace:
@@ -256,6 +295,8 @@ def write_atomically(
         else:
             os.link(temporary, path)
         replaced = True
+        if landed is not None:
+            landed[:] = identity
         if not replace:
             os.unlink(temporary)
     except FileExistsError:
@@ -315,7 +356,9 @@ def load(path: str, schema: int) -> Tuple[Dict[str, Any], str]:
             document = json.load(handle)
     except FileNotFoundError:
         return {}, "no artifact at {}".format(path)
-    except (OSError, ValueError) as read_error:
+    # RecursionError: a document nested past the decoder's depth, which is no ValueError and
+    # ended a pass before its first status write.
+    except (OSError, ValueError, RecursionError) as read_error:
         return {}, "could not read {}: {}".format(path, read_error)
     if not isinstance(document, dict):
         return {}, "{} is not an object".format(path)
@@ -345,7 +388,12 @@ def rows_if_written(path: str, schema: int, key: str) -> Tuple[List[Dict[str, An
         # A document whose list is missing or the wrong type is not one this code can report
         # on, so it counts as unread rather than as an empty answer.
         return [], False
-    return [entry for entry in found if isinstance(entry, dict)], True
+    if not all(isinstance(entry, dict) for entry in found):
+        # `[null]` is no scan that found nothing, so a member that is not an object makes the
+        # list unread too; `[]` stays a written, empty answer.
+        dtcommon.log("artifact: {} has a `{}` member that is not an object".format(path, key))
+        return [], False
+    return found, True
 
 
 def rows(path: str, schema: int, key: str) -> List[Dict[str, Any]]:

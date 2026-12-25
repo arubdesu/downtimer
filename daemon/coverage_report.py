@@ -35,6 +35,7 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+import child_usage
 import dtcommon
 import dtconfig
 import recipe_index
@@ -182,8 +183,10 @@ def main(argv: List[str]) -> int:
             progress("FATAL " + error)
             return EXIT_UNREADABLE_SEARCH_INDEX
         # Freshness comes from the sentinel recipe_index writes on a successful fetch, not from
-        # the index file's mtime, which os.replace() and any restore re-stamp with today.
-        sentinel, _ = read_document(recipe_index.sentinel_path(index_path))
+        # the index file's mtime, which os.replace() and any restore re-stamp with today. Only
+        # a sentinel that names the index on disk (`recipe_index.read_sentinel`): an old one
+        # left beside a replaced index dated it by the fetch before.
+        sentinel = recipe_index.read_sentinel(index_path) or {}
     # The record counts are the loop metric for everything below: each renderer walks one of
     # these three collections exactly once, so a surprising output size is visible here first.
     mark = progress(
@@ -507,4 +510,6 @@ def wrap_generated(section: str, body: str) -> str:
 
 
 if __name__ == "__main__":
+    # Its children run in sessions of their own, so a stop meant for this process stops them too.
+    child_usage.stop_children_on_signals()
     sys.exit(main(sys.argv[1:]))

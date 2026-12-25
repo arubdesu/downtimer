@@ -10,7 +10,10 @@ per host through OpenSSH's connection multiplexing (`ControlMaster`):
   wait, 0 after it);
 - later asks to the host reuse the master, with no authentication and no signature request;
 - the run closes every master with `ssh -O exit` and deletes its socket folder when it ends,
-  after an error too, and `ControlPersist` is only the backstop for a daemon that was killed.
+  after an error too. A stop signal ends the process without that, so each master's pid, read
+  off `ssh -O check`, and the socket folder are held for the stop handler, which sends the master
+  SIGTERM and deletes the folder; `ControlPersist` is only the backstop for a daemon killed with
+  SIGKILL.
 
 Repos the operator unticked *YOLO* for (`GitOverrideRepoHelpers`) never use the master: each of
 their asks logs in on its own, as before, and their asks to one host run one at a time, so they
@@ -33,6 +36,7 @@ import tempfile
 import threading
 from typing import Callable, Dict, List, Optional, Sequence, Tuple, TypeVar
 
+import child_usage
 import dtcommon
 from resolution_model import shell_argument
 
@@ -57,6 +61,10 @@ DIRECTORY_BUDGET = 45
 CONTROL_PERSIST_SECONDS = 60
 # `ssh -G` and `ssh -O` are local, so anything near this is a hung ssh, not a slow network.
 LOCAL_SSH_TIMEOUT = 10
+# `ssh -O check`'s answer for a live master, on stderr (OpenSSH mux.c), and the name the master
+# runs under, which the stop handler checks before its SIGTERM.
+MASTER_PID = re.compile(r"Master running \(pid=(\d+)\)")
+MASTER_NAME = "ssh"
 
 # The class a host is reported under, so the log line never names a self-hosted server.
 PUBLIC_FORGES = ("github.com", "gitlab.com", "bitbucket.org", "codeberg.org")
@@ -168,6 +176,8 @@ class HostState:
         self.host_class = host_class(hostname)
         self.contacted = False
         self.live = False
+        # The master's pid, from `ssh -O check`, held for the stop handler while it is live.
+        self.master_pid = 0
 
 
 class Session:
@@ -246,19 +256,19 @@ class Session:
                 # The first ask opens the master; the host's other asks wait on this lock.
                 result = call(command)
                 state.contacted = True
-                state.live = self.master_live(destination)
+                state.live = self.master_live(state)
                 self.count(state.host_class, "opened" if state.live else "", FELL_BACK_NO_MASTER)
                 if state.live:
                     with self.lock:
                         self.tally[state.host_class]["hosts"] += 1
                 return result
-        if state.live and self.master_live(destination):
+        if state.live and self.master_live(state):
             self.count(state.host_class, "reused", "")
             return call(command)
         self.count(state.host_class, "", FELL_BACK_GONE)
         result = call(command)
         # `auto` makes this ask the new master when the old one is gone, measured.
-        state.live = self.master_live(destination)
+        state.live = self.master_live(state)
         return result
 
     def count(self, klass: str, outcome: str, reason: str) -> None:
@@ -297,11 +307,24 @@ class Session:
             self.resolved[destination] = key
         return key
 
-    def master_live(self, destination: Destination) -> bool:
-        code, _, _ = self.run_ssh(
+    def master_live(self, state: HostState) -> bool:
+        """Whether the host's master answers `-O check`, holding its pid for the stop handler.
+
+        The master `daemon()`izes into a session of its own, out of every recorded child group,
+        and the stop handler ends the process without running `close`: without its pid, a master
+        outlived a stopped run, open to any process of this user, until `ControlPersist` ran out.
+        """
+        code, _, stderr = self.run_ssh(
             ["-oControlPath=" + self.control_path(), "-O", "check"]
-            + destination_arguments(destination)
+            + destination_arguments(state.destination)
         )
+        found = MASTER_PID.search(stderr) if code == 0 else None
+        pid = int(found.group(1)) if found else 0
+        if pid != state.master_pid:
+            child_usage.release_process(state.master_pid)
+            if pid:
+                child_usage.hold_process(pid, MASTER_NAME)
+            state.master_pid = pid
         return code == 0
 
     def ensure_directory(self) -> str:
@@ -329,6 +352,8 @@ class Session:
                 )
                 return ""
             self.directory = directory
+            # Removed by the stop handler too, after it stops the masters (`master_live`).
+            child_usage.hold_temporary(directory)
             return directory
 
     def close(self) -> None:
@@ -350,7 +375,10 @@ class Session:
                 + destination_arguments(state.destination)
             )
             self.closed += 1 if code == 0 else 0
+            child_usage.release_process(state.master_pid)
+            state.master_pid = 0
         shutil.rmtree(directory, ignore_errors=True)
+        child_usage.release_temporary(directory)
 
     def summary(self) -> str:
         """The `ssh:` stage line: counts per host class, never a host name."""

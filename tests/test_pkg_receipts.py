@@ -1305,6 +1305,12 @@ class LightThree(ReceiptCase):
                 "load_state",
                 return_value=jetbrains_toolbox.load_state(os.path.join(self.root, "no-toolbox")),
             ),
+            # autopkg's own cache, which the light walks, at a fixture path rather than the Mac's.
+            unittest.mock.patch.object(
+                resolutions,
+                "operator_autopkg_cache",
+                return_value=os.path.join(self.root, "no-operator-cache"),
+            ),
         ]
         with contextlib.ExitStack() as stack:
             for patch in patches:

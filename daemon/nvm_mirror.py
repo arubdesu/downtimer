@@ -235,6 +235,9 @@ def fetch_index(mirror: str, runner: Runner = dtcommon.run) -> Tuple[List[Releas
     code, stdout, stderr = runner(
         [
             CURL,
+            # First, so `~/.curlrc` is not read: nvm_download's own `curl -q`. The URL's
+            # credentials come in on `-K -`, which `-q` does not stop.
+            "-q",
             "-sL",
             # nvm_download sends this whenever curl supports it; the encoding is part of what a
             # caching proxy keys on, so the request is nvm's own.

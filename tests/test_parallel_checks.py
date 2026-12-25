@@ -363,6 +363,46 @@ class AppleSignalConcurrency(unittest.TestCase):
             elapsed = time.perf_counter() - started
         return light, output, elapsed
 
+    def test_a_comparison_against_an_unverified_feed_is_in_the_summary(self):
+        verified = "verified 30h ago"
+
+        def unverified_xprotect(*arguments):
+            self.record("xprotect")
+            return ["XProtect config: local 5300, feed 5300"], [], "unverified cache, " + verified
+
+        self.fake_xprotect = unverified_xprotect  # type: ignore[method-assign]
+        light, _, _ = self.run_check()
+        self.assertIn("cached SOFA feed ({})".format(verified), light["summary"])
+        # Apart from the summary too, which a snooze rewrites from the light's reasons.
+        self.assertIn("cached SOFA feed ({})".format(verified), light["caveat"])
+
+    def test_a_beta_build_compared_with_an_unverified_beta_feed_says_so_when_it_passes(self):
+        verified = "verified 30h ago"
+        feed = {
+            "items": [
+                {"platform": "macOS", "version": "26.7 beta", "build": "25H5", "released": "x"}
+            ]
+        }
+
+        def beta_sofa(*arguments):
+            self.record("sofa")
+            with unittest.mock.patch.object(
+                checks_apple,
+                "fetch_sofa_feed",
+                return_value=(feed, None, checks_apple.UNVERIFIED_CACHE + verified),
+            ):
+                return checks_apple.evaluate_beta_track(
+                    "26.6.1", "25H5", "https://example.com/beta.json", "/nonexistent", {}
+                )
+
+        self.fake_sofa = beta_sofa  # type: ignore[method-assign]
+        self.fake_store = lambda *arguments: (  # type: ignore[method-assign]
+            self.record("mac app store") or ([], [], "0/0")
+        )
+        light, _, _ = self.run_check()
+        self.assertTrue(light["passed"], light["summary"])
+        self.assertIn("cached SOFA beta feed ({})".format(verified), light["summary"])
+
     def stage_line(self, output: str) -> str:
         return next(line for line in output.splitlines() if "apple: signals" in line)
 

@@ -34,11 +34,14 @@ import artifacts
 import categories
 import checks_autopkg
 import checks_git
+import cli_removal
 import cli_tools
 import dtcommon
+import override_trust
 import recheck_scenes
 import resolution_model
 import resolutions
+import team_managed
 from recheck_scenes import SCENARIOS, Scenario, Scene, failure
 
 CLEARED = resolutions.RECHECK_CLEARED
@@ -434,6 +437,239 @@ class C5CouldNotLook(SceneCase):
             )
         self.assertFalse(still)
         self.assertEqual(inspected.call_count, 1, "inspected by fetch age, as the light does")
+
+
+class C5bTheReportSaysAnArtifactDidNotRead(SceneCase):
+    """The report build answers an unreadable artifact as the re-check does: not with no rows.
+    `artifacts.rows` read a torn or future-schema file as empty, so a failing light's blocking
+    rows went from the window while the light still failed for them."""
+
+    def test_an_artifact_at_a_foreign_schema_is_one_blocking_row_saying_so(self) -> None:
+        checked = 0
+        for category, scenario in sorted(SCENARIOS.items()):
+            if category not in resolutions.RECHECK_BACKING:
+                continue
+            with self.subTest(category=category):
+                scene = self.new_scene("unreadable-" + category)
+                with scene.isolated():
+                    scenario.build(scene)
+                    path, _, _ = resolutions.backing_artifact(
+                        category, scene.config, scene.status_path
+                    )
+                    recheck_scenes.rewrite_schema(path, 99)
+                    report = resolutions.build_report(scene.config, scene.status_path)
+                rows = [row for row in report["resolutions"] if row["category"] == category]
+                self.assertEqual(
+                    [row["title_key"] for row in rows], ["report.backing-unreadable"], category
+                )
+                owner = resolution_model.LIGHT_BY_CATEGORY[category]
+                failing = (
+                    any(
+                        reason["category"] == category
+                        for _, reason in scene.reasons_naming(category)
+                    )
+                    and not scene.light(owner)["passed"]
+                )
+                self.assertEqual(rows[0]["blocks_light"], failing, category)
+                self.assertNotIn(category, report["checked"])
+                checked += 1
+        self.assertGreater(checked, 10, "the scenarios reached the artifact-backed categories")
+
+    def test_the_foreign_schema_cases_hold_on_a_mac_with_pkgutil(self) -> None:
+        # host_guard points `PKGUTIL` nowhere; outside it, on any Mac, the CLI items asked
+        # `pkgutil --file-info`, which the scene did not script, and the CLI cases failed.
+        present = os.path.join(self.root, "pkgutil-present")
+        with open(present, "w"):
+            pass
+        with unittest.mock.patch.object(cli_removal, "PKGUTIL", present):
+            self.test_an_artifact_at_a_foreign_schema_is_one_blocking_row_saying_so()
+
+    def torn_report(self, scene: Scene, filename: str) -> Dict[str, Any]:
+        with open(os.path.join(scene.support, filename), "w") as handle:
+            handle.write("{torn")
+        return resolutions.build_report(scene.config, scene.status_path)
+
+    def test_a_reason_naming_several_categories_keeps_the_row_blocking(self) -> None:
+        scene = self.new_scene("unreadable-joined")
+        with scene.isolated():
+            scene.fail("git", failure("fixture_reason", "cli-tools,git-repos"))
+            scene.publish_light_view()
+            report = self.torn_report(scene, resolutions.GIT_RECORDS_FILENAME)
+        rows = [row for row in report["resolutions"] if row["category"] == "git-repos"]
+        self.assertEqual([row["blocks_light"] for row in rows], [True])
+
+    def test_an_app_store_file_of_the_wrong_shape_is_a_row_not_a_failed_report(self) -> None:
+        # The App Store resolver read the file before the shared reader did: a root array or
+        # `"apps": null` raised in build_report, and the whole report kept its earlier copy.
+        for body in ("[]", json.dumps({"schema": 1, "apps": None, "grace_days": 3})):
+            with self.subTest(body=body):
+                scene = self.new_scene("unreadable-store-" + str(len(body)))
+                with scene.isolated():
+                    scene.publish_light_view()
+                    with open(
+                        os.path.join(scene.support, resolutions.MAC_APP_STORE_FILENAME), "w"
+                    ) as handle:
+                        handle.write(body)
+                    report = resolutions.build_report(scene.config, scene.status_path)
+                rows = [row for row in report["resolutions"] if row["category"] == "mac-app-store"]
+                self.assertEqual([row["title_key"] for row in rows], ["report.backing-unreadable"])
+
+    def test_an_app_store_grace_that_is_no_finite_number_is_none(self) -> None:
+        # `int()` of NaN or of 1e999, which JSON reads as infinity, raised in build_report.
+        for grace in ("NaN", "1e999"):
+            with self.subTest(grace=grace):
+                scene = self.new_scene("store-grace-" + grace)
+                with scene.isolated():
+                    scene.publish_light_view()
+                    with open(
+                        os.path.join(scene.support, resolutions.MAC_APP_STORE_FILENAME), "w"
+                    ) as handle:
+                        handle.write('{"schema": 1, "apps": [], "grace_days": ' + grace + "}")
+                    resolutions.build_report(scene.config, scene.status_path)
+
+    def test_a_snoozed_light_keeps_the_row_blocking(self) -> None:
+        # A snooze sets `passed`, so the stand-in row read the snoozed light as passing, stopped
+        # blocking, and left the snoozed reason with no blocking row to cover it.
+        scene = self.new_scene("unreadable-snoozed")
+        with scene.isolated():
+            scene.fail("git", failure("fixture_reason", "git-repos"))
+            scene.publish_light_view()
+            with open(scene.status_path) as handle:
+                status = json.load(handle)
+            for light in status["lights"]:
+                if light["key"] == "git":
+                    light["passed"] = True
+                    light["snoozed"] = True
+            with open(scene.status_path, "w") as handle:
+                json.dump(status, handle)
+            with open(os.path.join(scene.support, resolutions.GIT_RECORDS_FILENAME), "w") as handle:
+                handle.write("{torn")
+            rows = resolutions.unreadable_backing_rows(scene.config, scene.status_path)
+        self.assertEqual(
+            [row["blocks_light"] for row in rows if row["category"] == "git-repos"], [True]
+        )
+
+    def test_a_row_not_read_from_the_artifact_stays(self) -> None:
+        scene = self.new_scene("unreadable-independent")
+        kept = resolution_model.make_resolution(
+            category="autopkg-repos",
+            tier=resolution_model.TIER_ONE_COMMAND,
+            key="autopkg-repos.search-path-gone",
+            detail="from autopkg's preferences",
+            count=1,
+            command="true",
+        )
+        with (
+            scene.isolated(),
+            unittest.mock.patch.object(resolutions, "resolve_autopkg_repo_drift", lambda: [kept]),
+        ):
+            scene.publish_light_view()
+            map_path, _, _ = resolutions.backing_artifact(
+                "autopkg-repos", scene.config, scene.status_path
+            )
+            with open(map_path, "w") as handle:
+                handle.write("{torn")
+            report = resolutions.build_report(scene.config, scene.status_path)
+        # A sorted list of the autopkg-repos rows' keys.
+        keys = sorted(
+            row["title_key"] for row in report["resolutions"] if row["category"] == "autopkg-repos"
+        )
+        self.assertEqual(keys, ["autopkg-repos.search-path-gone", "report.backing-unreadable"])
+
+    def test_the_override_trust_rows_stay_beside_an_unreadable_recipe_map(self) -> None:
+        scene = self.new_scene("unreadable-trust")
+        # Comprehension: one row of each live trust key, as `override_trust.resolve` makes.
+        trust = [
+            resolution_model.make_resolution(
+                category="autopkg-overrides",
+                tier=resolution_model.TIER_ONE_COMMAND,
+                key=key,
+                detail="hashed from the override",
+                count=1,
+                command="true",
+            )
+            for key in (override_trust.DIFFERS_KEY, override_trust.UNKNOWN_KEY)
+        ]
+        with (
+            scene.isolated(),
+            # A lambda standing in for the trust resolver, whatever it is given.
+            unittest.mock.patch.object(override_trust, "resolve", lambda *_, **__: trust),
+        ):
+            scene.publish_light_view()
+            map_path, _, _ = resolutions.backing_artifact(
+                "autopkg-overrides", scene.config, scene.status_path
+            )
+            with open(map_path, "w") as handle:
+                handle.write("{torn")
+            report = resolutions.build_report(scene.config, scene.status_path)
+        # A sorted list of the autopkg-overrides rows' keys.
+        keys = sorted(
+            row["title_key"]
+            for row in report["resolutions"]
+            if row["category"] == "autopkg-overrides"
+        )
+        self.assertEqual(
+            keys,
+            sorted(
+                [
+                    override_trust.DIFFERS_KEY,
+                    override_trust.UNKNOWN_KEY,
+                    "report.backing-unreadable",
+                ]
+            ),
+        )
+
+    def test_unreadable_recipe_checks_are_a_row(self) -> None:
+        scene = self.new_scene("unreadable-recipe-checks")
+        with scene.isolated():
+            scene.publish_light_view()
+            report = self.torn_report(scene, "recipe-checks.json")
+        keys = [
+            row["title_key"] for row in report["resolutions"] if row["category"] == "autopkg-checks"
+        ]
+        self.assertEqual(keys, ["report.backing-unreadable"])
+
+    def test_an_unreadable_team_managed_record_is_a_row_in_each_managers_category(self) -> None:
+        scene = self.new_scene("unreadable-team-managed")
+        with scene.isolated():
+            # A recipe map that reads, which is what examines munki's category.
+            scene.recipe_map([])
+            scene.publish_light_view()
+            report = self.torn_report(scene, team_managed.RECORDS_NAME)
+        # A list comprehension of each team-managed category's row keys.
+        found = {
+            category: [
+                row["title_key"] for row in report["resolutions"] if row["category"] == category
+            ]
+            for category in team_managed.CATEGORY_BY_MANAGER.values()
+        }
+        self.assertEqual(
+            found,
+            dict.fromkeys(team_managed.CATEGORY_BY_MANAGER.values(), ["report.backing-unreadable"]),
+        )
+        # Munki's category is examined by the recipe map, which reads; its records did not.
+        for category in team_managed.CATEGORY_BY_MANAGER.values():
+            self.assertNotIn(category, report["checked"])
+
+    def test_a_file_backing_several_categories_is_read_once(self) -> None:
+        scene = self.new_scene("unreadable-read-once")
+        reads: List[str] = []
+        real = resolutions.unreadable_document
+
+        def counted(path: str, schema: int, key: str) -> str:
+            reads.append(os.path.basename(path))
+            return real(path, schema, key)
+
+        with (
+            scene.isolated(),
+            unittest.mock.patch.object(resolutions, "unreadable_document", counted),
+        ):
+            scene.publish_light_view()
+            with open(os.path.join(scene.support, resolutions.GIT_RECORDS_FILENAME), "w") as handle:
+                handle.write("{torn")
+            reads.clear()
+            resolutions.unreadable_backing_rows(scene.config, scene.status_path)
+        self.assertEqual(reads.count(resolutions.GIT_RECORDS_FILENAME), 1)
 
 
 class C6ANeedsLightCategoryNeverReadsCleared(SceneCase):

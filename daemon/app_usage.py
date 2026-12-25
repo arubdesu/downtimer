@@ -105,6 +105,7 @@ import plistlib
 import tempfile
 from typing import Any, Dict, List, Optional, Set, Tuple, TypedDict
 
+import child_usage
 import dependencies
 import dtcommon
 import osquery_client
@@ -493,8 +494,7 @@ def query_usage_rows(
             session, osqueryi, statement, atc_config_path or own_config, OSQUERY_TIMEOUT
         )
     finally:
-        if own_config and os.path.exists(own_config):
-            os.unlink(own_config)
+        remove_atc_config(own_config)
     if error:
         return [], "could not read {}: {}".format(db_path, error)
     return rows, ""
@@ -513,9 +513,27 @@ def write_atc_config(db_path: str) -> str:
         }
     }
     config_handle, config_path = tempfile.mkstemp(prefix="downtimer-atc-", suffix=".conf")
-    with os.fdopen(config_handle, "w") as config_file:
-        json.dump(payload, config_file)
+    # Held for the stop handler, which ends the process without running the `finally` that
+    # removes it (`remove_atc_config`).
+    child_usage.hold_temporary(config_path)
+    try:
+        with os.fdopen(config_handle, "w") as config_file:
+            json.dump(payload, config_file)
+    except BaseException:
+        # Raised before the caller has the path to remove: left, the file stayed, held for a
+        # stop handler that may never come.
+        remove_atc_config(config_path)
+        raise
     return config_path
+
+
+def remove_atc_config(config_path: str) -> None:
+    """Remove a config `write_atc_config` wrote, and stop holding it for the stop handler."""
+    if not config_path:
+        return
+    child_usage.release_temporary(config_path)
+    if os.path.exists(config_path):
+        os.unlink(config_path)
 
 
 def index_rows(rows: List[Dict[str, str]]) -> Dict[str, int]:

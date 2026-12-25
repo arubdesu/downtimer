@@ -274,6 +274,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // A check the menubar started is not in the app's process group (Foundation makes each
+        // `Process` a group leader), so quitting would leave it running. SIGTERM reaches its
+        // stop handler, which stops its children too.
+        for process in runningChecks.values where process.isRunning {
+            process.terminate()
+        }
+        // The re-checks the window and the side quests started, for the same reason.
+        RecheckRunner.stopRunning()
         stopWatchingSupportDirectory()
         refreshTimer?.invalidate()
         animationTimer?.invalidate()
@@ -496,6 +504,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return "\(light.label): \(light.state.spokenDescription)\(age)"
         }
         lines.append("checked \(status.generatedUTC) in \(status.durationSeconds)s")
+        if let notRefreshed = status.reportNotRefreshed,
+            notRefreshed.isShown(stateLockHeld: StateLock.isHeld(lockPath: StateLock.statusLockPath))
+        {
+            lines.append(
+                notRefreshed.tooltipText(age: relativeAge(from: notRefreshed.reportGeneratedUTC))
+            )
+        }
         if stale { lines.append("STALE - daemon may not be running") }
         return lines.joined(separator: "\n")
     }
@@ -1420,6 +1435,19 @@ extension AppDelegate: NSMenuDelegate {
         header.attributedTitle = Typography.menuItem(header.title)
         header.isEnabled = false
         menu.addItem(header)
+        // Beside the check's age: lights this fresh over rows an earlier pass wrote are not one
+        // answer, and nothing else on screen says the rows are older.
+        if let notRefreshed = status.reportNotRefreshed,
+            notRefreshed.isShown(stateLockHeld: StateLock.isHeld(lockPath: StateLock.statusLockPath))
+        {
+            let text = notRefreshed.menuText(
+                age: Self.relativeAge(from: notRefreshed.reportGeneratedUTC)
+            )
+            let line = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+            line.attributedTitle = Typography.menuItem(line.title)
+            line.isEnabled = false
+            menu.addItem(line)
+        }
         // Beside the check's age because the two answer one question: is what I see current.
         menu.addItem(Self.buildInfoMenuItem(identity: .main, now: Date()))
         menu.addItem(.separator())

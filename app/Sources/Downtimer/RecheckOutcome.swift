@@ -333,6 +333,7 @@ enum RecheckRunner {
         let collector = OutputCollector()
         let race = CeilingRace()
         process.terminationHandler = { finished in
+            running.remove(finished)
             let status = finished.terminationStatus
             let signaled = finished.terminationReason == .uncaughtSignal
             let stoppedAfter = race.ended() ? ceiling : nil
@@ -351,6 +352,7 @@ enum RecheckRunner {
         }
         try process.run()
         let leader = process.processIdentifier
+        running.insert(process)
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + ceiling) {
             guard race.expired() else { return }
             stop(leader, grace: terminationGrace)
@@ -371,11 +373,29 @@ enum RecheckRunner {
         return process
     }
 
+    /// The re-checks started and not yet ended, for `stopRunning`.
+    private static let running = RunningLeaders()
+
+    /// SIGTERM to every re-check still running, for the app's quit: each is the leader of a
+    /// group of its own, so it outlived the app, with whatever it started. Its stop handler
+    /// stops its children. No SIGKILL after a grace, since the app is ending.
+    static func stopRunning() {
+        // Only those still running: Foundation reaps a child as it marks it ended, so a pid
+        // whose process is still running has not been reused.
+        for process in running.all() where process.isRunning {
+            let leader = process.processIdentifier
+            kill(getpgid(leader) == leader ? -leader : leader, SIGTERM)
+        }
+    }
+
     /// SIGTERM to the re-check's process group, then SIGKILL to whatever of it is left.
     ///
     /// The group, not the pid: Foundation starts each `Process` as the leader of a group of its
-    /// own, and the daemon's `git` and `autopkg` children stay in it, so signaling the pid alone
-    /// would stop the daemon and orphan its children, still running and still holding stdout.
+    /// own, so whatever the daemon starts without a session of its own stops with it. The
+    /// daemon's `git` and `autopkg` children do run in sessions of their own, so the SIGTERM
+    /// reaches them through the daemon's handler (`child_usage.stop_children_on_signals`), which
+    /// stops each live child group before the daemon exits. The SIGKILL two seconds later
+    /// cannot be caught, so a daemon that ignored the SIGTERM leaves its children running.
     /// The group only when it is the child's own: a group shared with the app would stop the
     /// app as well, so a child found in any other group is sent the signal by pid alone.
     private static func stop(_ leader: pid_t, grace: TimeInterval) {
@@ -388,6 +408,33 @@ enum RecheckRunner {
             if kill(target, 0) == 0 {
                 kill(target, SIGKILL)
             }
+        }
+    }
+
+    /// The re-checks running, inserted at launch and removed at exit, under a lock: the
+    /// termination handler runs on Foundation's queue and a quit on the main thread. One that
+    /// ended before it was inserted is not kept, since its termination handler has run.
+    final class RunningLeaders: @unchecked Sendable {
+        private let lock = NSLock()
+        private var processes: [ObjectIdentifier: Process] = [:]
+
+        func insert(_ process: Process) {
+            lock.lock()
+            defer { lock.unlock() }
+            guard process.isRunning else { return }
+            processes[ObjectIdentifier(process)] = process
+        }
+
+        func remove(_ process: Process) {
+            lock.lock()
+            defer { lock.unlock() }
+            processes[ObjectIdentifier(process)] = nil
+        }
+
+        func all() -> [Process] {
+            lock.lock()
+            defer { lock.unlock() }
+            return Array(processes.values)
         }
     }
 

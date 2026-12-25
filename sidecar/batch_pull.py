@@ -35,6 +35,7 @@ if DAEMON_DIR not in sys.path:
 import artifacts  # noqa: E402
 import batch_handover  # noqa: E402
 import checks_git  # noqa: E402
+import child_usage  # noqa: E402
 import cli_tools  # noqa: E402
 import dependencies  # noqa: E402
 import dtcommon  # noqa: E402
@@ -394,4 +395,6 @@ def print_summary(items: List[Item], stopped_by: str, dry_run: bool, seconds: fl
 
 
 if __name__ == "__main__":
+    # Its children run in sessions of their own, so a stop meant for this process stops them too.
+    child_usage.stop_children_on_signals()
     sys.exit(main(sys.argv[1:]))

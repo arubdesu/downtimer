@@ -166,8 +166,11 @@ class Scene:
         del config
         return self.dependency_verdicts.get(name, (True, "{}: fine (fixture)".format(name)))
 
-    def measure_dependency(self, name: str, config: Dict[str, Any]) -> dependencies.Verdict:
+    def measure_dependency(
+        self, name: str, config: Dict[str, Any], path: str = ""
+    ) -> dependencies.Verdict:
         """`verify_dependency`'s answer, with no version: nothing was executed."""
+        del path
         ok, detail = self.verify_dependency(name, config)
         return ok, detail, ""
 
@@ -223,13 +226,18 @@ class Scene:
         self.last_opened[path] = int(time.time())
 
     def run(self, argv: Any, *arguments: Any, **keywords: Any) -> Tuple[int, str, str]:
-        """`dtcommon.run`, for git against the scene's own repositories and pkgutil's file lists.
+        """`dtcommon.run`, for git against the scene's own repositories and pkgutil's file lists
+        and file owners.
 
         Anything else reaching a subprocess here is the daemon asking the host something the
         scene was supposed to answer - `defaults`, `codesign` - so it fails the test loudly.
         """
         if list(argv)[:2] == [pkg_receipts.PKGUTIL, "--files"]:
             return 0, self.package_files.get(str(list(argv)[-1]), ""), ""
+        if list(argv)[1:2] == ["--file-info"]:
+            # A file no package installed, as `pkgutil --file-info` words it: asked wherever
+            # `cli_removal.PKGUTIL` exists, which host_guard points nowhere and a Mac does not.
+            return 0, "volume: /\npath: {}\n".format(list(argv)[-1]), ""
         if list(argv)[:1] != [GIT]:
             raise AssertionError("unscripted subprocess: " + " ".join(str(part) for part in argv))
         return REAL_RUN(argv, *arguments, **keywords)
@@ -290,7 +298,11 @@ class Scene:
         light["summary"] = "; ".join(str(reason["text"]) for reason in light["failures"])
 
     def publish_light_view(self) -> None:
-        """status.json as the lights left it, then the report rebuilt the way a light does."""
+        """status.json as the lights left it, then the report rebuilt the way a light does.
+
+        autopkg's own cache is walked first, as light 3 walks it, because a report build reads
+        that walk rather than taking one."""
+        resolutions.publish_operator_cache_survey(self.config, self.status_path)
         lights = [self.lights[key] for key in categories.LIGHT_KEYS]
         error = artifacts.publish(
             self.status_path,

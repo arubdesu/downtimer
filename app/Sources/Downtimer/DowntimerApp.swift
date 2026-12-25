@@ -102,13 +102,40 @@ struct DowntimerApp {
         var environment = ProcessInfo.processInfo.environment
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         process.environment = environment
+        // The daemon leads a process group of its own, so a stop sent to this helper is passed
+        // on (see `StopForwarding`); once it exits, SIGTERM goes to what is left of its group.
+        // Installed before the daemon starts, so a stop while it starts is held, not lost.
+        let forwarded = ForwardedStop()
+        let sources = StopForwarding.install(
+            StopForwarding.signals, queue: DispatchQueue.global(qos: .userInitiated)
+        ) { number in
+            if let daemonPID = forwarded.record(number) { kill(daemonPID, number) }
+        }
         do {
             try process.run()
         } catch {
+            sources.forEach { $0.cancel() }
             reportFailure("could not start daemon: \(error)")
             return 70  // EX_SOFTWARE
         }
+        let daemonPID = process.processIdentifier
+        if let pending = forwarded.started(daemonPID) { kill(daemonPID, pending) }
         process.waitUntilExit()
+        sources.forEach { $0.cancel() }
+        if forwarded.received != 0 {
+            // A group id is not reused while it has a member, so this reaches only what the
+            // daemon started in its own group; ESRCH when nothing is left.
+            kill(-daemonPID, SIGTERM)
+        }
+        if let raised = StopForwarding.signalToRaise(
+            reason: process.terminationReason, status: process.terminationStatus
+        ) {
+            // Ended the way the daemon was. The status below answers only if the signal does
+            // not end this process.
+            signal(raised, SIG_DFL)
+            kill(getpid(), raised)
+            return 128 + raised
+        }
         return process.terminationStatus
     }
 

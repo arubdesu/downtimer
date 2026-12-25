@@ -93,8 +93,7 @@ struct DependenciesView: View {
                     Text(tool.foundDisplay).font(Font(Typography.mono))
                     Text(tool.trustDisplay)
                         .foregroundColor(tool.signaturePinned ? .primary : Color(nsColor: .systemOrange))
-                    Text(tool.ok ? localized("OK") : localized("FAILING"))
-                        .foregroundColor(Color(nsColor: tool.ok ? .systemGreen : .systemRed))
+                    verdict(tool)
                 }
                 .fixedSize()
                 // Second line per tool: where it resolved from and how to move it. Indented,
@@ -114,6 +113,18 @@ struct DependenciesView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// OK, FAILING, or NOT CHECKED for a tool only a light that is off reads, which the daemon
+    /// does not run: unknown is not failing.
+    @ViewBuilder
+    private func verdict(_ tool: DependencyTool) -> some View {
+        if !tool.wasMeasured {
+            Text(localized("NOT CHECKED")).foregroundColor(.secondary)
+        } else {
+            Text(tool.ok ? localized("OK") : localized("FAILING"))
+                .foregroundColor(Color(nsColor: tool.ok ? .systemGreen : .systemRed))
         }
     }
 
