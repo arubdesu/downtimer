@@ -559,12 +559,14 @@ def spawn(
     with_stdin: bool,
     text: bool = False,
     stderr_to_stdout: bool = False,
+    stdin_from: Optional[IO[bytes]] = None,
 ) -> "subprocess.Popen[Any]":
     """Popen in a session of its own, piped, and recorded (`track`). Raises `Stopping` once a stop
     signal arrived, and OSError as Popen does. On the main thread a stop signal arriving inside
     is held until the child is recorded, then handled; on any other the launch is counted in
     flight, and the handler waits for it before the process ends. `text` and
-    `stderr_to_stdout` are Popen's `text` and `stderr=STDOUT`."""
+    `stderr_to_stdout` are Popen's `text` and `stderr=STDOUT`. `stdin_from`, another child's
+    stdout, is this one's stdin, which `with_stdin` then does not replace (`dtcommon.run_piped`)."""
     on_main = threading.current_thread() is threading.main_thread()
     if on_main:
         _main_spawn_depth[0] += 1
@@ -574,11 +576,14 @@ def spawn(
     try:
         if _stop_requested:
             raise Stopping("not started, because this process is stopping: " + argv[0])
+        stdin: Any = subprocess.PIPE if with_stdin else None
+        if stdin_from is not None:
+            stdin = stdin_from
         process = subprocess.Popen(
             list(argv),
             cwd=cwd,
             env=env,
-            stdin=subprocess.PIPE if with_stdin else None,
+            stdin=stdin,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT if stderr_to_stdout else subprocess.PIPE,
             text=text,

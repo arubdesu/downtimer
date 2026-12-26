@@ -247,6 +247,8 @@ flowchart TD
     AGE --> LW
     DECL --> LW
     LW{{"RUN · rev-list --count --branches --not --remotes · rev-parse --verify --quiet refs/stash<br/>local_work, status_label, status_command by local_work, removal_command"}}
+    LW --> PM{{"RUN · reflog-only commits: for-each-ref refs/remotes → patch_match_key<br/>kept answer: no log -p · else merge-base, then log -p | patch-id --stable, twice, piped"}}
+    PM <--> PMC[("reflog-patch-matches.json<br/>SHA-256 of commits + remote tips → commits a remote has")]
     LW --> CLASSIFY["classify_repo<br/>behind believed only beside asked;<br/>clean but unasked = upstream_unknown;<br/>nothing local and unchecked = upstream_declined, no row;<br/>behind the project after local classes and behind_upstream = fork_behind_project;<br/>level but project unasked = upstream_unknown;<br/>forgiven changes do not decide the class"]
   end
 
@@ -675,7 +677,7 @@ flowchart LR
 | Module | Lines | Log calls | Stage timers |
 | --- | --- | --- | --- |
 | `resolutions.py` | 6847 | 11 | **0** |
-| `checks_git.py` | 5366 | 8 | 6 |
+| `checks_git.py` | 5507 | 9 | 6 |
 | `checks_autopkg.py` | 3857 | 11 | 27 |
 | `cli_tools.py` | 3114 | 18 | **0** |
 | `checks_apple.py` | 2218 | 9 | 2 |
@@ -683,7 +685,7 @@ flowchart LR
 | `pkg_receipts.py` | 1626 | 2 | **0** |
 | `cli_removal.py` | 1393 | 2 | **0** |
 | `app_removal.py` | 1252 | 0 | **0** |
-| `dtcommon.py` | 1014 | 15 | **0** |
+| `dtcommon.py` | 1121 | 16 | **0** |
 | `recipe_index.py` | 1010 | 4 | **0** |
 | `self_updaters.py` | 1003 | 1 | **0** |
 | `rosetta.py` | 970 | 0 | **0** |
@@ -693,7 +695,7 @@ flowchart LR
 | `team_managed.py` | 890 | 0 | **0** |
 | `cache_prune.py` | 884 | 1 | **0** |
 | `operator_cache.py` | 876 | 1 | **0** |
-| `child_usage.py` | 845 | 0 | **0** |
+| `child_usage.py` | 850 | 0 | **0** |
 | `jetbrains_toolbox.py` | 835 | 6 | **0** |
 | `dtconfig.py` | 831 | 5 | **0** |
 | `pin_reports.py` | 805 | 3 | **0** |

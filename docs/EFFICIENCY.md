@@ -170,6 +170,20 @@ Three things the measurement corrected. The Go table prunes a *superset* of the 
 
 **The `osqueryi` baseline is the number worth keeping.** 0.65s for process start plus one small extension, against the 3.2s a session with the macadmins extension costs. The spawn dominates either way, which is the same conclusion the three stdlib rows above reach from the other direction: what to avoid is opening a session, not what to ask once one is open.
 
+## The reflog patch comparison streams and is kept
+
+**The Git light's daemon peaked at 2.2 GB, from one checkout's reflog patch comparison.** `checks_git.patches_a_remote_has` read two `git log -p` outputs into Python as `str`, joined them and encoded the result again as stdin for `git patch-id --stable`. On `osquery-extension`, 2,970 reflog-only commits are 188 MB of patch text and the newest 1,000 remote commits 17 MB more. One character above U+FFFF in the text makes CPython store the whole decoded string at 4 bytes a character, so 188 MB became 752 MB, and the join and the encoding copied it again. Every Git run from 2026-12-19 to 2026-12-26 peaked between 1.4 and 2.6 GB in `footprint.json`. The linked worktrees made it worse: each of the checkout's 22 asks the same `--reflog` question, and each ran the comparison again.
+
+**Now each `log -p` is piped into its own `patch-id` (`dtcommon.run_piped`), and the answer is kept in `reflog-patch-matches.json`** under a SHA-256 of the commits, the remote-tracking tips and `PATCH_COMPARISON_LIMIT`. The control flow is in the README's paragraph on `local_work`. Measured on 2026-12-26 under `/usr/bin/time -l` on this Mac, calling `reflog_only_commits` on `~/Documents/GitHub/osquery-extension` alone under `managed_python3` with `PYTHONPATH=daemon` and `/usr/bin/git`, the cache in a `mktemp` folder, three old runs and two of each new one:
+
+| Code | Wall time | Max RSS (Python and its largest child) | Peak footprint (Python alone) | Answer |
+| --- | --- | --- | --- | --- |
+| Old, held as `str` | 3.79 to 4.00 s | 2,354,020,352 to 2,365,964,288 bytes | 2,178,353,552 to 2,188,577,192 bytes | 2,970 commits, 131 tips |
+| New, cold (no kept answer) | 2.67 to 2.89 s | 208,191,488 to 243,679,232 bytes | 37,487,264 to 48,169,656 bytes | the same |
+| New, warm (answer kept) | 0.34 to 0.36 s | 52,559,872 to 52,822,016 bytes | 34,636,472 to 34,898,616 bytes | the same |
+
+The cold run's max RSS is now `git log -p`'s own, which `wait4` reports for the reaped child, and Python's footprint is 1 to 2% of what it was. The warm run runs 3 git calls in place of 8 processes. The kept answer for that checkout is 96 KB. **Not measured:** a whole Git light run with the change, so the walk's figure, 29.4 s for this checkout among 6 workers, and the light's peak are expected to fall and are not yet read from `footprint.json`. The fall of the other threads' stalls when no multi-hundred-megabyte decode holds the GIL is inferred.
+
 ## What is not measured
 
 Duration is instrumented throughout — `log_stage` times every stage and `tools/instrumentation_map.py` inventories the coverage. **Memory is not.** Nothing records RSS, so every figure in this document is wall clock, and a change that halved a stage's time while tripling its footprint would look like an improvement here. That matters most for the osquery session and the vendored interpreter payload, which are the two largest resident things the daemon brings into being.

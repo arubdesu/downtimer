@@ -437,7 +437,7 @@ class BodyBeforeSidecar(unittest.TestCase):
 
 
 class EveryCacheWriterKeepsThePromise(unittest.TestCase):
-    """Each of the eight caches, failing mid-write, keeps the file it already had."""
+    """Each cache, failing mid-write, keeps the file it already had."""
 
     def setUp(self) -> None:
         self.directory = tempfile.mkdtemp(prefix="downtimer-caches-")
@@ -469,6 +469,13 @@ class EveryCacheWriterKeepsThePromise(unittest.TestCase):
                 checks_git.REMOTE_TIPS_FILENAME,
                 lambda: checks_git.save_remote_tips(
                     directory, {"/r": ("abc", 1700000000, "origin HEAD")}
+                ),
+            ),
+            (
+                "reflog patch matches",
+                checks_git.PATCH_MATCHES_FILENAME,
+                lambda: checks_git.save_patch_matches(
+                    directory, {"known": {}, "used": {"a" * 64: ["abc123"]}}
                 ),
             ),
             (

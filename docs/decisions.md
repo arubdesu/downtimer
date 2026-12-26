@@ -2481,11 +2481,19 @@ Installed first, because Foundation starts a child with every signal's default a
 
 **Cost:** the menu no longer shows the source fingerprint, so telling two rebuilds of one minute apart, or an uncommitted rebuild, needs the About window. The date's wording depends on the ICU version (*Dec 26, 10 AM* or *Dec 26 at 10 AM*), so the tests compare it with the formatter's own output rather than a fixed string. The button is hidden behind a modifier, which a person has to learn from the guide or the README. A failure reason longer than 48 characters is cut in the slot and read in full only in its help or the About window's *Updates* row. Nothing here is tested on a real Mac's title bar: the tests use a fake title bar and measure the SwiftUI content.
 
+## 193. The reflog patch comparison pipes git into git, and its answer is kept by commits and remote tips
+
+**Decided 2026-12-26 (operator).** `checks_git.patches_a_remote_has` never holds patch text. Each `git log -p` goes to its own `git patch-id --stable` through an OS pipe (`checks_git.git_piped` → `dtcommon.run_piped`), and only `patch-id`'s `<patch id> <commit>` lines are read into Python. Both children are started like every other: hardened argv, in sessions of their own, recorded until reaped, one shared timeout that stops both groups. The answer is kept in `reflog-patch-matches.json` under the SHA-256 of `PATCH_COMPARISON_LIMIT`, the sorted reflog-only commits and the sorted `refs/remotes` refs with their tips (`patch_match_key`, one `git for-each-ref`). A Git light run asks this run's answers first, then the file's, and runs no `log -p` when either has the key. After the repo walk the run's answers alone are written, atomically and only when they changed. A failed comparison is not kept. A missing, torn or other-schema file, or a malformed entry, is no answer. A Re-check keeps nothing and compares every time.
+
+**Why:** measured on 2026-12-26, the Git light's daemon peaked between 1.4 and 2.6 GB on every run since 2026-12-19, and calling `reflog_only_commits` on `osquery-extension` alone peaked Python at 2,188,577,192 bytes in 3.8 s. Its 2,970 reflog-only commits are 188 MB of patch text, which one character above U+FFFF made 752 MB as `str` before the join and the encoding copied it. Piped, the same call peaks Python at 48 MB in 2.7 s. The answer depends only on the commits, which are immutable, and on the remote tips, and both rarely change between runs 90 minutes apart. The key is content, not a repo path, so the checkout's 22 linked worktrees, whose `--reflog` sets are the main checkout's, share one answer in a run. With the answer kept, the call is 35 MB and 0.35 s. Details are in [EFFICIENCY.md](EFFICIENCY.md#the-reflog-patch-comparison-streams-and-is-kept).
+
+**Cost:** one `git for-each-ref` more for each repo with reflog-only commits, on every run, and two processes more on a cold comparison. A pipe of two takes no per-child readings, so the footprint watchdog's CPU and memory limits do not apply to these two, only its wall limit, and their CPU and peak count only in the light's children totals. The key does not include git's version or diff configuration: a git upgrade that changed `--stable` patch ids would be seen only when the commits or a remote tip next change. One more support-folder file.
+
 ## What we chose not to do
 
 An option rejected, a claim that proved false, and a feature held back. Each is here because the reasoning behind it is plausible enough to arrive at again, and rediscovering why it fails costs more than reading it.
 
-## 193. Partial clone (`--filter=blob:none`) — rejected
+## 194. Partial clone (`--filter=blob:none`) — rejected
 
 **The anti-pattern:** adopting a technique because a neighboring tool uses it well, without checking that the question it answers is the question you have.
 
@@ -2497,7 +2505,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none for the recipe repos. If downtimer ever caches reference repositories of its own, revisit — that is exactly the case partial clone is for.
 
-## 194. osquery *can* reach upstream — retracted claim
+## 195. osquery *can* reach upstream — retracted claim
 
 **The anti-pattern:** asserting a dependency's limits from familiarity rather than from its table list, then designing around a wall that was never there. This one was repeated confidently several times before anybody checked, which is why it is kept.
 
@@ -2507,7 +2515,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost / limits:** no auth headers, so `api.github.com` sits at 60 requests/hour unauthenticated — which is what genuinely rules out pre-commit hook currency, rather than any lack of capability. One request per row and no caching, so `GROUP BY` or a `DISTINCT` subquery is load-bearing, not cosmetic.
 
-## 195. Fuzzy duration expectations in the UI — deferred
+## 196. Fuzzy duration expectations in the UI — deferred
 
 **A decision withheld rather than made:** the honest version needs duration data across many runs, and a plausible-sounding threshold ladder invented without it would be worse than showing nothing. Tracked as T27 in `design-blockage-and-todos.md`, unblocked by the churn history as it accumulates.
 
@@ -2526,7 +2534,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Worth knowing before designing it:** the three lights differ by an order of magnitude — 9.8s, 8.0s and 1.5s on the same run — and light 3's cheapest path is the one currently taken. Any estimate that treats "a re-scan" as one duration will be wrong about two of the three.
 
-## 196. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
+## 197. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
 
 **Rejected for now:** teaching `downtimer-provenance` to read Spotlight so light 3 keeps its Spotlight answers without osqueryi.
 
@@ -2536,7 +2544,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none measured. Two levers would change that and are recorded in T1: reading munki's usage database with Python's `sqlite3` would free the disuse check from osquery, and an `NSMetadataQuery` for application bundles in the helper could stand in for the `apps`-table scope sweep.
 
-## 197. One default per setting through `dtconfig.setting` for location settings — rejected
+## 198. One default per setting through `dtconfig.setting` for location settings — rejected
 
 **Rejected:** reading the twelve paths and lists that fall back to empty in code (`StatusPath` in eight modules, `AutopkgRecipeMapPath`, `AutopkgCacheDir`, `AutopkgAppDirs`, `GitRoots`, `AutopkgOverrideDirs`, `AutopkgCliSearchPath`, `SofaFeedURL`, the usage database and three munki paths) through `dtconfig.setting`, so each had one default.
 

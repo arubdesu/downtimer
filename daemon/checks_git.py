@@ -20,6 +20,7 @@ refreshes it resolves, since only then is there a command that closes it.
 import errno
 import functools
 import glob
+import hashlib
 import json
 import os
 import re
@@ -136,6 +137,13 @@ REMOTE_TIPS_FILENAME = "remote-tips.json"
 # A repo's project question is cached under its own key, beside the one its upstream question
 # uses, which is the bare path: a walked path is absolute, so nothing it names starts with this.
 PROJECT_TIP_KEY_PREFIX = "project:"
+# Which reflog-only commits a remote has as a copy, by `patch_match_key`: the answer depends only
+# on the commits and the remote-tracking tips, which rarely change between runs, and finding it
+# again runs `git log -p` over every one of them (2,970 commits and 188 MB of patch text for one
+# checkout measured here). Keyed by content, not by repo, so a linked worktree, whose `--reflog`
+# set is its main checkout's, reuses the main checkout's answer within the same run.
+PATCH_MATCHES_FILENAME = "reflog-patch-matches.json"
+PATCH_MATCHES_SCHEMA = 1
 LS_REMOTE_TIMEOUT = 20
 # How long a remote tip is trusted. The window, not the agent interval, decides how often the
 # network cost is paid: recipe repos move on the order of a day, and the git agent runs every
@@ -309,9 +317,9 @@ WORKTREE_DETAIL = (
 # past the last entry names the same value, but is fatal for a reflog that began at nothing.
 BEFORE_ANY_REFLOG_ENTRY = "@{1970-01-02 00:00:00 +0000}"
 # The newest remote commits a reflog-only commit's patch is compared with. A rebased copy is
-# among the commits the rebase pulled, so it is recent; the patch text passes through this
-# process: 4250 remote commits since a commit 2000 behind munki's master were 34 MB and 1.2s,
-# the newest 1000 0.45s.
+# among the commits the rebase pulled, so it is recent. The patch text goes from `git log -p` to
+# `git patch-id` through a pipe and never enters this process (`git_piped`): 4250 remote commits
+# since a commit 2000 behind munki's master were 34 MB and 1.2s, the newest 1000 0.45s.
 PATCH_COMPARISON_LIMIT = 1000
 # Said on every repo, because "none" beside `rm -rf` would otherwise be read as covering them.
 IGNORED_FILES_NOTE = "ignored files (like .env) are not checked"
@@ -325,6 +333,15 @@ ENTRY_ROOT = "root"
 ENTRY_NON_GIT = "non_git"
 ENTRY_IGNORED = "ignored"
 ENTRY_REPO = "repo"
+
+
+class PatchMatches(TypedDict):
+    """`reflog-patch-matches.json` as read (`known`) and this run's answers (`used`), each a
+    `patch_match_key` to the sorted commits a remote has a copy of. Only `used` is saved, so the
+    file holds the answers the last run asked for and no more."""
+
+    known: Dict[str, List[str]]
+    used: Dict[str, List[str]]
 
 
 class WalkEntry(TypedDict):
@@ -1265,6 +1282,9 @@ def check_git_in_session(
     # at once, so the walks together end within LIGHT_WALK_SECONDS; a checkout the budget could
     # not finish names that and is offered no removal.
     walk_budget = WalkBudget(LIGHT_WALK_LAUNCHES, LIGHT_WALK_SECONDS)
+    # Shared by the threads inspecting repos at once: each writes only the keys it computed, and a
+    # dict's single assignment is atomic under the GIL, so two threads at worst compute one twice.
+    patch_matches = load_patch_matches(support_dir)
 
     def inspect_entry(entry: WalkEntry) -> RepoOutcome:
         """A pure function of one repo: reads only that entry, shares nothing with its siblings.
@@ -1289,6 +1309,7 @@ def check_git_in_session(
             normalized_repo_path(entry["path"]) in overridden,
             ssh_session,
             walk_budget=walk_budget,
+            patch_matches=patch_matches,
         )
         return {
             "path": entry["path"],
@@ -1300,6 +1321,7 @@ def check_git_in_session(
         }
 
     outcomes = dtcommon.in_parallel(inspect_entry, repo_entries)
+    save_patch_matches(support_dir, patch_matches)
     # Slowest single repo, kept alongside the total. A per-repo average hides the case that
     # actually matters: one repo with a slow network fetch dominating an otherwise quick sweep.
     slowest_repo = ""
@@ -1848,12 +1870,14 @@ def inspect_repo(
     ssh_session: Optional[ssh_multiplex.Session] = None,
     walk_submodules: bool = True,
     walk_budget: Optional["WalkBudget"] = None,
+    patch_matches: Optional[PatchMatches] = None,
 ) -> Tuple[List[str], str, Dict[str, Any]]:
     """Returns (problems, human description, structured record).
 
     `walk_submodules` is the light's: a Re-check passes False, so it runs no submodule walk,
     whose answer only the light's record keeps (`submodule_removal`, `checkout_ownership`).
     `walk_budget` is the light run's, shared by every walk it makes; None gives each walk its own.
+    `patch_matches` is the light run's too (`patches_a_remote_has`); None compares every time.
 
     The record exists so consumers classify on facts rather than re-parsing the description.
     resolutions.py used to regex the prose, which broke the moment the wording changed.
@@ -1908,6 +1932,7 @@ def inspect_repo(
                 unfetchable,
                 (SKIP_NO_UPSTREAM, unfetchable),
                 (SKIP_NO_UPSTREAM, unfetchable),
+                patch_matches,
             )
 
         def fetch(command: str) -> Tuple[int, str, str]:
@@ -1953,6 +1978,7 @@ def inspect_repo(
                 note,
                 (SKIP_ASK_FAILED, note),
                 (SKIP_ASK_FAILED, note),
+                patch_matches,
             )
 
     status_said: List[str] = []
@@ -1977,6 +2003,7 @@ def inspect_repo(
             "detached HEAD",
             (SKIP_DETACHED, "detached HEAD, so nothing to compare"),
             (SKIP_DETACHED, "detached HEAD, so nothing to compare the project with"),
+            patch_matches,
         )
 
     default_branch = default_branch_name(repo_path, git_path)
@@ -2142,6 +2169,7 @@ def inspect_repo(
             walk_submodules,
             (ownership["submodule_local_work"],) if "submodule_local_work" in ownership else None,
             walk_budget,
+            patch_matches,
         ),
     }
     record["remediation_class"] = classify_repo(record)
@@ -2161,6 +2189,7 @@ def stopped_record(
     note: str,
     upstream_stop: Tuple[str, str],
     project_stop: Tuple[str, str],
+    patch_matches: Optional[PatchMatches] = None,
 ) -> Tuple[List[str], str, Dict[str, Any]]:
     """`inspect_repo`'s answer for a repo it could not read past: a failed fetch or no branch.
 
@@ -2184,7 +2213,7 @@ def stopped_record(
         **unexamined_upstream(answer, upstream_stop[0], upstream_stop[1]),
         **project_fields(repo_path, git_path, answer, "", None, project_remote_names, project_stop),
         # Nothing about HEAD or the tree was read, so only the branch-wide reads count.
-        **local_work_fields(repo_path, git_path, None, None, None),
+        **local_work_fields(repo_path, git_path, None, None, None, patch_matches=patch_matches),
     }
     return [problem], note, record
 
@@ -2931,6 +2960,7 @@ def local_work_fields(
     walk_submodules: bool = False,
     walked: Optional[Tuple[Optional[List[str]]]] = None,
     walk_budget: Optional["WalkBudget"] = None,
+    patch_matches: Optional[PatchMatches] = None,
 ) -> Dict[str, Any]:
     """What a checkout has that exists nowhere else, and the commands the app hands over.
 
@@ -2959,11 +2989,13 @@ def local_work_fields(
     refs_unread = refs_unreadable(common_git_dir(repo_path))
     branch_commits = local_branch_commits(repo_path, git_path, refs_unread)
     stash = stash_present(repo_path, git_path)
-    reflog, reflog_tips = reflog_only_commits(repo_path, git_path, stash, refs_unread=refs_unread)
+    reflog, reflog_tips = reflog_only_commits(
+        repo_path, git_path, stash, refs_unread=refs_unread, patch_matches=patch_matches
+    )
     head_commits: Optional[int] = 0
     if worktree_of:
         head_commits, reflog_tips = reflog_only_commits(
-            repo_path, git_path, stash, "HEAD", refs_unread
+            repo_path, git_path, stash, "HEAD", refs_unread, patch_matches
         )
         local_work, detail = local_work_summary(0, 0, 0, False, dirty_count, 0, head_commits)
     else:
@@ -3148,6 +3180,7 @@ def reflog_only_commits(
     stash: Optional[bool],
     reaching: str = "--reflog",
     refs_unread: Optional[bool] = None,
+    patch_matches: Optional[PatchMatches] = None,
 ) -> Tuple[Optional[int], List[str]]:
     """Commits only a local reflog reaches and no remote has, and their tips; None if unread.
 
@@ -3160,7 +3193,8 @@ def reflog_only_commits(
     `reaching` "HEAD" counts a linked worktree's own instead, which is what removing it loses:
     its HEAD, every commit its own reflogs name (`worktree_reflog_commits`) and its
     `refs/worktree/*`, all deleted with `.git/worktrees/<name>`, with the same exclusions. Two
-    git calls, six if any counts.
+    git calls, three more and two pipes of two if any counts, one more on an answer
+    `patch_matches` already has (`patches_a_remote_has`).
     """
     if refs_unread is None:
         refs_unread = refs_unreadable(common_git_dir(repo_path))
@@ -3201,7 +3235,7 @@ def reflog_only_commits(
         return None, []
     # A dict comprehension: each counted commit to its parents, from `--parents`' one line each.
     parents = {line.split()[0]: line.split()[1:] for line in stdout.splitlines() if line.strip()}
-    for commit in patches_a_remote_has(repo_path, git_path, list(parents)):
+    for commit in patches_a_remote_has(repo_path, git_path, list(parents), patch_matches):
         parents.pop(commit, None)
     # A set comprehension: every parent of a commit still counted, so the rest are the tips.
     inner = {parent for listed in parents.values() for parent in listed}
@@ -3245,53 +3279,96 @@ def worktree_reflog_commits(git_dir: str) -> Optional[List[str]]:
     return list(dict.fromkeys(commits))
 
 
-def patches_a_remote_has(repo_path: str, git_path: str, commits: List[str]) -> Set[str]:
+def patches_a_remote_has(
+    repo_path: str,
+    git_path: str,
+    commits: List[str],
+    patch_matches: Optional[PatchMatches] = None,
+) -> Set[str]:
     """Which of `commits` a remote has as another commit with the same patch.
 
-    By `git patch-id --stable` over one `log -p` of the commits and every remote commit since
+    By `git patch-id --stable` over a `log -p` of the commits and one of every remote commit since
     the ancestor they all share; an older remote commit is in every one's history, so it is no
     copy of any. Not the commits' own parents: a rebased copy is often the parent of the next
     commit made. A merge or an empty commit has no patch, so it never matches; neither does a
     commit whose content changed, or whose copy is older than the newest PATCH_COMPARISON_LIMIT
     remote commits. With no shared ancestor or a failed read nothing matches and the commits stay
     counted: they are reachable only from a reflog, which is measured, and being elsewhere is
-    not. Four git calls.
+    not. With `patch_matches`, an answer kept under the same `patch_match_key` is reused and no
+    `log -p` runs; a new answer is kept, a failed one is not.
     """
     if not commits:
         return set()
+    key = patch_match_key(repo_path, git_path, commits) if patch_matches is not None else ""
+    if key and patch_matches is not None:
+        # This run's answer before the file's: the same in content, and the one saved.
+        remembered = patch_matches["used"].get(key, patch_matches["known"].get(key))
+        if remembered is not None:
+            patch_matches["used"][key] = remembered
+            return set(remembered)
+    matched = compare_patches(repo_path, git_path, commits)
+    if matched is None:
+        return set()
+    if key and patch_matches is not None:
+        patch_matches["used"][key] = sorted(matched)
+    return matched
+
+
+def patch_match_key(repo_path: str, git_path: str, commits: List[str]) -> str:
+    """SHA-256 of everything `compare_patches`' answer depends on: the commits, every
+    remote-tracking ref with its tip, and PATCH_COMPARISON_LIMIT. Commits are immutable, so the
+    same three give the same answer; "" when the tips do not read. One git call."""
+    code, stdout, _ = git(
+        repo_path, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes"], git_path
+    )
+    if code != 0:
+        return ""
+    hashed = hashlib.sha256("limit {}\n".format(PATCH_COMPARISON_LIMIT).encode("utf-8"))
+    for commit in sorted(set(commits)):
+        hashed.update("commit {}\n".format(commit).encode("utf-8"))
+    for line in sorted(stdout.splitlines()):
+        hashed.update("remote {}\n".format(line).encode("utf-8"))
+    return hashed.hexdigest()
+
+
+def compare_patches(repo_path: str, git_path: str, commits: List[str]) -> Optional[Set[str]]:
+    """`patches_a_remote_has`'s comparison, None when a read failed or no ancestor is shared.
+
+    Each `log -p` is piped into its own `patch-id --stable` (`git_piped`), which prints one
+    `<patch id> <commit>` line per commit with a patch, so only those lines, about 82 bytes per
+    commit, enter this process. Two patch-id runs answer as one over both would: each patch's id
+    is its own. Five git launches.
+    """
     code, stdout, _ = git(repo_path, ["merge-base", "--octopus", "--all"] + commits, git_path)
     bases = stdout.split()
     if code != 0 or not bases:
-        return set()
-    # Formatting is fixed rather than configured: both sides come from one process, but a
+        return None
+    # Formatting is fixed rather than configured: both sides come from one process each, but a
     # colored or textconv'd diff is not a patch `patch-id` can read.
     shown = ["log", "-p", "--no-merges", "--no-color", "--no-ext-diff", "--no-textconv"]
     shown += ["--format=commit %H", "--stdin"]
     # Two reads, so every commit that is not one of `commits` is one a remote has: walked from
     # the commits, the log would also reach what only a remote's reflog records.
-    code, remote_patches, _ = git(
+    code, remote_ids, _ = git_piped(
         repo_path,
         shown + ["--remotes", "--max-count={}".format(PATCH_COMPARISON_LIMIT)],
+        PATCH_ID,
         git_path,
         stdin_text="".join("^" + base + "\n" for base in bases),
     )
     if code != 0:
-        return set()
-    code, own_patches, _ = git(
+        return None
+    code, own_ids, _ = git_piped(
         repo_path,
         shown + ["--no-walk"],
+        PATCH_ID,
         git_path,
         stdin_text="".join(commit + "\n" for commit in commits),
     )
     if code != 0:
-        return set()
-    code, stdout, _ = git(
-        repo_path, ["patch-id", "--stable"], git_path, stdin_text=remote_patches + own_patches
-    )
-    if code != 0:
-        return set()
+        return None
     by_patch: Dict[str, Set[str]] = {}
-    for line in stdout.splitlines():
+    for line in (remote_ids + own_ids).splitlines():
         patch, _, commit = line.partition(" ")
         by_patch.setdefault(patch, set()).add(commit.strip())
     counted = set(commits)
@@ -3299,6 +3376,47 @@ def patches_a_remote_has(repo_path: str, git_path: str, commits: List[str]) -> S
     return {
         commit for sharing in by_patch.values() if sharing - counted for commit in sharing & counted
     }
+
+
+def load_patch_matches(support_dir: str) -> PatchMatches:
+    """`reflog-patch-matches.json`'s answers as `known`, with nothing `used` yet. A file that is
+    missing, does not parse, or has another schema is no answers; an entry whose key is not a
+    SHA-256 or whose commits are not a list of hex ids is skipped, and is found again."""
+    known: Dict[str, List[str]] = {}
+    stored: Any = {}
+    if support_dir:
+        try:
+            with open(os.path.join(support_dir, PATCH_MATCHES_FILENAME)) as handle:
+                stored = json.load(handle)
+        except (OSError, ValueError):
+            stored = {}
+    entries: Any = {}
+    if isinstance(stored, dict) and stored.get("schema") == PATCH_MATCHES_SCHEMA:
+        entries = stored.get("matches")
+    for key, matched in (entries if isinstance(entries, dict) else {}).items():
+        if not re.fullmatch(r"[0-9a-f]{64}", str(key)) or not isinstance(matched, list):
+            continue
+        # A generator expression: every commit is a string git could have printed as an id.
+        if all(isinstance(commit, str) and HEX_SHA.fullmatch(commit) for commit in matched):
+            known[str(key)] = matched
+    return {"known": known, "used": {}}
+
+
+def save_patch_matches(support_dir: str, patch_matches: PatchMatches) -> None:
+    """This run's answers alone, written only when they differ from the file's, so the file is
+    as large as the last run's answers and an unchanged run writes nothing. Atomic like every
+    artifact, and best-effort: a cache that cannot be saved costs the comparison next run."""
+    if not support_dir or patch_matches["used"] == patch_matches["known"]:
+        return
+    payload = {
+        "schema": PATCH_MATCHES_SCHEMA,
+        "generated_utc": dtcommon.utc_stamp(),
+        "matches": patch_matches["used"],
+    }
+    matches_path = os.path.join(support_dir, PATCH_MATCHES_FILENAME)
+    write_error = artifacts.write_json_atomically(matches_path, payload)
+    if write_error:
+        dtcommon.log("git: reflog patch matches not cached: " + write_error)
 
 
 def stash_present(repo_path: str, git_path: str) -> Optional[bool]:
@@ -3628,6 +3746,29 @@ def git(
         cwd=repo_path,
         stdin_text=stdin_text,
         extra_env=environment,
+    )
+
+
+# What `git_piped`'s second git runs for `compare_patches`.
+PATCH_ID = ["patch-id", "--stable"]
+
+
+def git_piped(
+    repo_path: str,
+    first_arguments: List[str],
+    second_arguments: List[str],
+    git_path: str,
+    timeout: int = GIT_TIMEOUT,
+    stdin_text: Optional[str] = None,
+) -> Tuple[int, str, str]:
+    """`git <first> | git <second>`, each hardened as `git` hardens one, for a first output too
+    large to hold: it reaches the second through a pipe and never this process
+    (`dtcommon.run_piped`). One environment serves both, since neither is a subcommand that may
+    fetch (`LAZY_FETCH_SUBCOMMANDS`)."""
+    first, environment = hardened_command(first_arguments, git_path)
+    second, _ = hardened_command(second_arguments, git_path)
+    return dtcommon.run_piped(
+        first, second, timeout=timeout, cwd=repo_path, stdin_text=stdin_text, extra_env=environment
     )
 
 

@@ -268,13 +268,7 @@ def run(
     rather than replacing: a child handed a bare environment loses PATH and the user's own
     configuration, which is a different bug.
     """
-    environment = None
-    if extra_env:
-        environment = dict(os.environ)
-        environment.update(extra_env)
-        # A variable `extra_env` sets to `UNSET_ENV` is removed rather than set.
-        for name in [name for name, value in extra_env.items() if value == UNSET_ENV]:
-            environment.pop(name, None)
+    environment = child_environment(extra_env)
     # Every curl reports the body bytes it received on a marked stderr line (transfer_bytes),
     # and a transfer nothing can count is recorded by name: never 0 (rule 2).
     command, sizing = transfer_bytes.instrument(argv)
@@ -327,6 +321,119 @@ def run(
         stderr, size = transfer_bytes.take_size(stderr)
         footprint.note_transfer(transfer_bytes.curl_source(command), size)
     return code, stdout, stderr
+
+
+def child_environment(extra_env: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
+    """The inherited environment with `extra_env` over it, or None (inherit) when it is empty."""
+    if not extra_env:
+        return None
+    environment = dict(os.environ)
+    environment.update(extra_env)
+    # A variable `extra_env` sets to `UNSET_ENV` is removed rather than set.
+    for name in [name for name, value in extra_env.items() if value == UNSET_ENV]:
+        environment.pop(name, None)
+    return environment
+
+
+def run_piped(
+    first: Sequence[str],
+    second: Sequence[str],
+    timeout: int = DEFAULT_TIMEOUT_SECONDS,
+    cwd: Optional[str] = None,
+    stdin_text: Optional[str] = None,
+    extra_env: Optional[Dict[str, str]] = None,
+) -> Tuple[int, str, str]:
+    """`first | second`, never raises: (first's exit when not 0, else second's; second's stdout;
+    both stderrs), rc 124 on timeout.
+
+    For an output too large to hold: `first`'s stdout reaches `second` through an OS pipe and never
+    enters this process, so the only output read here is `second`'s. `stdin_text` goes to
+    `first`. Each child is in a session of its own and recorded as `run`'s are, and a timeout or an
+    exception stops both groups. The footprint watchdog keeps either out as it does for `run`, and
+    its wall limit is the deadline when it is shorter than `timeout`. Per-child counters are not
+    read for the two, so the watchdog's CPU and memory limits do not apply to them: their CPU and
+    peak still count in the light's children totals, which the kernel keeps for every reaped child.
+    """
+    environment = child_environment(extra_env)
+    # A list comprehension: the watchdog's plan for each of the two.
+    plans = [footprint.child_plan(command) for command in (first, second)]
+    for command, (_, _, kept_out) in zip((first, second), plans):
+        if kept_out:
+            log("footprint: {}: {}".format(footprint.member_key(command), kept_out))
+            return 124, "", kept_out
+    limits = plans[0][0]
+    wall = limits["wall_seconds"] if limits is not None else 0
+    watchdog_first = 0 < wall < timeout
+    if child_usage.stopping():
+        return 124, "", "not started, because this process is stopping: " + first[0]
+    stdin_bytes = None if stdin_text is None else stdin_text.encode("utf-8")
+    try:
+        producer = child_usage.spawn(first, cwd, environment, stdin_bytes is not None)
+    except child_usage.Stopping as refused:
+        return 124, "", str(refused)
+    except OSError as os_error:
+        return 127, "", "could not execute {}: {}".format(first[0], os_error)
+    try:
+        consumer = child_usage.spawn(second, cwd, environment, False, stdin_from=producer.stdout)
+    except BaseException as failed:
+        child_usage.stop_and_reap(producer)
+        if isinstance(failed, child_usage.Stopping):
+            return 124, "", str(failed)
+        if isinstance(failed, OSError):
+            return 127, "", "could not execute {}: {}".format(second[0], failed)
+        raise
+    # This process's copy of the read end is closed, so a `second` that exits early ends `first`
+    # with SIGPIPE rather than leaving it blocked on a full pipe.
+    if producer.stdout is not None:
+        producer.stdout.close()
+    try:
+        return wait_piped(producer, consumer, stdin_bytes, wall if watchdog_first else timeout)
+    except subprocess.TimeoutExpired:
+        if watchdog_first:
+            stopped = child_usage.wall_stop(wall, wall)
+            footprint.note_stop(first, stopped)
+            return watchdog_stopped(first, "", stopped)
+        return (
+            124,
+            "",
+            "timed out after {}s: {} | {}".format(timeout, " ".join(first), " ".join(second)),
+        )
+    finally:
+        child_usage.untrack(producer.pid)
+        child_usage.untrack(consumer.pid)
+
+
+def wait_piped(
+    producer: "subprocess.Popen[bytes]",
+    consumer: "subprocess.Popen[bytes]",
+    stdin_bytes: Optional[bytes],
+    timeout: float,
+) -> Tuple[int, str, str]:
+    """`run_piped`'s wait, from both children's start to their reap. Raises TimeoutExpired once both
+    groups are stopped, and stops both on any other exception before it propagates."""
+    deadline = time.monotonic() + timeout
+    producer_errors: List[bytes] = []
+    pipes = [child_usage.drain(producer.stderr, producer_errors)]
+    writer = child_usage.feed(producer.stdin, stdin_bytes)
+    if writer is not None:
+        pipes.append(writer)
+    try:
+        stdout, stderr = consumer.communicate(timeout=timeout)
+        producer.wait(timeout=max(0.0, deadline - time.monotonic()))
+    except BaseException:
+        for process in (producer, consumer):
+            child_usage.stop_and_reap(process)
+        raise
+    # One grace for both threads: git has exited, so they end at once unless a descendant holds
+    # a pipe.
+    grace_deadline = time.monotonic() + child_usage.READER_GRACE_SECONDS
+    for thread in pipes:
+        thread.join(max(0.0, grace_deadline - time.monotonic()))
+    if producer.stderr is not None and not pipes[0].is_alive():
+        producer.stderr.close()
+    code = producer.returncode if producer.returncode != 0 else consumer.returncode
+    errors = b"".join(producer_errors) + stderr
+    return code, stdout.decode("utf-8", "replace"), errors.decode("utf-8", "replace")
 
 
 def run_grouped(
