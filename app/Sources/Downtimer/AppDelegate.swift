@@ -70,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var stagedWatch: AnyCancellable?
     /// Copies the updater's `handoverOffered` into the same slot.
     private var handoverWatch: AnyCancellable?
+    private var checkingWatch: AnyCancellable?
     /// Fingerprints of the findings the menu has already shown, re-read from disk whenever the
     /// menu opens so the per-light badge and the submenu rows cannot disagree within one look.
     private var seenFindings: Set<String> = []
@@ -142,6 +143,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         resolutionWindow.restartToUpdate = { [weak offer] in offer?.restart() }
         resolutionWindow.handOverForUpdates = { [weak offer] in
             Task { @MainActor in await offer?.handOver() }
+        }
+        checkingWatch = offer.$isChecking.sink { [weak self] checking in
+            MainActor.assumeIsolated { self?.resolutionWindow.stagedUpdate.checking = checking }
+        }
+        // The same `check()` the minute-after-launch and daily looks call, which joins a look
+        // already running rather than start a second.
+        resolutionWindow.checkForUpdates = { [weak self, weak offer] in
+            guard let offer, let staged = self?.resolutionWindow.stagedUpdate else { return }
+            staged.checkNow(look: { await offer.check() }, note: { offer.note })
         }
 
         let menubarStatus = registerAgents()
@@ -927,12 +937,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return [about, help]
     }
 
-    /// The build's age and fingerprint as one disabled row, so it is read without opening About.
-    static func buildInfoMenuItem(identity: BuildIdentity, now: Date) -> NSMenuItem {
+    /// The build's local date as one disabled row, for a menu with no status header to put it
+    /// beside. The fingerprint is the About window's.
+    static func buildInfoMenuItem(
+        identity: BuildIdentity, locale: Locale = .current, timeZone: TimeZone = .current
+    ) -> NSMenuItem {
         let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        item.attributedTitle = Typography.menuItem(identity.menuLine(now: now), secondary: true)
+        item.attributedTitle = Typography.menuItem(
+            identity.menuLine(checked: nil, locale: locale, timeZone: timeZone), secondary: true
+        )
         item.isEnabled = false
         return item
+    }
+
+    /// The status header: the check's age, then the build's local date, on one line because the
+    /// two answer one question, whether what is on screen is current.
+    static func statusHeaderTitle(
+        age: String, stale: Bool, identity: BuildIdentity, locale: Locale = .current,
+        timeZone: TimeZone = .current
+    ) -> String {
+        identity.menuLine(
+            checked: stale ? "Stale — last checked \(age)" : "Checked \(age)", locale: locale,
+            timeZone: timeZone
+        )
     }
 
     /// Not private: `MainMenu`'s application-menu item targets this too, so both open one window.
@@ -1084,7 +1111,7 @@ extension AppDelegate: NSMenuDelegate {
             item.attributedTitle = Typography.menuItem(localized("No status yet — run a check"))
             item.isEnabled = false
             menu.addItem(item)
-            menu.addItem(Self.buildInfoMenuItem(identity: .main, now: Date()))
+            menu.addItem(Self.buildInfoMenuItem(identity: .main))
             // A raw install has no status.json, and it is where the setup row matters most.
             addSetupItems(to: menu, status: nil)
         }
@@ -1469,7 +1496,7 @@ extension AppDelegate: NSMenuDelegate {
         // to answer the only question they have, which is whether this is recent.
         let age = Self.relativeAge(from: status.generatedUTC)
         let header = NSMenuItem(
-            title: stale ? "Stale — last checked \(age)" : "Checked \(age)",
+            title: Self.statusHeaderTitle(age: age, stale: stale, identity: .main),
             action: nil,
             keyEquivalent: ""
         )
@@ -1489,8 +1516,6 @@ extension AppDelegate: NSMenuDelegate {
             line.isEnabled = false
             menu.addItem(line)
         }
-        // Beside the check's age because the two answer one question: is what I see current.
-        menu.addItem(Self.buildInfoMenuItem(identity: .main, now: Date()))
         menu.addItem(.separator())
 
         for (index, maybeLight) in StatusStore.ordered(status).enumerated() {

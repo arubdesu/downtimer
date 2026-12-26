@@ -204,6 +204,8 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
     var restartToUpdate: () -> Void
     /// The one-time hand-over of a root-owned copy, set by the app delegate with the restart.
     var handOverForUpdates: () -> Void = {}
+    /// *Check for Updates*, the Option-revealed button in the same slot, set with the restart.
+    var checkForUpdates: () -> Void = {}
     private var updateSlot: UpdateSlot?
 
     init(
@@ -315,7 +317,8 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
         )
         updateSlot = UpdateSlot(
             offer: stagedUpdate, host: created, action: { [weak self] in self?.restartToUpdate() },
-            handover: { [weak self] in self?.handOverForUpdates() }
+            handover: { [weak self] in self?.handOverForUpdates() },
+            check: { [weak self] in self?.checkForUpdates() }
         )
         window = created
         created.makeKeyAndOrderFront(nil)
@@ -1959,8 +1962,9 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
             MainActor.assumeIsolated {
                 guard let self, self.window?.isKeyWindow == true else { return }
                 self.renderRevealTitle(optionHeld: optionHeld)
-                // The same key reveals the title bar's Expert switch, on the same terms.
-                self.display.optionHeld = optionHeld
+                // The same key reveals the title bar's Expert switch and *Check for Updates*,
+                // on the same terms.
+                self.setOptionHeld(optionHeld)
             }
             return event
         }
@@ -2635,14 +2639,21 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
     /// reached this one, so the title is read again on the way back in.
     func windowDidBecomeKey(_ notification: Notification) {
         renderRevealTitle(optionHeld: optionHeldInThisWindow())
-        display.optionHeld = optionHeldInThisWindow()
+        setOptionHeld(optionHeldInThisWindow())
+    }
+
+    /// Option as the title bar's two Option-revealed controls see it: the Expert switch and
+    /// *Check for Updates*.
+    private func setOptionHeld(_ held: Bool) {
+        display.optionHeld = held
+        stagedUpdate.optionHeld = held
     }
 
     /// Back to the default once the keys go elsewhere: the monitor stops answering, so a title
     /// left flipped would stay flipped after Option was released in another window.
     func windowDidResignKey(_ notification: Notification) {
         renderRevealTitle(optionHeld: false)
-        display.optionHeld = false
+        setOptionHeld(false)
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -2651,7 +2662,7 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
         // the same kind of history, and a pending answer then lands on nobody's selection.
         resolvedRows = []
         recheckPane.dismiss()
-        display.optionHeld = false
+        setOptionHeld(false)
         if let monitor = modifierMonitor {
             NSEvent.removeMonitor(monitor)
             modifierMonitor = nil
