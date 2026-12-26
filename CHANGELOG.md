@@ -4,10 +4,13 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [Unreleased]
 
+## [0.1.0+20261226.0149] - 2026-12-26
+
 ### Added
 
-- A git tag and a GitHub release for each release: from the next one, `tools/release.sh` makes an annotated tag `v<version>-<build>` on GitHub, through `gh api`, on the commit each build is made from, and publishes a GitHub release of it with the disk image and the zip and this changelog's section as its notes, so the releases on GitHub match what the feed offers.
-- Versioned release URLs: from the next release, each build's zip and disk image live under `releases/<version>/<build>/` on the update host, and `releases/latest.json` names the newest. 0.1.0 is published at the bucket's root and stays there. A redirect for `releases/latest/` is built and tested, and is not served yet.
+- The nightly build `0.1.0 (20261226.0149)`, the first published under `releases/<version>/<build>/` and the first with a git tag and a GitHub release.
+- A git tag and a GitHub release for each release: from this build on, `tools/release.sh` makes an annotated tag `v<version>-<build>` on GitHub, through `gh api`, on the commit each build is made from, and publishes a GitHub release of it with the disk image and the zip and this changelog's section as its notes, so the releases on GitHub match what the feed offers.
+- Versioned release URLs: from this build on, each build's zip and disk image live under `releases/<version>/<build>/` on the update host, and `releases/latest.json` names the newest. 0.1.0 is published at the bucket's root and stays there. A redirect for `releases/latest/` is built and tested, and is not served yet.
 - `SECURITY.md`, with private reporting through GitHub, and `/.well-known/security.txt` on the site.
 - *What Downtimer reads, stores and sends* in the getting-started guide, summarized on the splash page: each host the app asks, what each request contains, what stays on the Mac, and the size of the private AutoPkg cache with how to clear it.
 - This changelog.
@@ -33,4 +36,5 @@ Every release of Downtimer that is published to its update feed is listed here, 
 - The splash page at `https://downtimer.jp.net`, from `site/`, published the same day, with the download, the getting-started guide rendered on the site, and a disclosure of how the app was made.
 
 [Unreleased]: https://github.com/arubdesu/downtimer/commits/main
+[0.1.0+20261226.0149]: https://upd8s.downtimer.jp.net/releases/0.1.0/20261226.0149/Downtimer-0.1.0-20261226.0149.dmg
 [0.1.0]: https://upd8s.downtimer.jp.net/Downtimer-0.1.0-20261224.0757.dmg
