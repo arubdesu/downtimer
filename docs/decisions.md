@@ -1810,7 +1810,7 @@ The offer is made only when all of these hold: the folder above the app is writa
 
 **Cost:** the domain's DNS lives at Cloudflare for as long as the feed does, and the release step depends on `wrangler` and its Cloudflare login. A change to the feed's URL itself still needs a release that ships the new `UpdateFeedURL` first.
 
-**Amended 2026-12-24 (operator).** The domain is chosen and there are two channels, so *one feed, no beta channel* no longer holds: decision *The nightly feed is `upd8s.downtimer.jp.net` and stable will be `updates.downtimer.jp.net`, each its own bucket, and the feed file is `index.xml`* supersedes the hosts and the file name above. R2 and Cloudflare Pages stand. Uploading uses a `wrangler` already on the operator's Mac, so nothing is installed for it.
+**Amended 2026-12-24 (operator).** The domain is chosen and there are two channels, so *one feed, no beta channel* no longer holds: decision *The nightly feed is `upd8s.downtimer.jp.net` and stable will be `updates.downtimer.jp.net`, each its own bucket, and the feed file is `index.xml`* supersedes the hosts and the file name above. R2 and Cloudflare Pages stand. Uploading uses a `wrangler` already on the operator's Mac, so nothing is installed for it (amended 2026-12-26, decision *Wrangler is a pinned development dependency of the Worker, and the release uses that copy*: the release installs its own pinned wrangler).
 
 ## 121. A suite's component points at the suite, and its version is not compared with the suite's
 
@@ -2252,7 +2252,7 @@ What counts as superseded for AppleGit: the AppleGit recipe's package installs A
 
 **Why:** the steps have an order that matters twice (staple before the archive, archives before the feed) and a mistake in either ships something a copy cannot verify or a feed naming an archive that is not there. Every outward step is the operator's to see first, per the repository's no-surprises rule, so the command is printed and waits. The live feed is fetched so a release on another Mac never drops earlier entries, and a fetch that fails for any other reason stops rather than writing a feed without them. A wrangler config above the working directory would be read, and possibly written, by the upload, which is another project's state. `--remote` because wrangler 4 may write to local storage without it and report success.
 
-**Cost:** the release depends on a wrangler executable, which `WRANGLER` names (when it is unset, the script falls back to a path on the maintainer's own Mac), and on wrangler's own Cloudflare login, which this script neither sets up nor checks before the first upload. A failed upload after the zip leaves the zip in the bucket with no feed naming it, which is harmless and is overwritten by the next run of the same build. The suite runs the signed path against fakes, never its notarization or uploads. **Amended 2026-12-25:** the operator ran the signed path for real on 2026-12-24, which published 0.1.0.
+**Cost:** the release depends on a wrangler executable, which `WRANGLER` names (when it is unset, the script falls back to a path on the maintainer's own Mac; amended 2026-12-26, decision *Wrangler is a pinned development dependency of the Worker, and the release uses that copy*), and on wrangler's own Cloudflare login, which this script neither sets up nor checks before the first upload. A failed upload after the zip leaves the zip in the bucket with no feed naming it, which is harmless and is overwritten by the next run of the same build. The suite runs the signed path against fakes, never its notarization or uploads. **Amended 2026-12-25:** the operator ran the signed path for real on 2026-12-24, which published 0.1.0.
 
 
 **Amended 2026-12-25: only a 404 is an empty feed, and one release runs at a time.** A 403 was read as a bucket with no feed yet, so a front end refusing the request to a feed that exists would have the release publish a feed holding the new item alone and drop every earlier one. A 403 is a refusal, not an absence, so it now stops the run with every status but 200 and 404 (exit 33 since 2026-12-26, its own code, after 31 for a `curl` that fails outright and 32 for a 404 whose body could not be removed before the feed is started empty, which before ended the run at 1). A 200 is kept only when it is an appcast, an `<rss>` root with a `<channel>`: a front end's page answered with 200 was read as a feed with no items, with the same result, so `release_feed.py` refuses it with its exit 7, and the run stops at 34 before anything is written (round-5 review). And `mkdir build/release.lock` takes the release from before `build/release` is emptied until the script exits, removed by a trap on `EXIT`: a second run, a dry run included, would otherwise empty `build/release` and rebuild the app while the first waits at an upload prompt, and the first would upload the second's files under its own names. A lock already there stops the run at 12; one left by a killed run is removed with `rmdir`. **Cost:** the lock is per checkout. Two checkouts, or two Macs, releasing at once each read the live feed and upload their own, and the later upload drops the earlier one's item (round-6 review, reproduced with fake uploads). A conditional upload was not built: `wrangler r2 object put` has no `If-Match`, so a check of the feed's ETag between the read and the upload would still leave that window. The rule is to publish from one checkout at a time (*Publish a nightly build* in `docs/releasing.md`).
@@ -2447,11 +2447,19 @@ Installed first, because Foundation starts a child with every signal's default a
 
 **Cost:** the page reads less sure of itself than the code may deserve, and someone has to remember to change it back after the clean-Mac test.
 
+## 189. Wrangler is a pinned development dependency of the Worker, and the release uses that copy
+
+**Decided 2026-12-26 (operator).** `workers/latest-redirect/package.json` lists wrangler in `devDependencies` at an exact version, 4.176.0 when this was decided, and `package-lock.json` beside it records that version and the checksum of every package it installs, as Cloudflare's install page recommends: wrangler installed locally into each project. `workers/latest-redirect/.npmrc` sets `omit-lockfile-registry-resolved=true`, so the lockfile has no `resolved` URLs: npm otherwise writes the registry it used into each one, and a lockfile made behind a private npm proxy would publish that host in this public repository and fail `npm ci` on any computer that cannot reach it. A test checks that the lockfile has no `resolved` URL and a checksum for every package, and the `no-registry-in-lockfiles` hook in `.pre-commit-config.yaml` refuses a commit of any `package-lock.json` with a `"resolved":` line. The hook matches the key, not a host, so it names no private registry itself. `npm ci` in `workers/latest-redirect` installs it into `node_modules/`, which `.gitignore` ignores. When `WRANGLER` is unset, `tools/release.sh` uses `<checkout>/workers/latest-redirect/node_modules/.bin/wrangler`, and a release stops with exit 5, which says to run `npm ci` there or set `WRANGLER`, when that file is not executable. `WRANGLER` is an override that names another wrangler by its full path. The release still runs wrangler from `build/release`, and the Worker's `wrangler.jsonc` is in `workers/latest-redirect`, beside that path and not above it, so the wrangler-config refusal (exit 2) never sees it. `docs/releasing.md` exports `WRANGLER` as the pinned copy for the commands run by hand. Two things say when npm has a newer wrangler, and neither changes the pin: every dry run and release, not `--local`, prints one line comparing the pin with `npm view wrangler version` (a 10-second timeout, no retry; npm missing or unanswered is said and skipped, never a stop), and `.github/dependabot.yml` has Dependabot open at most one pull request a week raising the pin, for a version at least 7 days on npm. Dependabot runs no workflow, holds no secret and merges nothing: each pull request is checked out, tested and merged by hand. Cloudflare's `cf` CLI (1.2.0, 2026-12-18), which Cloudflare names as wrangler's successor, is not used: its `r2 objects put` sets no `Cache-Control`, which the feed and `latest.json` need, and its `pages deploy` exits 1 and points to `wrangler pages deploy`. It is also an npm package that installs the same `workerd`.
+
+**Why:** one reviewed version, with the lockfile's integrity checksums, is what every release, deploy and hand-run command uses, and a change of version is a commit that review sees. The fallback exists on any checkout after `npm ci`, instead of a path on the maintainer's Mac that no other Mac has, and it is never a wrangler found on `PATH`, which could be any version.
+
+**Cost:** `npm ci` in the checkout a release runs from, and again after the lockfile changes, with network access to the npm registry. Its `node_modules/` takes about 280 MB, mostly the `workerd` runtime, which the release never runs. npm has no mode that clones or links from its cache, so a second checkout that ran `npm ci` would take the same space again; other checkouts and worktrees set `WRANGLER` to the first one's copy instead. npm 11 does not run the postinstall scripts of `esbuild` and `workerd` until they are approved, and the binaries they would check come from their platform packages anyway. A new wrangler version is a change to `package.json` and the lockfile, made on purpose. Dependabot's pull requests, at most one a week, are reviewed and merged by hand, and the comparison asks npm once per run. Downtimer itself reporting a pin behind npm's latest, here and in any other repository, waits on the supply-chain tables in [roadmap.md](roadmap.md#after-release).
+
 ## What we chose not to do
 
 An option rejected, a claim that proved false, and a feature held back. Each is here because the reasoning behind it is plausible enough to arrive at again, and rediscovering why it fails costs more than reading it.
 
-## 189. Partial clone (`--filter=blob:none`) — rejected
+## 190. Partial clone (`--filter=blob:none`) — rejected
 
 **The anti-pattern:** adopting a technique because a neighboring tool uses it well, without checking that the question it answers is the question you have.
 
@@ -2463,7 +2471,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none for the recipe repos. If downtimer ever caches reference repositories of its own, revisit — that is exactly the case partial clone is for.
 
-## 190. osquery *can* reach upstream — retracted claim
+## 191. osquery *can* reach upstream — retracted claim
 
 **The anti-pattern:** asserting a dependency's limits from familiarity rather than from its table list, then designing around a wall that was never there. This one was repeated confidently several times before anybody checked, which is why it is kept.
 
@@ -2473,7 +2481,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost / limits:** no auth headers, so `api.github.com` sits at 60 requests/hour unauthenticated — which is what genuinely rules out pre-commit hook currency, rather than any lack of capability. One request per row and no caching, so `GROUP BY` or a `DISTINCT` subquery is load-bearing, not cosmetic.
 
-## 191. Fuzzy duration expectations in the UI — deferred
+## 192. Fuzzy duration expectations in the UI — deferred
 
 **A decision withheld rather than made:** the honest version needs duration data across many runs, and a plausible-sounding threshold ladder invented without it would be worse than showing nothing. Tracked as T27 in `design-blockage-and-todos.md`, unblocked by the churn history as it accumulates.
 
@@ -2492,7 +2500,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Worth knowing before designing it:** the three lights differ by an order of magnitude — 9.8s, 8.0s and 1.5s on the same run — and light 3's cheapest path is the one currently taken. Any estimate that treats "a re-scan" as one duration will be wrong about two of the three.
 
-## 192. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
+## 193. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
 
 **Rejected for now:** teaching `downtimer-provenance` to read Spotlight so light 3 keeps its Spotlight answers without osqueryi.
 
@@ -2502,7 +2510,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none measured. Two levers would change that and are recorded in T1: reading munki's usage database with Python's `sqlite3` would free the disuse check from osquery, and an `NSMetadataQuery` for application bundles in the helper could stand in for the `apps`-table scope sweep.
 
-## 193. One default per setting through `dtconfig.setting` for location settings — rejected
+## 194. One default per setting through `dtconfig.setting` for location settings — rejected
 
 **Rejected:** reading the twelve paths and lists that fall back to empty in code (`StatusPath` in eight modules, `AutopkgRecipeMapPath`, `AutopkgCacheDir`, `AutopkgAppDirs`, `GitRoots`, `AutopkgOverrideDirs`, `AutopkgCliSearchPath`, `SofaFeedURL`, the usage database and three munki paths) through `dtconfig.setting`, so each had one default.
 

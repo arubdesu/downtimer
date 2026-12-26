@@ -34,6 +34,15 @@ repos:
   # resolve pyobjc and Markdown. A missing venv fails the hook with the path it looked for.
   - repo: local
     hooks:
+      # npm writes the registry it used into each "resolved" URL, so a lockfile made behind a
+      # private npm proxy would publish that host and fail npm ci anywhere else. The Worker's
+      # .npmrc (omit-lockfile-registry-resolved=true) keeps them out; this catches a lockfile
+      # made without it, whatever registry it names.
+      - id: no-registry-in-lockfiles
+        name: no registry URLs in npm lockfiles
+        language: pygrep
+        files: (^|/)package-lock\.json$
+        entry: '"resolved":'
       - id: mypy-strict
         name: mypy --strict (daemon, tools)
         language: system

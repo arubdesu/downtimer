@@ -17,8 +17,9 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ### Changed
 
+- Wrangler is a development dependency of the latest redirect's Worker, pinned to 4.176.0 with a lockfile that names no registry, and `tools/release.sh` uses that copy, which `npm ci` in `workers/latest-redirect` installs, when `WRANGLER` is unset. Before, it fell back to a path on the maintainer's Mac.
+- Each dry run and release prints whether the pinned wrangler is npm's latest, and names the command that raises the pin when it is not. It never stops a run. Dependabot opens at most one pull request a week for a wrangler at least 7 days on npm, and merges nothing.
 - The splash page links the public source, and its footer links the security policy. The site and the guide say that the updater's rollback is designed but not yet tested on a clean Mac, and name `UpdateAutoRestart` and who signs each build.
-- The release documents and `tools/release.sh --help` name the wrangler executable through an exported `WRANGLER`, which falls back to a path on the maintainer's Mac when unset.
 - The release documents pass the build number to one run as `BUILD_VERSION`, so the changelog and the build agree.
 - The Documents permission prompt names what the Git square reads there: repository metadata, git comparing each working tree with its last commit, each chosen repository's `.pre-commit-config.yaml` and the programs its hooks run, the pin audits' `.pre-commit-config.yaml` and `.terraform.lock.hcl` files, and the changes of reflog-only commits and of the newer commits on the remote. It said it did not read the contents of your files.
 - The site's light-scheme link color is darker, so links on the note and code backgrounds reach 7:1 contrast.

@@ -2,13 +2,29 @@
 
 The steps the operator follows by hand to publish a nightly build and to change the splash page at `https://downtimer.jp.net`. Nothing in this repository runs them. The control flow and exit codes of each script are in the README, under [Publishing an update (experimental)](../README.md#publishing-an-update-experimental), and [auto-update.md](auto-update.md) draws every part as a chart.
 
-Run every command from the root of the downtimer checkout. That folder has no wrangler config in it or above it, so wrangler cannot edit another project's config. Export `WRANGLER` as the full path of the wrangler executable you use, so nothing is installed for downtimer and `tools/release.sh` sees the same one:
+Run every command from the root of the downtimer checkout. That folder has no wrangler config in it or above it, so wrangler cannot edit another project's config. Wrangler is a development dependency of the Worker, pinned to one version in [workers/latest-redirect/package.json](../workers/latest-redirect/package.json) and to its checksums in `package-lock.json`. Run `npm ci` in `workers/latest-redirect` in the checkout you release from, and again after a change to the lockfile. No other checkout or worktree needs its own copy: the tests never run wrangler, and `WRANGLER` set to this copy's full path lets any of them use it. It installs that version into `workers/latest-redirect/node_modules`, which git ignores. The Worker's `.npmrc` sets `omit-lockfile-registry-resolved=true`, so the lockfile records each package's checksum but not the registry it came from, and `npm ci` downloads through whatever registry your own npm config names:
 
-```
-export WRANGLER="/absolute/path/to/wrangler"
+```sh
+(cd workers/latest-redirect && npm ci)
 ```
 
-`tools/release.sh` reads `WRANGLER` from its environment, which is why it is exported. Set it: unset, the script falls back to a path on the maintainer's own Mac, which does not exist on yours, and a release stops with exit 5.
+`npm ci` installs exactly what the lockfile names and fails when `package.json` and the lockfile disagree. `tools/release.sh` uses `workers/latest-redirect/node_modules/.bin/wrangler` when `WRANGLER` is unset, and a release stops with exit 5 when that file is missing. `WRANGLER` is an override: set to the full path of another wrangler executable, the script uses that one. The commands in this document run wrangler as `"$WRANGLER"`, so export it as the pinned copy, which is the one the script uses:
+
+```sh
+export WRANGLER="$PWD/workers/latest-redirect/node_modules/.bin/wrangler"
+```
+
+Every dry run and release prints whether the pin is npm's latest wrangler. When it is not, the line names the command that raises it. Dependabot also opens a pull request for a newer wrangler, at most one a week and only for a version at least 7 days on npm. To raise the pin, by hand or to test Dependabot's pull request:
+
+```sh
+(cd workers/latest-redirect && npm install --save-dev --save-exact wrangler@<version>)
+```
+
+```sh
+./run-tests.sh
+```
+
+Then commit `package.json` and `package-lock.json` together. The tests fail when the lockfile names a registry URL or a version other than the pin.
 
 ## Publish a nightly build
 
