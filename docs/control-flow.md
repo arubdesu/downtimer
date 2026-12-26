@@ -676,11 +676,11 @@ flowchart LR
 
 | Module | Lines | Log calls | Stage timers |
 | --- | --- | --- | --- |
-| `resolutions.py` | 6858 | 11 | **0** |
+| `resolutions.py` | 6871 | 11 | **0** |
 | `checks_git.py` | 5507 | 9 | 6 |
-| `checks_autopkg.py` | 3879 | 11 | 27 |
-| `cli_tools.py` | 3116 | 18 | **0** |
-| `checks_apple.py` | 2218 | 9 | 2 |
+| `checks_autopkg.py` | 3896 | 11 | 27 |
+| `cli_tools.py` | 3146 | 18 | **0** |
+| `checks_apple.py` | 2323 | 10 | 2 |
 | `resolvers_git.py` | 2104 | 2 | **0** |
 | `pkg_receipts.py` | 1626 | 2 | **0** |
 | `cli_removal.py` | 1393 | 2 | **0** |
@@ -697,7 +697,7 @@ flowchart LR
 | `operator_cache.py` | 876 | 1 | **0** |
 | `child_usage.py` | 850 | 0 | **0** |
 | `jetbrains_toolbox.py` | 835 | 6 | **0** |
-| `dtconfig.py` | 831 | 5 | **0** |
+| `dtconfig.py` | 832 | 5 | **0** |
 | `pin_reports.py` | 805 | 3 | **0** |
 | `build_caches.py` | 732 | 1 | **0** |
 | `downtimer.py` | 732 | 28 | **0** |

@@ -1575,11 +1575,11 @@ class StoreBundleAliases(unittest.TestCase):
 class BehindIsNotStuck(unittest.TestCase):
     """XProtect data arrives in the background, so being a revision behind is not a finding.
 
-    Apple publishes config data and pushes it on its own schedule. There is no supported
-    command to pull one, `softwareupdate --list` offers nothing, and every Mac in the world is
-    behind for some window after a release. A light that fails over that means "wait", which
-    is the one meaning a light may not have — so the lag is reported, and only a lag too old
-    to be ordinary delivery fails, because only then is there something to do about it.
+    Apple publishes config data and pushes it on its own schedule, `softwareupdate --list`
+    offers nothing, and every Mac in the world is behind for some window after a release. A
+    light that fails over that means "wait", which is the one meaning a light may not have, so
+    the lag is reported, and only a lag too old to be ordinary delivery fails, because only then
+    is there something to do about it.
     """
 
     def feed(self, published_days_ago: float, payload_days_ago: Optional[float] = None) -> dict:
@@ -1643,8 +1643,8 @@ class BehindIsNotStuck(unittest.TestCase):
             details, failures, _ = checks_apple.check_xprotect("url", "/cache", {})
         self.assertEqual(failures, [], "one day behind is Apple's schedule, not this Mac's fault")
         self.assertTrue(
-            any("no command to pull one" in line for line in details),
-            "and the detail says why there is nothing to do",
+            any("pushes these in the background" in line for line in details),
+            "and the detail says why it fails nothing",
         )
 
     def test_a_long_lag_fails_and_names_the_setting_that_explains_it(self):
@@ -1688,6 +1688,110 @@ class BehindIsNotStuck(unittest.TestCase):
         ):
             _, failures, _ = checks_apple.check_xprotect("url", "/cache", {})
         self.assertEqual(failures, [])
+
+
+# The XProtect halves of a clean macOS 27.3.1 VM's first check on 2026-12-26: the IPSW's 5287 and
+# 159 against SOFA's 5380 and 171, which this host received on 2026-12-18. The light failed as
+# `signal_delivery_stalled` minutes after macOS was installed.
+CLEAN_VM_LOCAL = {"config": "5287", "payload": "159"}
+CLEAN_VM_FEED_RELEASED = "2026-12-18T00:00:00Z"
+
+
+class AMacIsBehindOnlySinceItWasFirstSeenBehind(unittest.TestCase):
+    """The grace runs from the later of Apple's release and this Mac's first sighting behind it."""
+
+    def setUp(self) -> None:
+        self.support = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.support)
+        self.record = os.path.join(self.support, checks_apple.XPROTECT_FIRST_BEHIND_NAME)
+
+    def feed(self) -> Dict[str, Any]:
+        return {
+            "XProtectPlistConfigData": {
+                "com.apple.XProtect": "5380",
+                "ReleaseDate": CLEAN_VM_FEED_RELEASED,
+            },
+            "XProtectPayloads": {
+                "com.apple.XProtectFramework.XProtect": "171",
+                "ReleaseDate": CLEAN_VM_FEED_RELEASED,
+            },
+        }
+
+    def check(
+        self, now: str, local: Optional[Dict[str, str]] = None, tool: bool = True
+    ) -> Tuple[List[str], List[Any]]:
+        versions = local or CLEAN_VM_LOCAL
+        moment = dtcommon.parse_utc_stamp(now)
+        assert moment is not None
+
+        def bundle_version(path: str) -> str:
+            return versions["config" if path == checks_apple.XPROTECT_CONFIG_PLIST else "payload"]
+
+        with (
+            unittest.mock.patch.object(checks_apple, "read_bundle_version", bundle_version),
+            unittest.mock.patch.object(
+                checks_apple, "fetch_sofa_feed", return_value=(self.feed(), None, "hit")
+            ),
+            unittest.mock.patch.object(checks_apple.dtcommon, "utc_now", return_value=moment),
+            unittest.mock.patch.object(
+                checks_apple,
+                "XPROTECT_TOOL",
+                "/bin/sh" if tool else os.path.join(self.support, "no-xprotect"),
+            ),
+        ):
+            details, failures, _ = checks_apple.check_xprotect("url", self.support, {})
+        return details, failures
+
+    def test_the_clean_vms_first_check_fails_nothing(self) -> None:
+        details, failures = self.check("2026-12-26T10:12:01Z")
+        self.assertEqual(failures, [], "minutes after install is no stalled delivery")
+        self.assertTrue(any("seen behind it for 0.0 days" in line for line in details), details)
+        self.assertTrue(
+            any("`sudo xprotect update`" in line for line in details),
+            "and it names Apple's command for fetching it now",
+        )
+        document, error = artifacts.load(self.record, checks_apple.XPROTECT_FIRST_BEHIND_SCHEMA)
+        self.assertEqual(error, "")
+        self.assertEqual(
+            document["blocks"]["XProtectPlistConfigData"],
+            {"local": "5287", "first_behind_utc": "2026-12-26T10:12:01Z"},
+        )
+
+    def test_still_behind_a_week_after_the_first_sighting_fails(self) -> None:
+        self.check("2026-12-26T10:12:01Z")
+        _, failures = self.check("2027-01-01T10:00:00Z")
+        self.assertEqual(failures, [], "6 days seen is inside the grace")
+        details, failures = self.check("2027-01-02T10:13:00Z")
+        self.assertEqual(
+            [entry["text"] for entry in failures],
+            ["XProtect config 5287 < 5380 for over 7d", "XProtect payload 159 < 171 for over 7d"],
+        )
+        self.assertTrue(any("`sudo xprotect update`" in line for line in details))
+
+    def test_a_local_version_that_moved_starts_the_grace_again(self) -> None:
+        # Delivery worked, so whatever lag remains began when the new version was seen behind.
+        self.check("2026-12-26T10:12:01Z")
+        _, failures = self.check("2027-01-03T00:00:00Z", local={"config": "5300", "payload": "159"})
+        self.assertEqual(
+            [entry["text"] for entry in failures], ["XProtect payload 159 < 171 for over 7d"]
+        )
+
+    def test_catching_up_drops_the_record(self) -> None:
+        self.check("2026-12-26T10:12:01Z")
+        self.check("2026-12-27T00:00:00Z", local={"config": "5380", "payload": "171"})
+        document, _ = artifacts.load(self.record, checks_apple.XPROTECT_FIRST_BEHIND_SCHEMA)
+        self.assertEqual(document["blocks"], {})
+
+    def test_a_record_that_cannot_be_kept_falls_back_to_the_feeds_date(self) -> None:
+        # Unwritten, every run would be a first sighting and the light could never fail.
+        os.chmod(self.support, 0o500)
+        self.addCleanup(os.chmod, self.support, 0o700)
+        _, failures = self.check("2026-12-26T10:12:01Z")
+        self.assertEqual(len(failures), 2)
+
+    def test_a_macos_without_the_command_is_not_told_to_run_it(self) -> None:
+        details, _ = self.check("2026-12-26T10:12:01Z", tool=False)
+        self.assertFalse(any("xprotect update" in line for line in details))
 
 
 # `softwareupdate --list` in the shape macOS 11 and later print: a `* Label:` line per

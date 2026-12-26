@@ -12,11 +12,13 @@ These define the tool. Everything in the later sections assumes them, and a desi
 
 ## 1. Three binary lights, fail-closed
 
-**Decided:** each light is pass or fail. No amber, no partial credit. A check that cannot run, or has no baseline to judge against, reports failing.
+**Decided:** each light is pass or fail. No amber, no partial credit. A check that cannot run, or has no baseline to judge against, reports failing. A check with nothing in its scope passes: an empty set is not a check that could not run. Light 3 fails as `nothing_verified` only while some still-used app is its to verify by a recipe check (`needs_override`, `needs_repo`, `no_install_recipe` or `no_recipe`, `checks_autopkg.unverified_apps`) and none has an `.install` override; a Mac whose apps are all kept by somebody else, such as Apple, the App Store, munki, Toolbox or Downtimer's own updater, passes with *No third-party app for a recipe check to verify*.
 
 **Why:** an indicator with three colors needs a rule for the middle one, and every such rule collapses into "probably fine", which is what people already assume when they see nothing.
 
-**Cost:** the lights are failing most of the time on a real machine, and a transient state — a cold autopkg cache, a pre-release OS the feed has not listed — reads the same as a genuine failure until you open the menu. Mitigated by making every failure include its reason.
+**Why an empty set passes:** on a clean macOS 27.3.1 VM on 2026-12-26 the only apps were Safari and Downtimer, and light 3 failed as `nothing_verified` with no row that could close it. Nothing was unverified: there was nothing to verify, and a light that fails with nothing to do teaches its reader to ignore it.
+
+**Cost:** the lights are failing most of the time on a real machine, and a transient state — a cold autopkg cache, a pre-release OS the feed has not listed — reads the same as a genuine failure until you open the menu. Mitigated by making every failure include its reason. A Mac with only `no_recipe` or `no_install_recipe` apps still fails light 3 as `nothing_verified` with no blocking row, since those apps are unverified and nothing here can close that.
 
 ## 2. The preference domain is always highest precedence
 
@@ -1597,11 +1599,13 @@ The pre-commit hook went too, measured on 2026-12-12 with pylint 4.0.8. `pylint 
 
 ## 106. A receipt stands for a tool unless the binary's signature names another publisher
 
-**Decided:** a pkg receipt's version is a CLI tool's version unless the binary's signing identifier is reverse-DNS and shares no label with the receipt's package id, top levels, packaging words and code hosts aside (`cli_tools.receipt_refusal`). A refused receipt is recorded in the tool's `receipt_refused`, and the tool reads on as if no receipt had answered. A tool that is not behind, has an `.install` recipe AutoPkg can reach and has no override is listed on a row that blocks no light.
+**Decided:** a pkg receipt's version is a CLI tool's version unless the binary's signing identifier is reverse-DNS and shares no label with the receipt's package id, top levels, packaging words and code hosts aside (`cli_tools.receipt_refusal`). A version read from the enclosing app bundle takes its receipt's version instead when the receipt repeats every component the bundle gave and adds more (`cli_tools.adopt_receipt_builds`), and a re-check does the same from the package the light recorded. A refused receipt is recorded in the tool's `receipt_refused`, and the tool reads on as if no receipt had answered. A tool that is not behind, has an `.install` recipe AutoPkg can reach and has no override is listed on a row that blocks no light.
 
 **Why:** a receipt names the package that laid a file down, and a bootstrap package records its own version against every tool in it: desktoppr read as 7.4.1, its wrapper's version, against an upstream 0.5, and was listed current. Of the evidence on hand on 2026-12-01, only the signature separated that receipt from the 22 true ones. Requiring the tool's name in the package id would also refuse munki's admin tools and git's helpers, 12 true receipts; requiring a recipe to name the package id would refuse `org.golang.go`, `com.github.git-lfs` and munki's, which no recipe here names; requiring the package to own only that tool would refuse munki, git, Go and the AWS CLI. The unmanaged-tool row blocks nothing because nothing on it is measured wrong: rule 1 lets a light fail only for something with a known resolution, and "AutoPkg does not manage this yet" is a choice to offer.
 
-**Cost:** a wrapper whose binary is signed by bare name, `a.out`, a hash or not at all keeps the wrapper's version, since nothing then contradicts it. A vendor whose signing identifier and package id share no label would lose a true receipt and read unknown. The unmanaged row lists a management agent's `Turbo`, which no classifier here files as managed elsewhere.
+**Why a bundle takes its receipt's build:** on a clean macOS 27.3.1 VM on 2026-12-26, `managed_python3` read 3.15.1 from its `Python.app` bundle while its package, `io.macadmins.python.recommended`, and the `Mac_Admins_Python` recipe both said 3.15.1.80795, the Python release and the MacAdmins build number, and the tool was listed behind a release it was. Requiring the receipt to repeat every component keeps a real comparison: a bundle at 1.2 with no receipt saying `1.2.<n>` is still behind an upstream 1.2.1.
+
+**Cost:** a wrapper whose binary is signed by bare name, `a.out`, a hash or not at all keeps the wrapper's version, since nothing then contradicts it. A bundle-read tool costs a `pkgutil --file-info` and `--pkg-info` on its first run and whenever a package changes. A vendor whose signing identifier and package id share no label would lose a true receipt and read unknown. The unmanaged row lists a management agent's `Turbo`, which no classifier here files as managed elsewhere.
 
 ## 107. A tool takes its app's owner, and a recipe naming its receipt's package outranks its name
 
@@ -2489,11 +2493,19 @@ Installed first, because Foundation starts a child with every signal's default a
 
 **Cost:** one `git for-each-ref` more for each repo with reflog-only commits, on every run, and two processes more on a cold comparison. A pipe of two takes no per-child readings, so the footprint watchdog's CPU and memory limits do not apply to these two, only its wall limit, and their CPU and peak count only in the light's children totals. The key does not include git's version or diff configuration: a git upgrade that changed `--stable` patch ids would be seen only when the commits or a remote tip next change. One more support-folder file.
 
+## 194. XProtect's delivery grace runs from when this Mac was first seen behind
+
+**Decided 2026-12-26.** The Apple light fails as `signal_delivery_stalled` only when a local XProtect block has been behind the SOFA feed for `AppleConfigDataGraceDays` (7) measured from the later of the feed block's `ReleaseDate` and the first time this Mac was seen behind it at its current local version. `check_xprotect` keeps that moment per block in `xprotect-first-behind.json` in the support folder, starts it again when the local version moves, and drops it when the block is current. When the record cannot be written, the feed's date alone measures the lag. Every behind line names `sudo xprotect update`, Apple's command for fetching XProtect now, when `/usr/bin/xprotect` exists, and the stuck line names *System Settings > General > Software Update > Automatic Updates > Install system data files and security updates*.
+
+**Why:** on a clean macOS 27.3.1 VM on 2026-12-26 the IPSW's XProtect 5287 and 159 were behind SOFA's 5380 and 171, released 8 days earlier, and the Apple light failed as stalled delivery minutes after macOS was installed. A Mac cannot have been stuck for longer than it has been watched. The OS install date is not read: downtimer can only first see a Mac after its install, so the first sighting is never earlier, and no install date was found that reads without a new prompt. `xprotect` has been in macOS since 15. Its help lists `update [--prerelease]`, `check`, `version`, `status` and `logs`, and its binary says *Command needs to be ran as root*. It installs the update Apple publishes, the same one background delivery would, so it changes nothing a person did not want. The toggle's name was read from the Software Update settings extension's English strings on macOS 27.4.
+
+**Cost:** a Mac whose delivery was already stuck when downtimer was installed gets 7 more days before the light fails. A Mac whose support folder is cleared starts its grace again. One more support-folder file. `signal_delivery_stalled` still has no Resolutions row, so the command is in the light's details only.
+
 ## What we chose not to do
 
 An option rejected, a claim that proved false, and a feature held back. Each is here because the reasoning behind it is plausible enough to arrive at again, and rediscovering why it fails costs more than reading it.
 
-## 194. Partial clone (`--filter=blob:none`) — rejected
+## 195. Partial clone (`--filter=blob:none`) — rejected
 
 **The anti-pattern:** adopting a technique because a neighboring tool uses it well, without checking that the question it answers is the question you have.
 
@@ -2505,7 +2517,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none for the recipe repos. If downtimer ever caches reference repositories of its own, revisit — that is exactly the case partial clone is for.
 
-## 195. osquery *can* reach upstream — retracted claim
+## 196. osquery *can* reach upstream — retracted claim
 
 **The anti-pattern:** asserting a dependency's limits from familiarity rather than from its table list, then designing around a wall that was never there. This one was repeated confidently several times before anybody checked, which is why it is kept.
 
@@ -2515,7 +2527,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost / limits:** no auth headers, so `api.github.com` sits at 60 requests/hour unauthenticated — which is what genuinely rules out pre-commit hook currency, rather than any lack of capability. One request per row and no caching, so `GROUP BY` or a `DISTINCT` subquery is load-bearing, not cosmetic.
 
-## 196. Fuzzy duration expectations in the UI — deferred
+## 197. Fuzzy duration expectations in the UI — deferred
 
 **A decision withheld rather than made:** the honest version needs duration data across many runs, and a plausible-sounding threshold ladder invented without it would be worse than showing nothing. Tracked as T27 in `design-blockage-and-todos.md`, unblocked by the churn history as it accumulates.
 
@@ -2534,7 +2546,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Worth knowing before designing it:** the three lights differ by an order of magnitude — 9.8s, 8.0s and 1.5s on the same run — and light 3's cheapest path is the one currently taken. Any estimate that treats "a re-scan" as one duration will be wrong about two of the three.
 
-## 197. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
+## 198. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
 
 **Rejected for now:** teaching `downtimer-provenance` to read Spotlight so light 3 keeps its Spotlight answers without osqueryi.
 
@@ -2544,7 +2556,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none measured. Two levers would change that and are recorded in T1: reading munki's usage database with Python's `sqlite3` would free the disuse check from osquery, and an `NSMetadataQuery` for application bundles in the helper could stand in for the `apps`-table scope sweep.
 
-## 198. One default per setting through `dtconfig.setting` for location settings — rejected
+## 199. One default per setting through `dtconfig.setting` for location settings — rejected
 
 **Rejected:** reading the twelve paths and lists that fall back to empty in code (`StatusPath` in eight modules, `AutopkgRecipeMapPath`, `AutopkgCacheDir`, `AutopkgAppDirs`, `GitRoots`, `AutopkgOverrideDirs`, `AutopkgCliSearchPath`, `SofaFeedURL`, the usage database and three munki paths) through `dtconfig.setting`, so each had one default.
 

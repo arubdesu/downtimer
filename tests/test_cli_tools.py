@@ -20,6 +20,7 @@ import cli_tools
 import dtcommon
 import munki_managed
 import progress
+import resolutions
 import typed_fixtures
 
 
@@ -1144,3 +1145,104 @@ class SigningComesFromTheFramework(unittest.TestCase):
         with unittest.mock.patch.object(cli_tools.app_provenance, "resolve_helper") as resolve:
             self.assertEqual(cli_tools.signing_for([], {}), ({}, {}))
         resolve.assert_not_called()
+
+
+# managed_python3 on a clean macOS 27.3.1 VM's first check on 2026-12-26: its Python.app bundle
+# said 3.15.1, `io.macadmins.python.recommended`'s receipt 3.15.1.80795, and the recipe
+# `Mac_Admins_Python.download` offered 3.15.1.80795, so the row read `3.15.1 -> 3.15.1.80795`.
+CLEAN_VM_PYTHON = "/usr/local/bin/managed_python3"
+CLEAN_VM_PYTHON_PACKAGE = "io.macadmins.python.recommended"
+
+
+class AReceiptAddsTheBuildTheBundleLeftOff(unittest.TestCase):
+    """A bundle-read version takes its receipt's figure only when that is the same release."""
+
+    def tool(self, version: str = "3.15.1") -> cli_tools.CliTool:
+        return typed_fixtures.cli_tool(
+            name="managed_python3",
+            path=CLEAN_VM_PYTHON,
+            version=version,
+            version_source=binary_version.SOURCE_BUNDLE,
+            module="",
+            signing="T4SK8ZXCXG",
+        )
+
+    def adopt(self, tool: cli_tools.CliTool, receipt: str, package: str = "") -> None:
+        cli_tools.adopt_receipt_builds(
+            [tool],
+            lambda path: receipt,
+            lambda path: package or CLEAN_VM_PYTHON_PACKAGE,
+            {CLEAN_VM_PYTHON: "org.python.python"},
+        )
+
+    def test_the_clean_vms_python_is_current_against_its_recipe(self) -> None:
+        tool = self.tool()
+        self.adopt(tool, "3.15.1.80795")
+        self.assertEqual(tool["version"], "3.15.1.80795")
+        self.assertEqual(tool["version_source"], binary_version.SOURCE_RECEIPT)
+        self.assertEqual(
+            cli_tools.compare_currency(tool["version"], "3.15.1.80795"), cli_tools.CURRENCY_CURRENT
+        )
+
+    def test_an_older_build_of_the_same_release_is_still_behind(self) -> None:
+        tool = self.tool()
+        self.adopt(tool, "3.15.1.80001")
+        self.assertEqual(
+            cli_tools.compare_currency(tool["version"], "3.15.1.80795"), cli_tools.CURRENCY_BEHIND
+        )
+
+    def test_with_no_receipt_a_shorter_version_is_still_behind(self) -> None:
+        # 1.2 against 1.2.1 is a real comparison; only a receipt may say which 1.2 this is.
+        tool = self.tool("1.2")
+        self.adopt(tool, "")
+        self.assertEqual(tool["version"], "1.2")
+        self.assertEqual(cli_tools.compare_currency("1.2", "1.2.1"), cli_tools.CURRENCY_BEHIND)
+
+    def test_a_receipt_for_another_release_is_not_taken(self) -> None:
+        tool = self.tool()
+        self.adopt(tool, "3.14.2.70001")
+        self.assertEqual(tool["version"], "3.15.1")
+        self.assertEqual(tool["version_source"], binary_version.SOURCE_BUNDLE)
+
+    def test_a_receipt_from_another_publishers_package_is_not_taken(self) -> None:
+        tool = self.tool()
+        self.adopt(tool, "3.15.1.7", package="com.example.bootstrap")
+        self.assertEqual(tool["version"], "3.15.1")
+
+    def recheck(self, receipt: Tuple[str, str], recorded: str) -> Dict[str, Any]:
+        # /bin/sh stands in for the path, which a re-check requires to exist; every reader is faked.
+        tool: Dict[str, Any] = {
+            "name": "managed_python3",
+            "path": "/bin/sh",
+            "version": "3.15.1.80795",
+            "version_source": binary_version.SOURCE_RECEIPT,
+            "receipt_package": recorded,
+            "upstream_version": "3.15.1.80795",
+            "currency": cli_tools.CURRENCY_CURRENT,
+        }
+        with (
+            unittest.mock.patch.object(
+                resolutions.cli_tools,
+                "buildinfo_only",
+                return_value=("3.15.1", binary_version.SOURCE_BUNDLE, ""),
+            ),
+            unittest.mock.patch.object(
+                resolutions.binary_version, "receipt_for", return_value=receipt
+            ),
+        ):
+            (refreshed,) = resolutions.refresh_installed_versions(
+                [tool], config={"autopkg": {"cli_tools": []}}
+            )
+        return refreshed
+
+    def test_a_re_check_completes_the_bundle_version_from_the_same_package(self) -> None:
+        refreshed = self.recheck(
+            ("3.15.1.80795", CLEAN_VM_PYTHON_PACKAGE), recorded=CLEAN_VM_PYTHON_PACKAGE
+        )
+        self.assertEqual(refreshed["version"], "3.15.1.80795")
+        self.assertEqual(refreshed["currency"], cli_tools.CURRENCY_CURRENT)
+
+    def test_a_re_check_takes_no_receipt_the_light_did_not_accept(self) -> None:
+        refreshed = self.recheck(("3.15.1.80795", "com.example.other"), recorded="")
+        self.assertEqual(refreshed["version"], "3.15.1")
+        self.assertEqual(refreshed["currency"], cli_tools.CURRENCY_BEHIND)

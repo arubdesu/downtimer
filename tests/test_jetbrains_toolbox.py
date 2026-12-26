@@ -639,7 +639,33 @@ class TheLightHookStaysOutOfTheRecipeLogic(ToolboxRoot):
         light = self.run_light_with_nothing_ready()
         reasons = [failure["reason"] for failure in light["failures"]]
         self.assertIn("toolbox_tools_behind", reasons)
-        self.assertIn("nothing_verified", reasons)
+        # GoLand is Toolbox's, so no app is the light's to verify and an empty set fails nothing.
+        self.assertNotIn("nothing_verified", reasons)
+
+    def test_a_clean_mac_with_only_apples_apps_and_downtimer_passes(self) -> None:
+        # The first check of a clean macOS 27.3.1 VM on 2026-12-26: Safari (`apple_bundled`)
+        # and Downtimer (`updates_itself`) were the only apps, and light 3 failed as
+        # `nothing_verified` with no row that could close it.
+        light = self.run_light_with_nothing_ready(tools=[], entries=clean_vm_map_entries())
+        self.assertEqual(light["failures"], [])
+        self.assertTrue(light["passed"], light["summary"])
+        self.assertEqual(light["summary"], checks_autopkg.NOTHING_TO_VERIFY)
+
+    def test_an_app_no_recipe_verifies_still_fails_as_nothing_verified(self) -> None:
+        # An app the light is responsible for and could not verify is still a fail-closed gap.
+        unverified = dict(
+            clean_vm_map_entries()[0],
+            app="Thing",
+            bundle_id="com.example.thing",
+            path="/Applications/Thing.app",
+            state=checks_autopkg.STATE_NO_RECIPE,
+        )
+        light = self.run_light_with_nothing_ready(
+            tools=[], entries=clean_vm_map_entries() + [unverified]
+        )
+        reasons = [failure["reason"] for failure in light["failures"]]
+        self.assertEqual(reasons, ["nothing_verified"])
+        self.assertFalse(light["passed"])
 
     def test_nothing_ready_replaces_the_previous_passes_recipe_checks(self) -> None:
         # resolutions turns an update-available check into a blocking row; one left by an
@@ -655,7 +681,13 @@ class TheLightHookStaysOutOfTheRecipeLogic(ToolboxRoot):
         self.assertEqual(error, "")
         self.assertEqual(document["checks"], [])
 
-    def run_light_with_nothing_ready(self) -> Any:
+    def run_light_with_nothing_ready(
+        self,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        entries: Optional[List[Dict[str, Any]]] = None,
+    ) -> Any:
+        """Light 3 with no `.install` override. `tools` are Toolbox's, GoLand behind by default;
+        `entries` replace the recipe map's classification, which is empty by default."""
         self.state(
             [
                 {
@@ -664,6 +696,8 @@ class TheLightHookStaysOutOfTheRecipeLogic(ToolboxRoot):
                     "path": self.ide("GoLand", "2026.2.2", "GO-262.10315.1"),
                 }
             ]
+            if tools is None
+            else tools
         )
         state = jetbrains_toolbox.load_state(self.toolbox)
         usage: app_usage.UsageIndex = usage_index()
@@ -717,6 +751,12 @@ class TheLightHookStaysOutOfTheRecipeLogic(ToolboxRoot):
                 functools.partial(jetbrains_toolbox.check, runner=FakeFeed()),
             ),
         ]
+        if entries is not None:
+            patches.append(
+                unittest.mock.patch.object(
+                    checks_autopkg, "refresh_map_entries", return_value=entries
+                )
+            )
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         for patch in patches:
@@ -725,6 +765,50 @@ class TheLightHookStaysOutOfTheRecipeLogic(ToolboxRoot):
             dict(self.config, autopkg={"scope_check": False, "toolbox_currency_enabled": True}),
             bootstrap=False,
         )
+
+
+def clean_vm_map_entries() -> List[Dict[str, Any]]:
+    """The two entries of `autopkg-recipe-map.json` from a clean macOS 27.3.1 VM's first check
+    on 2026-12-26: Downtimer, which its own updater keeps, and Safari, which macOS ships."""
+    common: Dict[str, Any] = {
+        "available_types": [],
+        "confidence": "none",
+        "days_idle": None,
+        "days_until_unused": None,
+        "download_recipe": "",
+        "download_repo": "",
+        "install_target": "",
+        "install_target_note": "",
+        "override_identifier": "",
+        "override_path": "",
+        "recipe": "",
+        "recipe_identifier": "",
+        "recipe_note": "",
+        "repo": "",
+        "repo_configured": False,
+        "trusted": False,
+        "usage": "unknown",
+    }
+    return [
+        dict(
+            common,
+            app="Downtimer",
+            architectures=["arm64"],
+            bundle_id="com.github.arubdesu.downtimer",
+            installed_version="0.1.0 (6bb1749b)",
+            path="/Applications/Downtimer.app",
+            state="updates_itself",
+        ),
+        dict(
+            common,
+            app="Safari",
+            architectures=["arm64", "x86_64"],
+            bundle_id="com.apple.Safari",
+            installed_version="27.3.1",
+            path="/Applications/Safari.app",
+            state="apple_bundled",
+        ),
+    ]
 
 
 if __name__ == "__main__":

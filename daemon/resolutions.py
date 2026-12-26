@@ -3715,6 +3715,19 @@ def refresh_installed_versions(
             readings[index] = cli_tools.read_version(path, receipt_reader)
         else:
             readings[index] = cli_tools.buildinfo_only(path, receipt_reader)
+    # A bundle's version the light completed from its receipt (`cli_tools.adopt_receipt_builds`)
+    # is completed again, from the same package only, or MacAdmins Python's 3.15.1 would read as
+    # behind the 3.15.1.80795 the light found it current at.
+    for index in eligible:
+        recorded = str(tools[index].get("receipt_package", "") or "")
+        bundle_version, source, _ = readings[index]
+        if source != binary_version.SOURCE_BUNDLE or not recorded or not bundle_version:
+            continue
+        version, package_id = binary_version.receipt_for(
+            str(tools[index].get("path", "")), dtcommon.run
+        )
+        if package_id == recorded and version.startswith(bundle_version + "."):
+            readings[index] = (version, binary_version.SOURCE_RECEIPT, "")
     # A list comprehension: what nothing cheaper answered with a release, receipt not refused.
     unswept = [
         index

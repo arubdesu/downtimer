@@ -261,6 +261,9 @@ UPSTREAM_COMPARED = (
 ACTIONABLE_STATES = (STATE_NEEDS_OVERRIDE, STATE_NEEDS_REPO)
 UNRECIPEABLE_STATES = (STATE_NO_INSTALL_RECIPE, STATE_NO_RECIPE)
 AUTOPKG_RECIPE_REPO_PREFIX = "com.github.autopkg."
+# The passing summary of a Mac where no still-used app is this light's to verify by a recipe
+# check, so none ran: every app is kept current by somebody else, or there are none.
+NOTHING_TO_VERIFY = "No third-party app for a recipe check to verify"
 DOWNLOAD_SUMMARY_KEYS = check_costs.DOWNLOAD_SUMMARY_KEYS
 AUTOPKG_PREFERENCES_DOMAIN = "com.github.autopkg"
 AUTOPKG_CACHE_DIR_DEFAULT = resolution_model.AUTOPKG_CACHE_DIR_DEFAULT
@@ -1020,12 +1023,13 @@ def check_autopkg(config: Dict[str, Any], bootstrap: bool) -> dtcommon.Light:
         coverage.extend(download_gate.coverage_gap(downloads))
         # No category: nothing in the window closes this, because there is nothing to close -
         # it says the check could not verify anything, and only measuring again answers it.
-        failures.append(text_keys.failure("nothing_verified"))
-        unverified = dtcommon.make_light(
-            LIGHT_KEY, LIGHT_LABEL, False, dtcommon.failure_summary(failures), details, failures
-        )
-        unverified["coverage"] = coverage
-        return unverified
+        # Only while some still-used app is this light's to verify: a Mac whose apps are all
+        # kept by somebody else (Apple, the App Store, munki, Toolbox, Downtimer's own updater)
+        # has nothing a recipe check could verify, and an empty set is not a failure
+        # (decision *Three binary lights, fail-closed*).
+        if unverified_apps(by_state):
+            failures.append(text_keys.failure("nothing_verified"))
+        return finish_light(failures, details, coverage, provenance, NOTHING_TO_VERIFY)
 
     mark = dtcommon.log_stage("autopkg: triage", mark, "{} ready".format(len(ready)))
     # The only stage that shells out to autopkg, once per ready recipe, and the dominant cost of
@@ -1269,6 +1273,19 @@ def unreachable_override_notes(unreachable_override_dirs: List[str]) -> List[str
             )
         )
     return notes
+
+
+def unverified_apps(by_state: Dict[str, List[MapEntry]]) -> List[MapEntry]:
+    """Still-used apps whose currency is this light's to verify by a recipe check: those waiting
+    on an override or a repo, and those with no usable recipe. Every other state is kept current
+    by somebody else, or has nothing to patch."""
+    # A list comprehension over the states a recipe check would answer for.
+    return [
+        entry
+        for state in ACTIONABLE_STATES + UNRECIPEABLE_STATES
+        for entry in by_state.get(state, [])
+        if still_used(entry)
+    ]
 
 
 def classification_failures(

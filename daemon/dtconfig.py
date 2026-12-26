@@ -97,9 +97,10 @@ FALLBACK_DEFAULTS: Dict[str, Any] = {
         # the window the app is reported and blocks nothing. 0 disables the window.
         "mac_app_store_grace_days": 1,
         # How long the machine may sit behind Apple's published XProtect data before the light
-        # calls delivery stuck. Behind is normal - Apple pushes config data in the background,
-        # nothing can pull one, and `softwareupdate` offers nothing - so the lag is reported
-        # and only an old one fails, because only then is there something to do about it.
+        # calls delivery stuck, counted from the later of Apple's release and the first time this
+        # Mac was seen behind it. Behind is normal - Apple pushes config data in the background
+        # and `softwareupdate` offers nothing - so the lag is reported and only an old one fails,
+        # because only then is there something to do about it.
         "config_data_grace_days": 7,
     },
     "autopkg": {

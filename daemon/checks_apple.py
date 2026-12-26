@@ -66,6 +66,16 @@ CACHE_META_SUFFIX = ".meta.json"
 # supported way to pull one, so a few hours behind is every Mac shortly after a release;
 # weeks behind is a setting somebody turned off or a profile suppressing it.
 CONFIG_DATA_GRACE_DAYS_DEFAULT = 7
+# When this Mac was first seen behind each XProtect block, so the grace runs from the later of
+# Apple's release and that moment: a Mac installed today from an older IPSW cannot have had a
+# week of stuck delivery, whatever the feed's date (decision *XProtect's delivery grace runs
+# from when this Mac was first seen behind*).
+XPROTECT_FIRST_BEHIND_NAME = "xprotect-first-behind.json"
+XPROTECT_FIRST_BEHIND_SCHEMA = 1
+# Apple's own command for fetching XProtect now, present since macOS 15. It must run as root
+# ("Command needs to be ran as root"); `xprotect help update` documents only `--prerelease`.
+XPROTECT_TOOL = "/usr/bin/xprotect"
+XPROTECT_UPDATE_COMMAND = "sudo xprotect update"
 # The oldest a cached SOFA feed may be and still answer after a failed fetch (decision *A cached
 # SOFA feed answers a failed fetch for 3 days, and the Apple light's summary says so*). Older, the
 # comparison it would answer is refused as unknown: a month-old feed names no XProtect release
@@ -1107,6 +1117,55 @@ def feed_release_age_days(feed: Dict[str, Any], block: str) -> Optional[float]:
     return max(0.0, (dtcommon.utc_now() - published).total_seconds() / 86400.0)
 
 
+def load_first_behind(path: str) -> Dict[str, Dict[str, str]]:
+    """{feed block: {"local": version, "first_behind_utc": stamp}} from `path`, {} when absent
+    or unreadable: a record that does not read starts the grace again, as a first sighting."""
+    if not path:
+        return {}
+    document, _ = artifacts.load(path, XPROTECT_FIRST_BEHIND_SCHEMA)
+    blocks = document.get("blocks", {})
+    if not isinstance(blocks, dict):
+        return {}
+    # A dict comprehension keeping each well-formed record, its values read as text.
+    return {
+        str(block): {
+            "local": str(record.get("local", "")),
+            "first_behind_utc": str(record.get("first_behind_utc", "")),
+        }
+        for block, record in blocks.items()
+        if isinstance(record, dict)
+        and dtcommon.parse_utc_stamp(str(record.get("first_behind_utc", "")))
+    }
+
+
+def behind_since(
+    records: Dict[str, Dict[str, str]], block: str, local_version: str
+) -> Tuple[datetime.datetime, bool]:
+    """(when this Mac was first seen behind `block` at `local_version`, whether that is now).
+
+    A record for another local version is replaced: the local version moving means delivery
+    worked, so whatever lag remains started when the new version was seen behind.
+    """
+    record = records.get(block)
+    if record and record["local"] == local_version:
+        seen = dtcommon.parse_utc_stamp(record["first_behind_utc"])
+        if seen is not None:
+            return seen, False
+    now = dtcommon.utc_now().replace(microsecond=0)
+    records[block] = {
+        "local": local_version,
+        "first_behind_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    return now, True
+
+
+def xprotect_update_advice() -> str:
+    """The clause naming Apple's command to fetch XProtect now, or "" on a macOS without it."""
+    if not os.path.exists(XPROTECT_TOOL):
+        return ""
+    return ", or run `{}` to fetch it now".format(XPROTECT_UPDATE_COMMAND)
+
+
 def check_xprotect(
     feed_url: str,
     cache_dir: str,
@@ -1129,6 +1188,15 @@ def check_xprotect(
     payload_expected = str(
         feed.get("XProtectPayloads", {}).get("com.apple.XProtectFramework.XProtect", "")
     )
+    # When this Mac was first seen behind each block, kept beside the feed. Only the blocks still
+    # behind are kept, so a Mac that catches up and falls behind again starts a new grace.
+    first_behind_path = os.path.join(cache_dir, XPROTECT_FIRST_BEHIND_NAME) if cache_dir else ""
+    recorded = load_first_behind(first_behind_path)
+    still_behind: Dict[str, Dict[str, str]] = {}
+    # Whether `still_behind` differs from what is on disk, so a steady state writes nothing.
+    changed = False
+    # Each comparison's lag, measured once the record is known to have been kept.
+    lagging: List[Tuple[str, str, str, float, Optional[float]]] = []
     # The feed block each comparison belongs to travels with it, so the lag is judged against
     # the date Apple published *that* data rather than whichever block was read first.
     comparisons = (
@@ -1142,20 +1210,45 @@ def check_xprotect(
             failures.append(
                 dtcommon.failure("signal_unreadable", "{} version unreadable".format(name))
             )
+            # Nothing was compared, so nothing says the lag ended: its record is kept.
+            if block in recorded:
+                still_behind[block] = recorded[block]
             continue
         if not expected:
             details.append("{}: local {}, feed silent".format(name, local_version))
+            if block in recorded:
+                still_behind[block] = recorded[block]
             continue
         details.append("{}: local {}, feed {}".format(name, local_version, expected))
         if not dtcommon.version_is_below(local_version, expected):
             continue
         # Behind is not the same as *stuck*, and only the second is worth a red square.
-        # Apple delivers XProtect data in the background on its own schedule: there is no
-        # supported command to pull one, `softwareupdate --list` offers nothing, and a machine
-        # sitting a revision behind for a few hours is the normal state of every Mac in the
-        # world shortly after Apple publishes. Failing over that is a light that means "wait",
-        # which is the one meaning a light may not have.
+        # Apple delivers XProtect data in the background on its own schedule, `softwareupdate
+        # --list` offers nothing, and a machine sitting a revision behind for a few hours is the
+        # normal state of every Mac in the world shortly after Apple publishes. Failing over that
+        # is a light that means "wait", which is the one meaning a light may not have.
         published = feed_release_age_days(feed, block)
+        seen, first_sighting = behind_since(recorded, block, local_version)
+        still_behind[block] = recorded[block]
+        changed = changed or first_sighting
+        seen_days = max(0.0, (dtcommon.utc_now() - seen).total_seconds() / 86400.0)
+        lagging.append((name, local_version, expected, seen_days, published))
+    if set(still_behind) != set(recorded):
+        changed = True
+    # The record is what lets a Mac's own lag be measured at all. Not written, every run would be
+    # a first sighting and the light could never fail, so the grace falls back to the feed's date
+    # alone, as it was measured before the record existed.
+    write_error = ""
+    if changed and first_behind_path:
+        write_error = artifacts.publish(
+            first_behind_path, XPROTECT_FIRST_BEHIND_SCHEMA, {"blocks": still_behind}
+        )
+    if not first_behind_path:
+        write_error = "no support directory"
+    if write_error:
+        dtcommon.log("xprotect: first-behind record not kept: " + write_error)
+    advice = xprotect_update_advice()
+    for name, local_version, expected, seen_days, published in lagging:
         if published is None:
             # The feed named a newer revision but not when Apple published it, so how long this
             # machine has been behind is unmeasured - and "delivery looks stuck" is a claim
@@ -1167,19 +1260,31 @@ def check_xprotect(
                 "whether delivery is stuck cannot be told from here".format(name)
             )
             continue
-        if published < config_data_grace_days:
+        # The later of Apple's release and this Mac's first sighting: a Mac cannot have been
+        # stuck for longer than it has been watched, and one installed today from an older IPSW
+        # has had no time to receive anything.
+        lag = published if write_error else min(published, seen_days)
+        if lag < config_data_grace_days:
             details.append(
-                "  {} was published {:.1f} days ago; Apple pushes these in the background "
-                "and there is no command to pull one".format(name, published)
+                "  {} was published {:.1f} days ago, and this Mac has been seen behind it "
+                "for {:.1f} days; Apple pushes these in the background, so it fails nothing "
+                "until both are over {}{}".format(
+                    name,
+                    published,
+                    seen_days,
+                    dtcommon.counted(config_data_grace_days, "day"),
+                    advice,
+                )
             )
             continue
         # Old enough that delivery looks stuck rather than pending, which *is* actionable:
         # automatic config-data installation can be off, or a profile can be suppressing it.
         details.append(
             "  {} has been behind for over {}, so background delivery looks stuck: "
-            "check Settings > General > Software Update > Automatic Updates, and any profile "
-            "setting ConfigDataInstall".format(
-                name, dtcommon.counted(config_data_grace_days, "day")
+            "check System Settings > General > Software Update > Automatic Updates > Install "
+            "system data files and security updates, and any profile setting "
+            "ConfigDataInstall{}".format(
+                name, dtcommon.counted(config_data_grace_days, "day"), advice
             )
         )
         failures.append(

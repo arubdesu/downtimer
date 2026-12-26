@@ -1153,6 +1153,7 @@ def inventory(
     for entry in found:
         entry["signing"] = signatures.get(entry["path"], SIGNING_UNSIGNED)
     refuse_foreign_receipts(found, receipt_package, identifiers, named)
+    adopt_receipt_builds(found, receipt_reader, receipt_package, identifiers)
     for entry in found:
         if entry["version_source"] == binary_version.SOURCE_RECEIPT:
             entry["receipt_package"] = receipt_package(entry["path"])
@@ -1253,6 +1254,35 @@ def refuse_foreign_receipts(
         tool["version_source"] = source
         tool["module"] = module
         dtcommon.log("cli tools: {}: {}".format(tool["name"], refusal))
+
+
+def adopt_receipt_builds(
+    tools: List[CliTool],
+    receipt_reader: Callable[[str], str],
+    receipt_package: Callable[[str], str],
+    identifiers: Dict[str, str],
+) -> None:
+    """Take the receipt's version for a bundle-read tool when it is the bundle's plus a build.
+
+    MacAdmins Python's bundle says `3.15.1` and its package, `io.macadmins.python.recommended`,
+    says `3.15.1.80795`, the Python release and MacAdmins' build number. The recipe offers the
+    package's figure, so the bundle's compared as behind a release it is. The receipt is taken
+    only when it repeats every component the bundle gave and adds more, so it can only make the
+    same release more precise: `1.2` against an upstream `1.2.1` still reads as behind whenever no
+    receipt says `1.2.<n>`. `receipt_for` has already refused a receipt older than the file, and
+    `receipt_refusal` one that is another package's.
+    """
+    for tool in tools:
+        if tool["version_source"] != binary_version.SOURCE_BUNDLE or not tool["version"]:
+            continue
+        version = receipt_reader(tool["path"])
+        if not version.startswith(tool["version"] + "."):
+            continue
+        package_id = receipt_package(tool["path"])
+        if receipt_refusal(version, package_id, identifiers.get(tool["path"], "")):
+            continue
+        tool["version"] = version
+        tool["version_source"] = binary_version.SOURCE_RECEIPT
 
 
 # Package id components that name a vendor, a packaging convention or a role, never a product.
