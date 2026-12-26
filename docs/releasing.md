@@ -290,43 +290,103 @@ curl -sI https://upd8s.downtimer.jp.net/index.xml | head -1
 
 6. Commit `wrangler.jsonc`. Only then link a latest URL from a page or a document.
 
-## Remove an old build from R2
+## Pull a build from the feed and R2
 
-A build is the folder `releases/<version>/<build>/`, which holds its zip and, unless `--no-dmg`, its disk image. R2 has no folders, so you remove each object.
+Pull a build when a bad nightly slipped through, or to remove an old one. A build is the folder `releases/<version>/<build>/`, which holds its zip and, unless `--no-dmg`, its disk image. Its item comes out of `index.xml` first, so no copy of the app downloads it, then its objects come off R2, then its GitHub release and tag. `release_feed.py --remove` writes the feed without the item and re-signs nothing: each item's `sparkle:edSignature` covers its own zip alone, so every other item is written back as it was and still verifies.
 
 Never remove:
 
-- a build `index.xml` names. A copy of the app downloads the zip of the item it chose, so removing a named zip breaks that update for every copy that reads the feed.
-- the build `releases/latest.json` names. The latest redirect checks that the archive is there, and answers 404 when it is not.
-- `Downtimer.dmg`, `releases/latest.json` or `index.xml`.
-- the flat 0.1.0 objects at the root, `Downtimer-0.1.0-20261224.0757.zip` and `.dmg`, which the feed names.
+- a build `index.xml` names. A copy of the app downloads the zip of the item it chose, so removing a named zip breaks that update for every copy that reads the feed. Steps 1 to 5 take the item out first.
+- the build `releases/latest.json` names. The latest redirect checks that the archive is there, and answers 404 when it is not. Step 6 points it at another build first.
+- `Downtimer.dmg`, `releases/latest.json` or `index.xml` themselves. Each is replaced, never removed.
+- the only item in the feed. `release_feed.py` refuses with exit 9, since a feed with no item would leave every copy with nothing to update to. Publish the build that replaces it first.
 - a stable release.
 
-`release_feed.py` keeps every earlier item, so today the feed names every build ever published, and none of them can be removed. Removing one first needs its item taken out of `index.xml`, which no tool does yet (T12).
-
-1. List the builds the feed names, and the one the pointer names:
+1. Fetch the live feed into a new folder. The query skips a cached copy, which can be up to 300 seconds old and lack the newest item, and the upload in step 4 would drop it:
 
 ```
-curl -s https://upd8s.downtimer.jp.net/index.xml | rg -o 'https://[^"]+\.zip'
+PULL="$(mktemp -d /tmp/downtimer-pull.XXXXXX)"
 ```
 
 ```
-curl -s https://upd8s.downtimer.jp.net/releases/latest.json
+curl -q -sf "https://upd8s.downtimer.jp.net/index.xml?pull=$(date -u +%Y%m%dT%H%M%SZ)" -o "$PULL/index.xml"
 ```
 
-2. See how much the bucket holds. wrangler has no command to list objects, so the full list is in the dashboard, under R2, the bucket, then Objects, in the `releases/` folder:
+2. List the builds the feed names, and the one the pointer names. When the pointer names the build you are pulling, it is the newest, and the newest build left after it needs step 6. See whether that build has a disk image: `HTTP/2 200` means it has, and `HTTP/2 404` means it was a `--no-dmg` build:
+
+```
+rg -o 'https://[^"]+\.zip' "$PULL/index.xml"
+```
+
+```
+curl -q -s "https://upd8s.downtimer.jp.net/releases/latest.json?pull=$(date -u +%s)"
+```
+
+```
+curl -q -sI https://upd8s.downtimer.jp.net/releases/<version>/<newest build left>/Downtimer-<version>-<newest build left>.dmg | head -1
+```
+
+To see how much the bucket holds, which matters when you pull old builds to save storage, run the command below. wrangler has no command to list objects, so the full list is in the dashboard, under R2, the bucket, then Objects, in the `releases/` folder:
 
 ```
 "$WRANGLER" r2 bucket info downtimer-uwotm8s
 ```
 
-3. Check that both objects of the build you are removing exist, and that neither list above names it:
+3. Take the build's item out of the feed. `<build>` is its `CFBundleVersion`, such as `20261226.0149`. It needs no key. It prints the build it removed and the build that is now newest, and says when the build it removed was the newest. For an older build:
 
 ```
-curl -sI https://upd8s.downtimer.jp.net/releases/<version>/<build>/Downtimer-<version>-<build>.zip | head -1
+/usr/local/bin/managed_python3 tools/release_feed.py --remove <build> --feed "$PULL/index.xml"
 ```
 
-4. Remove the zip, then the disk image if the build has one:
+When the build is the newest, add `--pointer`, which also writes `latest.json` for the newest build left, the same line `tools/release.sh` writes. Add `--pointer-dmg` only when step 2 found that build's disk image, since the tool cannot see R2 and names the disk image beside the zip when it is given. Without it the pointer's `dmg` is `null`, and the latest redirect answers 404 for the disk image, as after a `--no-dmg` release:
+
+```
+/usr/local/bin/managed_python3 tools/release_feed.py --remove <build> --feed "$PULL/index.xml" --pointer "$PULL/latest.json" --pointer-dmg
+```
+
+It writes nothing and stops with exit 8 when the feed has no item for the build, 9 when that item is the only one, and 10 when `--pointer` is given and the newest build left has no zip under `/releases/`, such as the flat 0.1.0 item. The README's exit-code map for `tools/release_feed.py` has every code.
+
+4. Upload the feed, with the content type and cache that `tools/release.sh` gives it:
+
+```
+"$WRANGLER" r2 object put downtimer-uwotm8s/index.xml --file "$PULL/index.xml" --content-type application/xml --cache-control max-age=300 --remote
+```
+
+5. Check that the live feed no longer names the build. The query skips a cached copy. Without it, Cloudflare can serve the old feed for up to 300 seconds:
+
+```
+curl -q -s "https://upd8s.downtimer.jp.net/index.xml?check=$(date -u +%s)" | rg -o 'https://[^"]+\.zip'
+```
+
+6. Only when the build was the newest: upload the pointer, then point `Downtimer.dmg`, the splash page's download, at the disk image of the newest build left that has one. A `--no-dmg` release leaves `Downtimer.dmg` as it was, so take the newest build with a disk image, which can be older than the newest build left:
+
+```
+"$WRANGLER" r2 object put downtimer-uwotm8s/releases/latest.json --file "$PULL/latest.json" --content-type application/json --cache-control max-age=300 --remote
+```
+
+```
+curl -q -sf https://upd8s.downtimer.jp.net/releases/<version>/<build with a disk image>/Downtimer-<version>-<build with a disk image>.dmg -o "$PULL/Downtimer.dmg"
+```
+
+```
+"$WRANGLER" r2 object put downtimer-uwotm8s/Downtimer.dmg --file "$PULL/Downtimer.dmg" --content-type application/x-apple-diskimage --cache-control max-age=300 --remote
+```
+
+Then check both. The pointer must name the newest build left, and `Downtimer.dmg` must have the size of the disk image you downloaded, `stat -f %z "$PULL/Downtimer.dmg"`:
+
+```
+curl -q -s "https://upd8s.downtimer.jp.net/releases/latest.json?check=$(date -u +%s)"
+```
+
+```
+curl -q -sI "https://upd8s.downtimer.jp.net/Downtimer.dmg?check=$(date -u +%s)" | rg -i 'HTTP/|content-length'
+```
+
+7. Check that both objects of the build exist, then remove the zip, then the disk image if the build has one:
+
+```
+curl -q -sI https://upd8s.downtimer.jp.net/releases/<version>/<build>/Downtimer-<version>-<build>.zip | head -1
+```
 
 ```
 "$WRANGLER" r2 object delete downtimer-uwotm8s/releases/<version>/<build>/Downtimer-<version>-<build>.zip --remote
@@ -336,7 +396,30 @@ curl -sI https://upd8s.downtimer.jp.net/releases/<version>/<build>/Downtimer-<ve
 "$WRANGLER" r2 object delete downtimer-uwotm8s/releases/<version>/<build>/Downtimer-<version>-<build>.dmg --remote
 ```
 
-A removed object can still be served from Cloudflare's cache for up to its year of `max-age`. Purge it in the dashboard, under Caching, then Configuration, then Purge Cache, if it must stop at once.
+A removed object can still be served from Cloudflare's cache for up to its year of `max-age`. Purge it in the dashboard, under Caching, then Configuration, then Purge Cache, if it must stop at once. A bad build's zip is worth purging, since a copy that read the feed in the 300 seconds before step 4 can still ask for it.
+
+8. Delete the build's GitHub release, then its tag. The 0.1.0 build `20261224.0757` has neither:
+
+```
+gh release delete v<version>-<build> --repo github.com/arubdesu/downtimer --yes
+```
+
+```
+gh api --hostname github.com -X DELETE repos/arubdesu/downtimer/git/refs/tags/v<version>-<build>
+```
+
+```
+rm -r "$PULL"
+```
+
+### What a pulled build leaves on a Mac
+
+The updater reads the feed a minute after the app starts, then once a day, and when *Check for Updates* is clicked. On its next look after step 4:
+
+- **A Mac that downloaded the pulled build and has not installed it** deletes it. A staged build the feed no longer lists has `staged/` and `staged.json` deleted, and is kept in `withdrawn.json`, neither offered nor installed, until the deletion works (`recordListingAndWithdraw` in `app/Sources/Downtimer/UpdateStaging.swift`).
+- **A Mac that installed the pulled build** keeps running it. The updater never moves a Mac to an older build: `UpdateFeed.select` in `app/Sources/Downtimer/UpdateFeed.swift` takes only items whose build number is above the running build, and `UpdateOffer.newestBuild` in `app/Sources/Downtimer/UpdateOffer.swift` compares against the newer of the running build and the one installed on disk. Such a Mac moves off the pulled build only to a build with a higher number, or by hand, from an older disk image.
+- **Any Mac whose updater verified the pulled build's zip**, staged or installed, refuses the whole feed while its newest build is older than the pulled one. That build is the Mac's floor for this feed in `feed-floor.json`, and `floorRefusal` in `app/Sources/Downtimer/UpdateStaging.swift` refuses a feed that went backwards, logging `refused: the feed's newest build is …, older than build …`. The deletion of a staged copy still happens, since it runs before that check. So after pulling the newest build, publish the fixed build with a new `STAMP`, which is later than the pulled build's, and these Macs update to it.
+- **A Mac that is already past the pulled build**, or never saw it, notices nothing.
 
 ### How much keeping everything costs
 

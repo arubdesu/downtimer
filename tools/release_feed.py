@@ -20,16 +20,25 @@ used for signing a file the operator already trusts, never for verifying anythin
         --url https://u.example/releases/0.2.0/20261224.0700/Downtimer-0.2.0-20261224.0700.zip \\
         --feed build/release/index.xml
     tools/release_feed.py --key ~/keys/downtimer-ed25519 --public-key
+    tools/release_feed.py --remove 20261226.0149 --feed /tmp/pull/index.xml \\
+        --pointer /tmp/pull/latest.json --pointer-dmg
+
+`--remove` pulls one build's item out of the feed and signs nothing, so it needs no key. Each item's
+`sparkle:edSignature` covers its own zip's bytes and nothing else, so the items it keeps are written
+back unchanged and still verify. With `--pointer` it also writes `releases/latest.json` for the
+build that is newest once the pulled one is gone, as `tools/release.sh` writes it.
 """
 
 import argparse
 import base64
 import email.utils
 import hashlib
+import json
 import os
 import plistlib
 import sys
 import tempfile
+import urllib.parse
 import xml.etree.ElementTree as ElementTree
 import zipfile
 from typing import Dict, List, Optional, Tuple
@@ -41,7 +50,11 @@ EXIT_ARCHIVE_UNREADABLE = 4
 EXIT_ARCHIVE_INFO_INCOMPLETE = 5
 EXIT_KEY_MISMATCH = 6
 EXIT_FEED_UNREADABLE = 7
-EXIT_FEED_WRITE_FAILED = 8
+EXIT_BUILD_NOT_IN_FEED = 8
+EXIT_FEED_WOULD_BE_EMPTY = 9
+EXIT_POINTER_UNNAMEABLE = 10
+EXIT_POINTER_WRITE_FAILED = 11
+EXIT_FEED_WRITE_FAILED = 12
 
 # The feed's file name, and where it is written when --feed is not given. tools/release.sh passes
 # --feed itself, after fetching the live copy there.
@@ -64,10 +77,19 @@ ITEM_FIELDS = ("title", "pubDate", "version", "shortVersionString", "minimumSyst
 
 def main(argv: List[str]) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    parser.add_argument("--key", required=True, help="Ed25519 private key file: base64 seed or PEM")
+    parser.add_argument("--key", help="Ed25519 private key file: base64 seed or PEM")
     parser.add_argument("--public-key", action="store_true", help="print the key's public half")
     parser.add_argument("--archive", help="the zipped Downtimer.app to sign")
     parser.add_argument("--url", help="where the archive will be downloaded from")
+    parser.add_argument("--remove", metavar="BUILD", help="pull this build's item from the feed")
+    parser.add_argument(
+        "--pointer", help="with --remove: write latest.json here for the newest build left"
+    )
+    parser.add_argument(
+        "--pointer-dmg",
+        action="store_true",
+        help="with --pointer: that build has a disk image beside its zip (not a --no-dmg build)",
+    )
     parser.add_argument(
         "--feed",
         default=DEFAULT_FEED,
@@ -77,6 +99,16 @@ def main(argv: List[str]) -> int:
     )
     parser.add_argument("--date", help="the item's pubDate, RFC 2822 (default: now, UTC)")
     args = parser.parse_args(argv)
+    if args.remove is not None:
+        if args.archive or args.url or args.public_key:
+            parser.error("--remove takes no --archive, --url or --public-key")
+        if args.pointer_dmg and not args.pointer:
+            parser.error("--pointer-dmg needs --pointer")
+        return remove_build(args.remove, args.feed, args.pointer, args.pointer_dmg)
+    if args.pointer or args.pointer_dmg:
+        parser.error("--pointer and --pointer-dmg go with --remove")
+    if not args.key:
+        parser.error("--key is required unless --remove is given")
     if not args.public_key and not (args.archive and args.url):
         parser.error("--archive and --url are required unless --public-key is given")
     try:
@@ -142,6 +174,83 @@ def main(argv: List[str]) -> int:
         )
     )
     return 0
+
+
+def remove_build(build: str, feed: str, pointer: Optional[str], pointer_dmg: bool) -> int:
+    """Writes the feed without `build`'s item, the other items as they were read; nothing is
+    re-signed, since each item's signature covers its own zip alone."""
+    try:
+        existing = read_feed_items(feed)
+    except (OSError, ElementTree.ParseError, ValueError) as feed_error:
+        print("FATAL: feed {}: {}".format(feed, feed_error), file=sys.stderr)
+        return EXIT_FEED_UNREADABLE
+    kept = [item for item in existing if item.get("version") != build]
+    if len(kept) == len(existing):
+        listed = ", ".join(item.get("version", "?") for item in existing) or "none"
+        message = "FATAL: {} has no item for build {}, and the builds it lists are: {}"
+        print(message.format(feed, build, listed), file=sys.stderr)
+        return EXIT_BUILD_NOT_IN_FEED
+    if not kept:
+        print(
+            "FATAL: build {} is the only item in {}, and a feed with no item is not written: "
+            "publish the build that replaces it first".format(build, feed),
+            file=sys.stderr,
+        )
+        return EXIT_FEED_WOULD_BE_EMPTY
+    # The newest by build number, as the updater decides it, not by position: re-signing an
+    # older build puts its item first. Items whose build is not a build number are left out.
+    numbered = [item for item in kept if build_key(item.get("version", "")) is not None]
+    # max() over the build-number tuples, and an empty item when no build is a build number.
+    newest = max(numbered, key=lambda item: build_key(item["version"]) or (), default={})
+    newest_key = build_key(newest.get("version", ""))
+    newest_build = newest.get("version", "none")
+    pointer_text = ""
+    if pointer:
+        zip_path = urllib.parse.urlparse(newest.get("url", "")).path
+        if (
+            not zip_path.startswith("/releases/")
+            or not zip_path.endswith(".zip")
+            or ".." in zip_path
+        ):
+            message = "FATAL: the newest build left, {}, has no zip under /releases/ ({!r}) to name"
+            print(message.format(newest_build, zip_path), file=sys.stderr)
+            return EXIT_POINTER_UNNAMEABLE
+        # tools/release.sh's printf, field for field: the disk image beside the zip, or null.
+        dmg_path = zip_path[: -len(".zip")] + ".dmg" if pointer_dmg else None
+        fields = {"version": newest.get("shortVersionString", ""), "build": newest_build}
+        pointer_text = json.dumps({**fields, "zip": zip_path, "dmg": dmg_path}) + "\n"
+        # Before the feed: a pointer that fails leaves the build in the feed, so a rerun works.
+        try:
+            write_atomically(pointer, pointer_text)
+        except OSError as write_error:
+            print("FATAL: pointer {}: {}".format(pointer, write_error), file=sys.stderr)
+            return EXIT_POINTER_WRITE_FAILED
+    try:
+        write_atomically(feed, render_feed(kept))
+    except OSError as write_error:
+        print("FATAL: feed {}: {}".format(feed, write_error), file=sys.stderr)
+        return EXIT_FEED_WRITE_FAILED
+    message = "build {} removed from {}, {} left, the newest now build {}"
+    print(message.format(build, feed, len(kept), newest_build))
+    if pointer:
+        print("{} names build {}: {}".format(pointer, newest_build, pointer_text.strip()))
+    removed_key = build_key(build)
+    if removed_key is not None and (newest_key is None or removed_key > newest_key):
+        still = "Downtimer.dmg" if pointer else "releases/latest.json and Downtimer.dmg"
+        print("build {} was the newest, and {} may still name it".format(build, still))
+    return 0
+
+
+def build_key(build: str) -> Optional[Tuple[int, ...]]:
+    """Period-separated integers, as the updater's `BuildNumber` orders them; None otherwise.
+    Trailing zeros are dropped, since `BuildNumber` pads the shorter side with zeros."""
+    parts = build.split(".")
+    if not all(part.isdigit() for part in parts):
+        return None
+    numbers = [int(part) for part in parts]
+    while len(numbers) > 1 and numbers[-1] == 0:
+        numbers.pop()
+    return tuple(numbers)
 
 
 def read_private_key(path: str) -> bytes:

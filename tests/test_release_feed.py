@@ -235,6 +235,194 @@ class ToolTests(unittest.TestCase):
         self.assertEqual([item["url"] for item in items], [versioned, FIXTURE_URL])
         self.assertTrue(after.endswith(earlier_item + "\n  </channel>\n</rss>\n"), after)
 
+    def publish(self, build: str, url: str) -> None:
+        """Signs a build into the feed, as a release does."""
+        info = fixture_info()
+        info["CFBundleVersion"] = build
+        self.write_archive(info)
+        arguments = ["--key", self.key, "--archive", self.archive, "--url", url]
+        arguments += ["--feed", self.feed, "--date", FIXTURE_DATE]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(release_feed.main(arguments), 0)
+
+    def remove(self, *arguments: str) -> Tuple[int, str, str]:
+        output, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            status = release_feed.main(["--remove", *arguments, "--feed", self.feed])
+        return status, output.getvalue(), errors.getvalue()
+
+    def versioned(self, build: str) -> str:
+        return "https://updates.example.com/releases/0.2.0/{0}/Downtimer-0.2.0-{0}.zip".format(
+            build
+        )
+
+    def publish_three(self) -> str:
+        """The flat 0.1.0 item, then two versioned builds; the feed's text before any removal."""
+        self.publish("20261212.1200", FIXTURE_URL)
+        self.publish("20261226.0149", self.versioned("20261226.0149"))
+        self.publish("20261226.1050", self.versioned("20261226.1050"))
+        with open(self.feed) as handle:
+            return handle.read()
+
+    def test_removing_the_newest_build_leaves_every_other_item_byte_for_byte(self) -> None:
+        before = self.publish_three()
+        status, output, errors = self.remove("20261226.1050")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("the newest now build 20261226.0149", output)
+        self.assertIn("releases/latest.json and Downtimer.dmg may still name it", output)
+        with open(self.feed) as handle:
+            after = handle.read()
+        removed = before[
+            before.index("    <item>") : before.index("    </item>") + len("    </item>\n")
+        ]
+        self.assertIn("20261226.1050", removed)
+        self.assertEqual(after, before.replace(removed, ""))
+        builds = [item["version"] for item in release_feed.read_feed_items(self.feed)]
+        self.assertEqual(builds, ["20261226.0149", "20261212.1200"])
+
+    def test_a_kept_items_signature_still_verifies_its_own_zip(self) -> None:
+        # Each signature covers its own zip alone, so removing another item changes no signature.
+        self.publish("20261212.1200", FIXTURE_URL)
+        with open(self.archive, "rb") as handle:
+            kept_zip = handle.read()
+        self.publish("20261226.1050", self.versioned("20261226.1050"))
+        self.assertEqual(self.remove("20261226.1050")[0], 0)
+        (item,) = release_feed.read_feed_items(self.feed)
+        public = base64.b64decode(RFC_PUBLIC)
+        signature = base64.b64decode(item["edSignature"])
+        self.assertTrue(release_feed.verify(public, kept_zip, signature))
+
+    def test_removing_an_older_build_says_nothing_about_the_pointer(self) -> None:
+        self.publish_three()
+        status, output, _ = self.remove("20261226.0149")
+        self.assertEqual(status, 0)
+        self.assertIn("the newest now build 20261226.1050", output)
+        self.assertNotIn("may still name it", output)
+
+    def test_removal_needs_no_key_and_refuses_signing_arguments(self) -> None:
+        self.publish_three()
+        os.unlink(self.key)
+        self.assertEqual(self.remove("20261226.0149")[0], 0)
+        for extra in (["--archive", self.archive], ["--url", FIXTURE_URL], ["--public-key"]):
+            with (
+                self.assertRaises(SystemExit) as stopped,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                release_feed.main(["--remove", "20261226.1050", "--feed", self.feed, *extra])
+            self.assertEqual(stopped.exception.code, 2, extra)
+        usage_errors = (
+            ["--archive", self.archive, "--url", FIXTURE_URL],
+            ["--key", self.key, "--archive", self.archive, "--url", FIXTURE_URL, "--pointer", "x"],
+            ["--remove", "20261226.1050", "--pointer-dmg"],
+        )
+        for arguments in usage_errors:
+            with (
+                self.assertRaises(SystemExit) as stopped,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                release_feed.main(arguments + ["--feed", self.feed])
+            self.assertEqual(stopped.exception.code, 2, arguments)
+
+    def test_a_build_the_feed_lacks_is_refused_and_nothing_written(self) -> None:
+        before = self.publish_three()
+        status, _, errors = self.remove("20261227.0000")
+        self.assertEqual(status, release_feed.EXIT_BUILD_NOT_IN_FEED)
+        self.assertIn("20261226.1050, 20261226.0149, 20261212.1200", errors)
+        with open(self.feed) as handle:
+            self.assertEqual(handle.read(), before)
+
+    def test_a_feed_that_is_not_an_appcast_is_refused_before_removal(self) -> None:
+        with open(self.feed, "w") as handle:
+            handle.write("<html><body>Just a moment...</body></html>")
+        status, _, errors = self.remove("20261226.1050")
+        self.assertEqual(status, release_feed.EXIT_FEED_UNREADABLE)
+        self.assertIn("not an appcast", errors)
+
+    def test_the_only_build_is_not_removed(self) -> None:
+        self.publish("20261212.1200", FIXTURE_URL)
+        with open(self.feed) as handle:
+            before = handle.read()
+        status, _, errors = self.remove("20261212.1200")
+        self.assertEqual(status, release_feed.EXIT_FEED_WOULD_BE_EMPTY)
+        self.assertIn("only item", errors)
+        with open(self.feed) as handle:
+            self.assertEqual(handle.read(), before)
+
+    def test_the_pointer_names_the_newest_build_left_as_release_sh_writes_it(self) -> None:
+        self.publish_three()
+        # Re-signing the older build puts its item first: the newest is chosen by number.
+        self.publish("20261226.0149", self.versioned("20261226.0149"))
+        self.publish("20261227.0900", self.versioned("20261227.0900"))
+        pointer = self.path("latest.json")
+        status, output, errors = self.remove("20261227.0900", "--pointer", pointer, "--pointer-dmg")
+        self.assertEqual((status, errors), (0, ""))
+        self.assertIn("Downtimer.dmg may still name it", output)
+        self.assertNotIn("latest.json and", output)
+        folder = "/releases/0.2.0/20261226.1050/Downtimer-0.2.0-20261226.1050"
+        expected = '{{"version": "0.2.0", "build": "20261226.1050", '
+        expected += '"zip": "{0}.zip", "dmg": "{0}.dmg"}}\n'
+        with open(pointer) as handle:
+            self.assertEqual(handle.read(), expected.format(folder))
+
+    def test_a_pointer_without_a_disk_image_names_null(self) -> None:
+        self.publish_three()
+        pointer = self.path("latest.json")
+        self.assertEqual(self.remove("20261226.1050", "--pointer", pointer)[0], 0)
+        with open(pointer) as handle:
+            self.assertTrue(handle.read().endswith('"dmg": null}\n'))
+
+    def test_a_flat_newest_build_gets_no_pointer_and_the_feed_is_kept(self) -> None:
+        self.publish("20261212.1200", FIXTURE_URL)
+        self.publish("20261226.1050", self.versioned("20261226.1050"))
+        with open(self.feed) as handle:
+            before = handle.read()
+        pointer = self.path("latest.json")
+        status, _, errors = self.remove("20261226.1050", "--pointer", pointer)
+        self.assertEqual(status, release_feed.EXIT_POINTER_UNNAMEABLE)
+        self.assertIn("/Downtimer-0.2.0.zip", errors)
+        self.assertFalse(os.path.exists(pointer))
+        with open(self.feed) as handle:
+            self.assertEqual(handle.read(), before)
+
+    def test_a_feed_that_cannot_be_written_is_reported(self) -> None:
+        self.publish_three()
+        os.chmod(self.directory, 0o500)
+        self.addCleanup(os.chmod, self.directory, 0o700)
+        status, _, errors = self.remove("20261226.1050")
+        self.assertEqual(status, release_feed.EXIT_FEED_WRITE_FAILED)
+        self.assertIn("FATAL: feed", errors)
+
+    def test_a_pointer_that_cannot_be_written_leaves_the_feed(self) -> None:
+        before = self.publish_three()
+        pointer = self.path("missing-folder/latest.json")
+        status, _, errors = self.remove("20261226.1050", "--pointer", pointer)
+        self.assertEqual(status, release_feed.EXIT_POINTER_WRITE_FAILED)
+        self.assertIn("FATAL: pointer", errors)
+        with open(self.feed) as handle:
+            self.assertEqual(handle.read(), before, "the build stays, so a rerun can remove it")
+
+    def test_build_numbers_order_as_the_updater_orders_them(self) -> None:
+        self.assertEqual(release_feed.build_key("20261226.1050"), (20261226, 1050))
+        self.assertEqual(release_feed.build_key("1.2.0"), release_feed.build_key("1.2"))
+        self.assertEqual(release_feed.build_key("1.10"), (1, 10))
+        for text in ("", "1..2", "1.2a", "-1"):
+            self.assertIsNone(release_feed.build_key(text), text)
+
+    def test_the_exit_codes_ascend_in_the_order_main_reaches_them(self) -> None:
+        names = [
+            "EXIT_KEY_UNREADABLE",
+            "EXIT_ARCHIVE_UNREADABLE",
+            "EXIT_ARCHIVE_INFO_INCOMPLETE",
+            "EXIT_KEY_MISMATCH",
+            "EXIT_FEED_UNREADABLE",
+            "EXIT_BUILD_NOT_IN_FEED",
+            "EXIT_FEED_WOULD_BE_EMPTY",
+            "EXIT_POINTER_UNNAMEABLE",
+            "EXIT_POINTER_WRITE_FAILED",
+            "EXIT_FEED_WRITE_FAILED",
+        ]
+        self.assertEqual([getattr(release_feed, name) for name in names], list(range(3, 13)))
+
     def test_the_committed_fixtures_are_this_tools_output(self) -> None:
         with open(os.path.join(FIXTURES, "update-archive.zip"), "rb") as handle:
             self.assertEqual(handle.read(), archive_bytes(fixture_info()))

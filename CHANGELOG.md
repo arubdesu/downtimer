@@ -4,6 +4,8 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [Unreleased]
 
+- `tools/release_feed.py --remove <build>` takes a published build out of the update feed without re-signing the others, and with `--pointer` writes `releases/latest.json` for the newest build left, so a bad nightly can be pulled. [docs/releasing.md](docs/releasing.md#pull-a-build-from-the-feed-and-r2) has the steps, including what happens on a Mac that already downloaded or installed the pulled build.
+
 ## [0.1.0+20261226.1050] - 2026-12-26
 
 - The nightly build `0.1.0 (20261226.1050)`.
