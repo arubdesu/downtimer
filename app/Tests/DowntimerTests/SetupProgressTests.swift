@@ -7,8 +7,11 @@ import XCTest
 /// never measured, and a caption naming the next step with the last run's count.
 @MainActor
 final class SetupProgressTests: XCTestCase {
-    /// The four probed tools of the bar, in its order.
-    private let barTools = ["managed_python3", "osqueryi", "macadmins_extension", "autopkg"]
+    /// The bar's milestones in order, the Command Line Tools as nil because no tool name fills it.
+    private let barTools: [String?] = [
+        "managed_python3", "autopkg", nil, "osqueryi", "macadmins_extension",
+    ]
+    private var probedTools: [String] { barTools.compactMap { $0 } }
 
     /// A probe where `present` names the tools found, with the Command Line Tools' git as given.
     private func probe(
@@ -37,14 +40,14 @@ final class SetupProgressTests: XCTestCase {
     /// Every combination of the five milestones: each segment follows its own tool, the count is
     /// the filled ones, the caption names the first one missing, and only all five complete it.
     func testEveryMilestoneCombination() {
-        let nextWords = ["MacAdmins Python", "osquery", "the macadmins extension", "AutoPkg",
-                         "Command Line Tools"]
+        let nextWords = ["MacAdmins Python", "AutoPkg", "Command Line Tools", "osquery",
+                         "the macadmins extension"]
         for mask in 0..<32 {
             let filled = (0..<5).map { mask & (1 << $0) != 0 }
             // compactMap: the names of the probed tools this combination has.
             let present = Set(barTools.enumerated().compactMap { filled[$0.offset] ? $0.element : nil })
             let state = SetupProgress.state(
-                probe: probe(present: present, commandLineTools: filled[4]),
+                probe: probe(present: present, commandLineTools: filled[2]),
                 gitEnabled: false, gitHasRun: false
             )
             XCTAssertEqual(state.segments, filled.map { $0 ? .filled : .empty }, "mask \(mask)")
@@ -76,19 +79,19 @@ final class SetupProgressTests: XCTestCase {
         )
         XCTAssertEqual(unknown.caption, "3 of 5 · Next: AutoPkg, to check apps against their recipes")
         let osquery = SetupProgress.state(
-            probe: probe(present: ["managed_python3"], commandLineTools: true,
+            probe: probe(present: ["managed_python3", "autopkg"], commandLineTools: true,
                          wouldAdd: ["osqueryi": ["apps": 52]]),
             gitEnabled: false, gitHasRun: false
         )
-        XCTAssertEqual(osquery.caption, "2 of 5 · Next: osquery, to read when 52 apps were last used")
+        XCTAssertEqual(osquery.caption, "3 of 5 · Next: osquery, to read when 52 apps were last used")
     }
 
     func testAMilestoneNotMeasuredIsHatchedAndNeverNamedAsNext() {
         let state = SetupProgress.state(
-            probe: probe(present: Set(barTools), commandLineTools: nil),
+            probe: probe(present: Set(probedTools), commandLineTools: nil),
             gitEnabled: false, gitHasRun: false
         )
-        XCTAssertEqual(state.segments.last, .unmeasured)
+        XCTAssertEqual(state.segments[2], .unmeasured, "the Command Line Tools are third")
         XCTAssertEqual(state.caption, "4 of 5 · the rest not checked yet")
         XCTAssertFalse(state.isComplete)
     }
@@ -96,7 +99,7 @@ final class SetupProgressTests: XCTestCase {
     /// The notch never counts: all five filled is complete with it outlined, and it fills only
     /// once the Git light is on and has run.
     func testTheGitNotchIsOutsideTheCount() {
-        let all = probe(present: Set(barTools), commandLineTools: true)
+        let all = probe(present: Set(probedTools), commandLineTools: true)
         let off = SetupProgress.state(probe: all, gitEnabled: false, gitHasRun: true)
         XCTAssertTrue(off.isComplete)
         XCTAssertFalse(off.gitNotchFilled)
@@ -169,13 +172,13 @@ final class SetupProgressTests: XCTestCase {
     /// With the Git light off the Command Line Tools are their own row in the Setup submenu, and
     /// with it on the `git` finding already says so, once.
     func testTheSetupRowNamesTheCommandLineToolsOnce() throws {
-        let toolsOnly = probe(present: Set(barTools), commandLineTools: false)
+        let toolsOnly = probe(present: Set(probedTools), commandLineTools: false)
         let row = try XCTUnwrap(AppDelegate.setupMenuItem(probe: toolsOnly, target: nil))
         XCTAssertTrue(row.attributedTitle?.string.contains("1 tool to add") ?? false)
         let titles = row.submenu?.items.map { $0.attributedTitle?.string ?? $0.title } ?? []
         XCTAssertEqual(titles.filter { $0.contains("Command Line Tools") }.count, 2, "\(titles)")
         XCTAssertNil(AppDelegate.setupMenuItem(
-            probe: probe(present: Set(barTools), commandLineTools: true), target: nil
+            probe: probe(present: Set(probedTools), commandLineTools: true), target: nil
         ))
         let gitTool = try XCTUnwrap(ToolProbe.tools.first { $0.name == "git" })
         let withGit = ToolProbe.Result(

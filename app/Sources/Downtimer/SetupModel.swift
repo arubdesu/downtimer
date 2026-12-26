@@ -28,6 +28,12 @@ final class SetupModel: ObservableObject {
             let exists = FileManager.default.fileExists(atPath: path, isDirectory: &directory)
             return exists && directory.boolValue
         }
+        /// A step's *Open Releases Page* and *Copy Command*; `SetupSteps.perform`'s defaults.
+        var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+        var copyToPasteboard: (String) -> Void = { command in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(command, forType: .string)
+        }
         /// Told after every write, with whether the Git light was just turned on.
         var changed: @MainActor (_ gitTurnedOn: Bool) -> Void = { turnedOn in
             NotificationCenter.default.post(
@@ -71,6 +77,8 @@ final class SetupModel: ObservableObject {
     /// Which layer supplied `roots`, for the line under the list.
     @Published private(set) var rootsSource = "built-in default"
     @Published private(set) var probe = ToolProbe.Result.unprobed
+    /// The step whose button reads *Copied* or *Opened*, for a moment after it was clicked.
+    @Published private(set) var performed: SetupProgress.Milestone?
     @Published private(set) var status = ""
 
     private let environment: Environment
@@ -133,6 +141,30 @@ final class SetupModel: ObservableObject {
             return shared
         }
         return Self.defaultSSHMultiplex
+    }
+
+    /// The five steps as rows, in setup's order, each missing one with its action.
+    var steps: [SetupSteps.Row] { SetupSteps.rows(probe: probe) }
+    var missingSteps: Int { steps.filter { !$0.isPresent }.count }
+    /// Bumped on every action, so the reset of an earlier click cannot cut a later one short.
+    private var performGeneration = 0
+
+    /// A step's button: opens the page or copies the command, never runs it, and says which in
+    /// the status line under the rows.
+    func perform(_ row: SetupSteps.Row) {
+        guard let action = row.action else { return }
+        SetupSteps.perform(
+            action, openURL: environment.openURL, copy: environment.copyToPasteboard
+        )
+        status = action.confirmation
+        performed = row.milestone
+        performGeneration += 1
+        let generation = performGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + RepositoriesModel.copiedInterval) {
+            [weak self] in
+            guard let self, self.performGeneration == generation else { return }
+            self.performed = nil
+        }
     }
 
     /// Writes `GitSSHMultiplex`. Nothing is re-checked: it changes how the next run asks.

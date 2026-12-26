@@ -103,7 +103,9 @@ class Dependency(TypedDict):
     notes: str
 
 
-# Ordered as the control flow first needs them: the interpreter, then each light's tooling.
+# In setup's order (`SetupProgress.Milestone`): the interpreter the daemon runs under, AutoPkg,
+# git, whose Command Line Tools AutoPkg's `repo-add` needs, then osquery and the macadmins
+# extension, which AutoPkg installs.
 DEPENDENCIES: Tuple[Dependency, ...] = (
     {
         "name": "managed_python3",
@@ -116,30 +118,6 @@ DEPENDENCIES: Tuple[Dependency, ...] = (
         "provider": "MacAdmins Open Source (macadmins/python)",
         "required_by": "the daemon itself",
         "notes": "Independently signed interpreter; the secure default this daemon runs under.",
-    },
-    {
-        "name": "osqueryi",
-        "default_path": "/usr/local/bin/osqueryi",
-        "preferred_path": "",
-        "preference_key": "OsqueryiPath",
-        "minimum_version": "5.0.0",
-        "version_argv": ["--version"],
-        "codesign_requirement": DEVELOPER_ID_REQUIREMENT.format(OSQUERY_TEAM_ID),
-        "provider": "osquery (Linux Foundation)",
-        "required_by": "apple",
-        "notes": "Host for the macadmins extension's sofa tables.",
-    },
-    {
-        "name": "macadmins_extension",
-        "default_path": "/opt/osquery-extensions/macadmins_extension.ext",
-        "preferred_path": "",
-        "preference_key": "MacadminsExtensionPath",
-        "minimum_version": "",
-        "version_argv": [],
-        "codesign_requirement": DEVELOPER_ID_REQUIREMENT.format(MAC_ADMINS_TEAM_ID),
-        "provider": "MacAdmins Open Source (macadmins/osquery-extension)",
-        "required_by": "apple",
-        "notes": "No version flag exists; existence and signature are the only checks.",
     },
     {
         "name": "autopkg",
@@ -175,6 +153,30 @@ DEPENDENCIES: Tuple[Dependency, ...] = (
             "the tools if absent and costs about as much again as the git it runs. `GitPath` can "
             "name another copy of Apple's git, never a wrapper script."
         ),
+    },
+    {
+        "name": "osqueryi",
+        "default_path": "/usr/local/bin/osqueryi",
+        "preferred_path": "",
+        "preference_key": "OsqueryiPath",
+        "minimum_version": "5.0.0",
+        "version_argv": ["--version"],
+        "codesign_requirement": DEVELOPER_ID_REQUIREMENT.format(OSQUERY_TEAM_ID),
+        "provider": "osquery (Linux Foundation)",
+        "required_by": "apple",
+        "notes": "Host for the macadmins extension's sofa tables.",
+    },
+    {
+        "name": "macadmins_extension",
+        "default_path": "/opt/osquery-extensions/macadmins_extension.ext",
+        "preferred_path": "",
+        "preference_key": "MacadminsExtensionPath",
+        "minimum_version": "",
+        "version_argv": [],
+        "codesign_requirement": DEVELOPER_ID_REQUIREMENT.format(MAC_ADMINS_TEAM_ID),
+        "provider": "MacAdmins Open Source (macadmins/osquery-extension)",
+        "required_by": "apple",
+        "notes": "No version flag exists; existence and signature are the only checks.",
     },
 )
 DEPENDENCIES_BY_NAME: Dict[str, Dependency] = {item["name"]: item for item in DEPENDENCIES}
@@ -696,7 +698,7 @@ def tool_missing(name: str, config: Dict[str, Any]) -> bool:
 # the interpreter at `SETUP_PYTHON_MINIMUM` or newer (`ToolProbe.fullPowerPythonMinimum`), and
 # the Command Line Tools by their git existing. test_git_light_opt_in compares all three with
 # the Swift.
-SETUP_TOOLS: Tuple[str, ...] = ("managed_python3", "osqueryi", "macadmins_extension", "autopkg")
+SETUP_TOOLS: Tuple[str, ...] = ("managed_python3", "autopkg", "osqueryi", "macadmins_extension")
 SETUP_PYTHON_MINIMUM = (3, 15)
 
 
@@ -711,7 +713,9 @@ def setup_missing(config: Dict[str, Any]) -> List[str]:
     if "managed_python3" not in missing and sys.version_info[:2] < SETUP_PYTHON_MINIMUM:
         missing.insert(0, "managed_python3")
     if not os.path.exists(COMMAND_LINE_TOOLS_GIT):
-        missing.append("Command Line Tools")
+        # Third on the bar, after AutoPkg and before the two tools AutoPkg installs.
+        after = [name for name in missing if name in SETUP_TOOLS[:2]]
+        missing.insert(len(after), "Command Line Tools")
     return missing
 
 

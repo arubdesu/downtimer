@@ -42,24 +42,14 @@ enum ToolProbe {
 
     static let pythonRequiredBy = "the daemon itself"
 
-    // In the Python list's order. The parser in test_classification reads each `Tool(` call's
-    // first four arguments, so keep them in this order.
+    // In the Python list's order, which is setup's (`SetupProgress.Milestone`). The parser in
+    // test_git_light_opt_in reads each `Tool(` call's first four arguments, so keep them in this
+    // order.
     static let tools: [Tool] = [
         Tool(
             name: "managed_python3", defaultPath: "/usr/local/bin/managed_python3",
             preferenceKey: "PythonPath", requiredBy: "the daemon itself",
             unlocks: "Add MacAdmins Python 3.15 or newer: no check runs without it"
-        ),
-        Tool(
-            name: "osqueryi", defaultPath: "/usr/local/bin/osqueryi",
-            preferenceKey: "OsqueryiPath", requiredBy: "apple",
-            unlocks: "Add osquery to compare macOS with SOFA's release feed"
-        ),
-        Tool(
-            name: "macadmins_extension",
-            defaultPath: "/opt/osquery-extensions/macadmins_extension.ext",
-            preferenceKey: "MacadminsExtensionPath", requiredBy: "apple",
-            unlocks: "Add the macadmins osquery extension to read SOFA's release feed"
         ),
         Tool(
             name: "autopkg", defaultPath: "/usr/local/bin/autopkg",
@@ -72,6 +62,17 @@ enum ToolProbe {
             preferredPath: ToolProbe.commandLineToolsGit,
             unlocks: "Install the Command Line Tools to run the Git light"
         ),
+        Tool(
+            name: "osqueryi", defaultPath: "/usr/local/bin/osqueryi",
+            preferenceKey: "OsqueryiPath", requiredBy: "apple",
+            unlocks: "Add osquery to compare macOS with SOFA's release feed"
+        ),
+        Tool(
+            name: "macadmins_extension",
+            defaultPath: "/opt/osquery-extensions/macadmins_extension.ext",
+            preferenceKey: "MacadminsExtensionPath", requiredBy: "apple",
+            unlocks: "Add the macadmins osquery extension to read SOFA's release feed"
+        ),
     ]
 
     /// The interpreter version that counts as full power. The daemon's own floor is lower
@@ -79,7 +80,7 @@ enum ToolProbe {
     /// whether the app calls setup complete.
     static let fullPowerPythonMinimum = "3.15"
 
-    /// Apple's git from the Command Line Tools: the Setup bar's fifth milestone, and git's
+    /// Apple's git from the Command Line Tools: the Setup bar's third milestone, and git's
     /// preferred path (`dependencies.COMMAND_LINE_TOOLS_GIT`). Checked by the file existing and
     /// never run: AutoPkg's `repo-add` falls back to the `/usr/bin/git` stub without it, and the
     /// stub raises the install dialog.
@@ -148,6 +149,15 @@ enum ToolProbe {
         /// The last run's measured counts, read when the probe was taken.
         var wouldAdd: WouldAdd = [:]
         var missing: [Finding] { findings.filter { !$0.isPresent } }
+        /// True when `managed_python3` is not where the daemon looks, so no check runs at all.
+        /// An interpreter below `fullPowerPythonMinimum` is missing to setup and still runs the
+        /// checks, so it is not this.
+        var interpreterMissing: Bool {
+            guard let python = findings.first(where: { $0.tool.requiredBy == pythonRequiredBy }),
+                  case .missing(let reason) = python.presence
+            else { return false }
+            return reason.hasPrefix("not found")
+        }
         /// True while anything the enabled lights need is absent: the menu's *Setup* row.
         var setupIncomplete: Bool { !missing.isEmpty }
 

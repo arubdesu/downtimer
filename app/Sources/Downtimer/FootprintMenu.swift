@@ -169,9 +169,96 @@ enum FootprintMenu {
         String(format: "%.1f MB", bytes / 1_048_576)
     }
 
-    /// The rows for one light: its label, then the three spans and the heaviest stage.
-    static func lines(_ document: [String: Any]?, light: String, now: Date) -> [String] {
-        guard let document else { return ["No footprint recorded yet"] }
+    // MARK: - Before the first record
+
+    /// When a light's first footprint comes, said in place of its figures until it does. A
+    /// footprint is recorded when a light's check finishes, so this is when its next check runs.
+    enum FirstRecording: Equatable {
+        /// MacAdmins Python is not where the daemon looks: no check runs at all.
+        case noInterpreter
+        /// The next scheduled check starts by this time: its last check, plus its agent's
+        /// `StartInterval`, plus the agent's `--splay` window.
+        case nextCheck(Date)
+        /// Nothing says when: no check has finished, or the estimate has passed (the Mac slept).
+        case afterFirstCheck
+    }
+
+    /// A light's LaunchAgent schedule, from the plist the bundle registers.
+    struct Schedule: Equatable {
+        let interval: TimeInterval
+        let splay: TimeInterval
+    }
+
+    /// The light's agent plist inside the bundle, `Contents/Library/LaunchAgents`.
+    static func agentPlist(light: String, bundle: Bundle = .main) -> URL {
+        bundle.bundleURL.appendingPathComponent(
+            "Contents/Library/LaunchAgents/com.github.arubdesu.downtimer.\(light).plist"
+        )
+    }
+
+    /// `StartInterval` and the argument after `--splay`, or nil when the plist is not there or
+    /// lacks either, as in an unbundled `swift run`.
+    static func schedule(plist url: URL) -> Schedule? {
+        guard let plist = NSDictionary(contentsOf: url) as? [String: Any],
+              let interval = plist["StartInterval"] as? Int,
+              let arguments = plist["ProgramArguments"] as? [String],
+              let flag = arguments.firstIndex(of: "--splay"), flag + 1 < arguments.count,
+              let splay = Int(arguments[flag + 1])
+        else { return nil }
+        return Schedule(interval: TimeInterval(interval), splay: TimeInterval(splay))
+    }
+
+    /// The light's next record. launchd starts the next run `interval` after the last one
+    /// started, which was before it finished, and the run then waits up to `splay`: so it
+    /// starts no later than the last finish plus both. Past that, nothing says when.
+    static func firstRecording(
+        interpreterMissing: Bool, checked: Date?, schedule: Schedule?, now: Date
+    ) -> FirstRecording {
+        if interpreterMissing { return .noInterpreter }
+        guard let checked, let schedule else { return .afterFirstCheck }
+        let latest = checked.addingTimeInterval(schedule.interval + schedule.splay)
+        return latest > now ? .nextCheck(latest) : .afterFirstCheck
+    }
+
+    /// The rows that stand in for a light's figures before its first record.
+    static func placeholder(
+        _ first: FirstRecording, time: (Date) -> String = FootprintMenu.shortTime
+    ) -> [String] {
+        switch first {
+        case .noInterpreter:
+            return [localized("No footprint yet: no check runs until MacAdmins Python is added"),
+                    localized("Open Setup… below says where to get it")]
+        case .nextCheck(let date):
+            return [localized("No footprint yet: one is recorded when the next check finishes"),
+                    localized("That check starts by about \(time(date))")]
+        case .afterFirstCheck:
+            return [localized("No footprint yet: one is recorded when this light's first check finishes"),
+                    localized("\(AppDelegate.runAllChecksMenuLabel) records one now")]
+        }
+    }
+
+    static func shortTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+
+    /// Whether the light has any row in the record, run or day.
+    static func hasRecord(_ document: [String: Any], light: String) -> Bool {
+        !runs(document, light: light).isEmpty
+            || !((record(document, light: light)["daily"] as? [[String: Any]]) ?? []).isEmpty
+    }
+
+    /// The rows for one light: its three spans and the heaviest stage, or, before its first
+    /// record, when that comes.
+    static func lines(
+        _ document: [String: Any]?, light: String, now: Date,
+        first: FirstRecording = .afterFirstCheck, time: (Date) -> String = FootprintMenu.shortTime
+    ) -> [String] {
+        guard let document, hasRecord(document, light: light) else {
+            return placeholder(first, time: time)
+        }
         var lines = [
             line("Last run", lastRun(document, light: light)),
             line("24 hours", recent(document, light: light, hours: 24, now: now)),
@@ -183,8 +270,13 @@ enum FootprintMenu {
     }
 
     /// The *Footprint* row with its submenu, one section per light in `lights` (key, label).
-    static func menuItem(document: [String: Any]?, lights: [(String, String)], now: Date = Date())
-        -> NSMenuItem {
+    /// `first` says when each light's first record comes; while MacAdmins Python is missing the
+    /// submenu ends with *Open Setup…*, aimed at `setupTarget`.
+    static func menuItem(
+        document: [String: Any]?, lights: [(String, String)], now: Date = Date(),
+        first: (String) -> FirstRecording = { _ in .afterFirstCheck },
+        setupTarget: AnyObject? = nil
+    ) -> NSMenuItem {
         let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         item.attributedTitle = Typography.menuItem(localized("Footprint"))
         let submenu = NSMenu()
@@ -195,12 +287,24 @@ enum FootprintMenu {
             heading.attributedTitle = Typography.menuItem(label)
             heading.isEnabled = false
             submenu.addItem(heading)
-            for text in lines(document, light: key, now: now) {
+            for text in lines(document, light: key, now: now, first: first(key)) {
                 let row = NSMenuItem(title: "", action: nil, keyEquivalent: "")
                 row.attributedTitle = Typography.menuItem(text, secondary: true)
                 row.isEnabled = false
                 submenu.addItem(row)
             }
+        }
+        let waitsOnPython = lights.contains { key, _ in
+            first(key) == .noInterpreter && !(document.map { hasRecord($0, light: key) } ?? false)
+        }
+        if waitsOnPython {
+            submenu.addItem(.separator())
+            let open = NSMenuItem(
+                title: localized("Open Setup…"), action: #selector(AppDelegate.openSetup),
+                keyEquivalent: ""
+            )
+            open.target = setupTarget
+            submenu.addItem(open)
         }
         item.submenu = submenu
         return item

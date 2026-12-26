@@ -160,7 +160,7 @@ final class ToolProbeTests: XCTestCase {
         )
     }
 
-    /// The Command Line Tools' git is the setup bar's fifth milestone: present by its file, and
+    /// The Command Line Tools' git is the setup bar's third milestone: present by its file, and
     /// never executed, so no install dialog is raised to find out.
     func testTheCommandLineToolsGitIsAFileAndNeverRun() {
         let host = FixtureHost.complete()

@@ -72,7 +72,8 @@ final class FootprintMenuTests: XCTestCase {
 
     func testNoRecordSaysSoAndNamesTheHeaviestStageWhenThereIsOne() throws {
         XCTAssertEqual(FootprintMenu.lines(nil, light: "git", now: now), [
-            "No footprint recorded yet",
+            "No footprint yet: one is recorded when this light's first check finishes",
+            "\"Run all checks\" (⌘R) records one now",
         ])
         let lines = FootprintMenu.lines(try document(), light: "git", now: now)
         XCTAssertEqual(lines.last, "Heaviest stage last run: git: upstream")

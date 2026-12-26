@@ -16,41 +16,42 @@
 <h2 id="what-it-does">What it does</h2>
 <p>Downtimer is a menu bar app that says whether this Mac is current. It draws up to three squares: Apple's software (macOS, XProtect and App Store apps), your git repositories (off until you turn it on), and third-party apps and tools. A square fails only for something you can act on, and the Resolutions window gives the command that closes each gap. Downtimer never runs that command for you: you copy it, read it, and run it yourself.</p>
 <h2 id="before-you-install-five-tools-in-order">Before you install: five tools, in order</h2>
-<p>The checks use five tools that a personal Mac usually lacks. Install them in this order, because each one after the first adds to what the one before it unlocks. The app still opens with any of them missing: a missing tool shows as a triangle in the menu bar or a line in the <em>Setup</em> menu, never as a failure it cannot explain.</p>
+<p>The checks use five tools that a personal Mac usually lacks. Install them in this order, because each step needs the ones before it: Downtimer's checks run under MacAdmins Python, and AutoPkg, with the Command Line Tools' git, installs osquery and the macadmins extension with their signatures checked. The app still opens with any of them missing: a missing tool shows as a triangle in the menu bar or a line in the <em>Setup</em> menu, never as a failure it cannot explain. Each missing step in the <em>Setup</em> menu and in <em>Settings &gt; Setup</em> has a button that opens the step's releases page or copies its command. Downtimer never runs the install for you.</p>
 <table>
 <tr><th>Order</th><th>Tool</th><th>What it unlocks</th></tr>
 <tr><td>1</td><td>MacAdmins Python 3.15 (<code>managed_python3</code>)</td><td>every check: it runs Downtimer's daemon</td></tr>
-<tr><td>2</td><td>osquery (<code>osqueryi</code>)</td><td>the Apple square, and when apps were last opened</td></tr>
-<tr><td>3</td><td>the macadmins osquery extension</td><td>the Apple square's comparison with the SOFA feed</td></tr>
-<tr><td>4</td><td>AutoPkg</td><td>the third-party square's checks against AutoPkg recipes</td></tr>
-<tr><td>5</td><td>git from the Command Line Tools</td><td>AutoPkg's recipe repositories, and the Git square if you turn it on</td></tr>
+<tr><td>2</td><td>AutoPkg</td><td>the third-party square's checks against AutoPkg recipes, and installing steps 4 and 5</td></tr>
+<tr><td>3</td><td>git from the Command Line Tools</td><td>AutoPkg's recipe repositories, and the Git square if you turn it on</td></tr>
+<tr><td>4</td><td>osquery (<code>osqueryi</code>), installed with AutoPkg</td><td>the Apple square, and when apps were last opened</td></tr>
+<tr><td>5</td><td>the macadmins osquery extension, installed with AutoPkg</td><td>the Apple square's comparison with the SOFA feed</td></tr>
 </table>
 <h3 id="1-macadmins-python-3-15">1. MacAdmins Python 3.15</h3>
-<p>Download the newest <code>python_recommended_signed-3.15.*.pkg</code> from the <a href="https://github.com/macadmins/python/releases">MacAdmins Python releases</a> and open it. On 2026-12-24 that is <code>python_recommended_signed-3.15.1.80795.pkg</code>. It installs a framework in <code>/Library/ManagedFrameworks/Python/</code> and the link <code>/usr/local/bin/managed_python3</code>. Confirm:</p>
+<p>Download the newest <code>python_recommended_signed-3.15.*.pkg</code> from the <a href="https://github.com/macadmins/python/releases/latest">latest MacAdmins Python release</a> and open it. <em>Open Releases Page</em> on this step in Downtimer's <em>Setup</em> menu opens the same page. On 2026-12-24 that is <code>python_recommended_signed-3.15.1.80795.pkg</code>. It installs a framework in <code>/Library/ManagedFrameworks/Python/</code> and the link <code>/usr/local/bin/managed_python3</code>. Confirm:</p>
 <pre><code>/usr/local/bin/managed_python3 -V</code></pre>
 <p>It prints <code>Python 3.15.1</code> or newer.</p>
 <p><strong>Why 3.15, and what 3.14 would do.</strong> Downtimer's own dependency check accepts 3.14.5 or newer (<code>dependencies.py</code>), and the osquery bindings it uses are pure Python, so a 3.14 interpreter is not refused. But this release is built and tested on 3.15 only: its precompiled bytecode and the vendored thrift extension are built for CPython 3.15, so under 3.14 every module is compiled again on each run and the extension is not loaded. The menu bar's setup bar also counts the first step as done only at 3.15 or newer. Running it under 3.14 is not tested. Install 3.15.</p>
-<h3 id="2-osquery">2. osquery</h3>
-<p>Download the newest <code>osquery-&lt;version&gt;.pkg</code> from the <a href="https://github.com/osquery/osquery/releases">osquery releases</a> and open it. On 2026-12-24 the newest that is not a prerelease is 5.24.1. osquery's own <a href="https://github.com/osquery/osquery/blob/master/docs/wiki/installation/install-macos.md">macOS install notes</a> say the package installs <code>/opt/osquery/lib/osquery.app</code> and the link <code>/usr/local/bin/osqueryi</code>. Downtimer runs <code>osqueryi</code> when it checks and needs no osquery daemon, so skip that page's <em>Post installation steps</em>. Confirm:</p>
-<pre><code>/usr/local/bin/osqueryi --version</code></pre>
-<p>It prints <code>osqueryi version 5.24.1</code> or newer.</p>
-<h3 id="3-the-macadmins-osquery-extension">3. The macadmins osquery extension</h3>
-<p>Download <code>macadmins_extension.zip</code> from the <a href="https://github.com/macadmins/osquery-extension/releases">macadmins osquery-extension releases</a> (v1.5.6 on 2026-12-24) and double-click it to unzip it in Downloads. The macOS extension is <code>macadmins_extension/darwin/macadmins_extension.ext</code> inside it. Copy it to the place Downtimer looks, owned by root, because osquery refuses an extension another user can change:</p>
-<pre><code>sudo mkdir -p /opt/osquery-extensions</code></pre>
-<pre><code>sudo cp ~/Downloads/macadmins_extension/darwin/macadmins_extension.ext /opt/osquery-extensions/</code></pre>
-<p>Confirm that the file is there and its signature is intact:</p>
-<pre><code>codesign --verify --verbose /opt/osquery-extensions/macadmins_extension.ext</code></pre>
-<p>It prints <code>valid on disk</code> and <code>satisfies its Designated Requirement</code>.</p>
-<h3 id="4-autopkg">4. AutoPkg</h3>
-<p>Download <code>autopkg-&lt;version&gt;.pkg</code> from the <a href="https://github.com/autopkg/autopkg/releases/latest">latest AutoPkg release</a> (3.0.0 on 2026-12-24) and open it. Confirm:</p>
+<h3 id="2-autopkg">2. AutoPkg</h3>
+<p>Download <code>autopkg-&lt;version&gt;.pkg</code> from the <a href="https://github.com/autopkg/autopkg/releases/latest">latest AutoPkg release</a> (3.0.0 on 2026-12-24) and open it. <em>Open Releases Page</em> on this step in the <em>Setup</em> menu opens the same page. Confirm:</p>
 <pre><code>/usr/local/bin/autopkg version</code></pre>
 <p>It prints <code>3.0.0</code> or newer.</p>
-<h3 id="5-git-from-the-command-line-tools">5. git from the Command Line Tools</h3>
-<p>Apple's Command Line Tools include the git Downtimer prefers and the git AutoPkg uses to add recipe repositories. Install them:</p>
+<h3 id="3-git-from-the-command-line-tools">3. git from the Command Line Tools</h3>
+<p>Apple's Command Line Tools include the git Downtimer prefers and the git AutoPkg uses to add recipe repositories, which the next two steps need. Install them, with the command <em>Copy Command</em> on this step in the <em>Setup</em> menu copies:</p>
 <pre><code>xcode-select --install</code></pre>
 <p>Choose <em>Install</em> in the dialog that opens. Confirm:</p>
 <pre><code>/Library/Developer/CommandLineTools/usr/bin/git --version</code></pre>
 <p>It prints <code>git version 2.</code> and Apple's build in parentheses.</p>
+<h3 id="4-osquery-installed-with-autopkg">4. osquery, installed with AutoPkg</h3>
+<p>AutoPkg installs osquery with the <code>osquery.install</code> recipe from the keeleysam-recipes repository (<code>com.github.keeleysam.recipes.osquery.install</code>). Its download recipe checks the package's signature, <em>Developer ID Installer: OSQUERY A Series of LF Projects, LLC (3522FA9PXF)</em>, before anything is installed. This is the command <em>Copy Command</em> on this step in the <em>Setup</em> menu copies:</p>
+<pre><code>autopkg repo-add keeleysam-recipes &amp;&amp; autopkg run osquery.install</code></pre>
+<p>The package installs <code>/opt/osquery/lib/osquery.app</code> and the link <code>/usr/local/bin/osqueryi</code>. Downtimer runs <code>osqueryi</code> when it checks and needs no osquery daemon. Confirm:</p>
+<pre><code>/usr/local/bin/osqueryi --version</code></pre>
+<p>It prints <code>osqueryi version 5.24.1</code> or newer.</p>
+<h3 id="5-the-macadmins-osquery-extension-installed-with-autopkg">5. The macadmins osquery extension, installed with AutoPkg</h3>
+<p>AutoPkg installs the extension with the <code>macadmins-extension.install</code> recipe from the zentral-recipes repository (<code>com.github.zentralpro.install.macadmins-extension</code>). Its download recipe checks <code>macadmins_extension.ext</code> against a code signing requirement for the MacAdmins team, Team ID T4SK8ZXCXG, and the package it builds installs the extension to <code>/opt/osquery-extensions/macadmins_extension.ext</code>, owned by root, the place Downtimer looks. This is the command <em>Copy Command</em> on this step in the <em>Setup</em> menu copies:</p>
+<pre><code>autopkg repo-add zentral-recipes &amp;&amp; autopkg run macadmins-extension.install</code></pre>
+<p>Confirm that the file is there and its signature is intact:</p>
+<pre><code>codesign --verify --verbose /opt/osquery-extensions/macadmins_extension.ext</code></pre>
+<p>It prints <code>valid on disk</code> and <code>satisfies its Designated Requirement</code>.</p>
 <h2 id="install-downtimer-into-your-own-applications-folder">Install Downtimer into your own Applications folder</h2>
 <ol>
 <li>Download <a href="https://upd8s.downtimer.jp.net/Downtimer.dmg"><code>Downtimer.dmg</code></a>, the newest disk image published on the nightly channel, or the <code>Downtimer-&lt;version&gt;-&lt;build&gt;.dmg</code> you were sent.</li>
@@ -75,7 +76,7 @@
 <ul>
 <li><strong>The squares.</strong> Apple's on the left, third-party's on the right. The middle position is empty while the Git square is off, or a triangle while MacAdmins Python or AutoPkg is missing.</li>
 <li><strong>The first verdict takes a while.</strong> Registering the agents starts each check once, and a scheduled check first waits a random interval, up to 10 minutes for the Apple square and 30 for the third-party one, so many Macs do not ask the same servers at the same moment. <em>Run all checks</em> in the menu starts them at once.</li>
-<li><strong>The <em>Setup</em> row.</strong> While a tool is missing, a row marked △ names it, says where Downtimer looked, and says what adding it unlocks. Under it, a bar of five segments follows the five tools above. <em>Open Setup…</em> opens <em>Settings &gt; Setup</em>, which lists every tool and, under <em>Advanced</em>, the switch that turns on the Git square.</li>
+<li><strong>The <em>Setup</em> row.</strong> While a tool is missing, a row marked △ names it, says where Downtimer looked, says what adding it unlocks, and has a row that opens its releases page or copies its command. osquery and the extension say to add AutoPkg and the Command Line Tools first while either is missing. Under the <em>Setup</em> row, a bar of five segments follows the five tools above, in the same order. <em>Open Setup…</em> opens <em>Settings &gt; Setup</em>, which lists every tool and, under <em>Advanced</em>, the switch that turns on the Git square.</li>
 <li><strong>A failing square</strong> has its reasons in the menu, and <em>Resolutions…</em> opens the window with the command for each.</li>
 </ul>
 <h2 id="how-updates-arrive">How updates arrive</h2>
