@@ -64,7 +64,7 @@ final class SetupModel: ObservableObject {
         + "records this whether or not the menu shows it. Network is counted for its own "
         + "downloads only; git and softwareupdate show not measured."
     /// `dtconfig.FALLBACK_DEFAULTS["git"]["roots"]`; `test_classification` compares the two.
-    static let defaultRoots = ["~/Documents/GitHub", "~/Library/AutoPkg/RecipeRepos"]
+    static let defaultRoots = ["~/Library/AutoPkg/RecipeRepos"]
 
     /// Collapsed until somebody opens it: what is inside needs tools a first launch may not have.
     @Published var advancedExpanded = false
@@ -203,6 +203,12 @@ final class SetupModel: ObservableObject {
     /// The full path a row shows: stored entries may start with `~`, and the daemon expands it.
     static func displayPath(_ entry: String) -> String {
         (entry as NSString).expandingTildeInPath
+    }
+
+    /// Whether a listed location is a folder on this Mac. One that is not stays listed and is
+    /// marked: the Git light walks past it and says so, and never fails for it.
+    func rootExists(_ entry: String) -> Bool {
+        environment.isDirectory(Self.displayPath(entry))
     }
 
     func addRoot() {

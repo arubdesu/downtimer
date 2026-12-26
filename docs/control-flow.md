@@ -214,7 +214,7 @@ An app behind the store blocks only when the App Store would offer the update. A
 ```mermaid
 flowchart TD
   A(["check_git"]) --> D{{"DEP · git<br/>T git: dependencies · 0.0s"}}
-  D --> ROOTS["walk each configured root,<br/>one directory deep"]
+  D --> ROOTS["walk each configured root,<br/>one directory deep<br/>a missing root: a details note, never a failure"]
   ROOTS --> POL{"upstream_answers<br/>no .git · GitUpstreamSkipRepos · TTL 0 · GitAskUpstream off<br/>the skip list outranks recipe repos and a --path re-check;<br/>recipe repos and a --path re-check exempt from the preference"}
   POL -->|"askable"| UQ{{"RUN · config --get-regexp · symbolic-ref · remote get-url<br/>question = the branch's upstream; recipe repos origin HEAD<br/>helper or transport refused · sshCommand, uploadpack, credential helper warned<br/>project = first GitProjectRemotes remote, not the branch's own; same pre-flight"}}
   UQ --> TIPS{{"RUN · git ls-remote --upload-pack=git-upload-pack -- remote ref · and -- project HEAD<br/>refs only, no objects; cached per entry and question (project:&lt;path&gt;)<br/>T git: upstream · repos and project remotes"}}
@@ -607,8 +607,8 @@ flowchart LR
     logged9["dependencies.py"]
     logged10["cache_prune.py"]
     logged11["operator_cache.py"]
-    logged12["jetbrains_toolbox.py"]
-    logged13["dtconfig.py"]
+    logged12["dtconfig.py"]
+    logged13["jetbrains_toolbox.py"]
     logged14["pin_reports.py"]
     logged15["build_caches.py"]
     logged16["downtimer.py"]
@@ -677,7 +677,7 @@ flowchart LR
 | Module | Lines | Log calls | Stage timers |
 | --- | --- | --- | --- |
 | `resolutions.py` | 6871 | 11 | **0** |
-| `checks_git.py` | 5507 | 9 | 6 |
+| `checks_git.py` | 5506 | 9 | 6 |
 | `checks_autopkg.py` | 3896 | 11 | 27 |
 | `cli_tools.py` | 3146 | 18 | **0** |
 | `checks_apple.py` | 2323 | 10 | 2 |
@@ -696,8 +696,8 @@ flowchart LR
 | `cache_prune.py` | 884 | 1 | **0** |
 | `operator_cache.py` | 876 | 1 | **0** |
 | `child_usage.py` | 850 | 0 | **0** |
+| `dtconfig.py` | 835 | 5 | **0** |
 | `jetbrains_toolbox.py` | 835 | 6 | **0** |
-| `dtconfig.py` | 832 | 5 | **0** |
 | `pin_reports.py` | 805 | 3 | **0** |
 | `build_caches.py` | 732 | 1 | **0** |
 | `downtimer.py` | 732 | 28 | **0** |
@@ -716,8 +716,8 @@ flowchart LR
 | `download_gate.py` | 477 | 2 | **0** |
 | `nvm_mirror.py` | 464 | 1 | **0** |
 | `artifacts.py` | 450 | 6 | **0** |
-| `text_keys.py` | 448 | 0 | **0** |
 | `footprint_store.py` | 447 | 4 | **0** |
+| `text_keys.py` | 447 | 0 | **0** |
 | `snoozes.py` | 446 | 9 | **0** |
 | `release_holds.py` | 445 | 0 | **0** |
 | `resolution_model.py` | 432 | 0 | **0** |

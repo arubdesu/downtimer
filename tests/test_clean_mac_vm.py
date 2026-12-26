@@ -712,12 +712,42 @@ class NewInstallTimeline(VMFixture):
         self.assertIn(OLD_URL, " | ".join(self.calls("ssh")))
         self.assertEqual(self.calls("curl"), [])
 
-    def test_install_needs_a_running_vm_and_an_open_that_works(self) -> None:
+    def test_install_starts_a_stopped_vm_and_waits_for_ssh(self) -> None:
+        # Found on 2026-12-26: install on a stopped clone stopped with exit 25 and a tart run
+        # command to paste, which new and base never ask for.
         self.add_vm("test-1", "stopped")
-        self.assert_fatal(self.run_script("install", "test-1"), 25, "is not running")
+        status, output = self.run_script("install", "test-1")
+        self.assertEqual(status, 0, output)
+        runs = [call for call in self.calls("tart") if call.startswith("tart run ")]
+        self.assertEqual(runs, ["tart run --no-audio test-1"])
+        self.assertEqual(self.vm_state("test-1"), "running")
+        self.assertIn("open /Applications/Downtimer.app", " | ".join(self.calls("ssh")))
+
+    def test_install_starts_nothing_on_a_running_vm(self) -> None:
+        self.add_vm("test-1", "running")
+        status, output = self.run_script("install", "test-1")
+        self.assertEqual(status, 0, output)
+        self.assertEqual([call for call in self.calls("tart") if call.startswith("tart run ")], [])
+
+    def test_install_of_a_vm_that_does_not_start_stops_with_exit_10_and_keeps_it(self) -> None:
+        self.add_vm("test-1", "stopped")
+        result = self.run_script("install", "test-1", FAKE_TART_RUN_VZ_FAILS="2")
+        self.assert_fatal(result, 10, "Internal Virtualization error.")
+        self.assertEqual([call for call in self.calls("tart") if " delete " in call], [])
+        self.assertEqual(self.vm_state("test-1"), "stopped", "install never deletes a VM")
+
+    def test_install_needs_ssh_on_the_started_vm_and_an_open_that_works(self) -> None:
+        self.add_vm("test-1", "stopped")
+        result = self.run_script("install", "test-1", FAKE_NC_EXIT="1")
+        self.assert_fatal(result, 13, "port 22")
         self.add_vm("test-1", "running")
         result = self.run_script("install", "test-1", FAKE_SSH_OPEN_EXIT="1")
         self.assert_fatal(result, 26, "open /Applications/Downtimer.app failed")
+
+    def test_timeline_needs_a_running_vm(self) -> None:
+        self.add_vm("test-1", "stopped")
+        self.assert_fatal(self.run_script("timeline", "test-1"), 25, "is not running")
+        self.assertEqual([call for call in self.calls("tart") if call.startswith("tart run ")], [])
 
     def test_timeline_prints_the_updater_lines_and_the_restart_time(self) -> None:
         self.add_vm("test-1", "running")

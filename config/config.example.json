@@ -78,7 +78,6 @@
   },
   "git": {
     "roots": [
-      "~/Documents/GitHub",
       "~/Library/AutoPkg/RecipeRepos"
     ],
     "ignore_repos": [],

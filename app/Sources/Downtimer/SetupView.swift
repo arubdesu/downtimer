@@ -210,10 +210,19 @@ struct SetupView: View {
     /// Not private, so the layout check can measure one row: a long path must wrap whole.
     func rootRow(index: Int, entry: String) -> some View {
         let path = SetupModel.displayPath(entry)
+        let found = model.rootExists(entry)
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(path).font(Font(Typography.mono)).textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(path).font(Font(Typography.mono)).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                // A note, as the light's details say it: the light passes over a missing folder.
+                if !found {
+                    Text(localized("Not found on this Mac, so the Git light skips it"))
+                        .font(Font(Typography.secondary)).foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             // No reordering: the order only decides which root's repos the light's details list
             // first, which is not worth a control.
             Button { model.removeRoot(at: index) } label: { Image(systemName: "minus") }

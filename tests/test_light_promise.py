@@ -70,10 +70,6 @@ CLASSIFIED: Dict[str, Tuple[str, str]] = {
     "store_lookup_unavailable": (FAIL_CLOSED, "Apple's API could not be asked"),
     # ── light 2
     "repos_need_attention": (REMEDIABLE, "each offender has a git command"),
-    "git_root_missing": (
-        FAIL_CLOSED,
-        "a configured root could not be walked, so nothing in it was judged",
-    ),
     # ── light 3
     "cli_tools_behind": (REMEDIABLE, "per-tool make-override then a run"),
     "apps_unused": (REMEDIABLE, "each one is opened to keep it, or removed by hand"),
@@ -404,8 +400,8 @@ class PublishedArtifactsAgree(unittest.TestCase):
         self.assertEqual(disagreements(lights, rows), [])
 
     def test_a_reason_naming_no_category_is_not_owed_a_row(self):
-        lights = [failing("git", "git_root_missing", "")]
-        self.assertEqual(disagreements(lights, [row("git", "git-repos", False)]), [])
+        lights = [failing("apple", "sofa_unreachable", "")]
+        self.assertEqual(disagreements(lights, [row("apple", "apple-updates", False)]), [])
 
 
 if __name__ == "__main__":

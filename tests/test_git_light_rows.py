@@ -500,14 +500,17 @@ class ADirtyDuplicateBlocksWhereItIsFiled(SceneCase):
         self.assertIn("could not be read", outcome["note"])
         self.assertEqual(self.scene.snapshot(), before)
 
-    def test_a_missing_root_fails_on_its_own_reason_and_owes_no_row(self) -> None:
+    def test_a_missing_root_is_a_note_and_never_fails_the_light(self) -> None:
+        # Found on a clean Mac with no ~/Documents/GitHub, when that folder was a default root:
+        # the square failed for a folder that held nothing to judge.
         os.unlink(self.local)
-        self.scene.config["git"]["roots"].append(os.path.join(self.root, "nowhere"))
+        missing = os.path.join(self.root, "nowhere")
+        self.scene.config["git"]["roots"].append(missing)
         light = self.run_light()
-        self.assertEqual(
-            [(entry["reason"], entry["category"]) for entry in light["failures"]],
-            [("git_root_missing", "")],
-        )
+        self.assertTrue(light["passed"], light["summary"])
+        self.assertEqual(light.get("failures") or [], [])
+        self.assertIn("1 location not found: " + missing, light["summary"])
+        self.assertIn("{}: {}".format(missing, checks_git.MISSING_ROOT_DETAIL), light["details"])
         self.assert_documents_agree()
 
 

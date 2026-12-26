@@ -270,7 +270,7 @@ FALLBACK_DEFAULTS: Dict[str, Any] = {
     },
     "git": {
         # The Git light is opt-in: off, no run checks it, scheduled or by hand, and the app draws
-        # no square for it. A directory such as ~/Documents/GitHub existing turns nothing on.
+        # no square for it. A folder of repositories existing turns nothing on.
         # Decision *A setup state may take a shape other than a square*.
         "enabled": False,
         # The repos whose pre-commit hooks and Terraform providers are checked, by path, written
@@ -297,8 +297,11 @@ FALLBACK_DEFAULTS: Dict[str, Any] = {
         # that executes on every `autopkg run`, so they belong in the same check as everything
         # else. They are managed by `autopkg repo-update` rather than by hand, so expect them
         # to sit clean on their default branch; drift there means repo-update has not run.
+        # The only default: where anyone keeps their own repositories is theirs to say, and
+        # Settings → Setup's *Add Location…* adds it. A root that is not a folder is a note in
+        # the details, never a failure (decision *A setup state may take a shape other than a
+        # square*, amended 2026-12-26).
         "roots": [
-            "~/Documents/GitHub",
             "~/Library/AutoPkg/RecipeRepos",
         ],
         # Repos the git light does not inspect at all: parked on purpose, never failing it.

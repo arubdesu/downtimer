@@ -5,6 +5,8 @@ Every release of Downtimer that is published to its update feed is listed here, 
 ## [Unreleased]
 
 - `tools/release_feed.py --remove <build>` takes a published build out of the update feed without re-signing the others, and with `--pointer` writes `releases/latest.json` for the newest build left, so a bad nightly can be pulled. [docs/releasing.md](docs/releasing.md#pull-a-build-from-the-feed-and-r2) has the steps, including what happens on a Mac that already downloaded or installed the pulled build.
+- A Git location that is not a folder on this Mac no longer fails the Git square. The square passes when every repository that exists is fine, its summary ends with *1 location not found: <path>*, its details name the location, and Settings → Setup marks it *Not found on this Mac, so the Git light skips it*. `~/Documents/GitHub` is no longer a default location: the default is `~/Library/AutoPkg/RecipeRepos` alone, and you add your own repository folders with Settings → Setup → *Add Location…*. Before, a new Mac without `~/Documents/GitHub` failed the square on its first check with *1 configured root missing*.
+- `tools/clean_mac_vm.sh install <name>` starts a stopped VM and waits for SSH before it installs, as `new` does, in place of stopping with exit 25 and a `tart run` command to paste.
 
 ## [0.1.0+20261226.1050] - 2026-12-26
 

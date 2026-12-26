@@ -498,21 +498,29 @@ final class SetupModelTests: XCTestCase {
         setup.addRoot(path: "/Volumes/Work/src")
         XCTAssertEqual(defaults.values[SetupModel.rootsPreferenceKey] as? [String],
                        SetupModel.defaultRoots + ["/Volumes/Work/src"])
-        setup.removeRoot(at: 1)
-        XCTAssertEqual(setup.roots, [SetupModel.defaultRoots[0], "/Volumes/Work/src"])
+        setup.removeRoot(at: 0)
+        XCTAssertEqual(setup.roots, ["/Volumes/Work/src"])
         setup.resetRoots()
         XCTAssertNil(defaults.values[SetupModel.rootsPreferenceKey])
         XCTAssertEqual(setup.roots, SetupModel.defaultRoots)
     }
 
     func testARootThatIsNotAFolderOrIsAlreadyListedIsRefused() {
-        let setup = model(directories: [SetupModel.displayPath("~/Documents/GitHub")])
+        let setup = model(directories: [SetupModel.displayPath("~/Library/AutoPkg/RecipeRepos")])
         setup.addRoot(path: "/nowhere")
         XCTAssertNil(defaults.values[SetupModel.rootsPreferenceKey])
         XCTAssertTrue(setup.status.contains("not a folder"))
-        setup.addRoot(path: SetupModel.displayPath("~/Documents/GitHub"))
+        setup.addRoot(path: SetupModel.displayPath("~/Library/AutoPkg/RecipeRepos"))
         XCTAssertNil(defaults.values[SetupModel.rootsPreferenceKey])
         XCTAssertTrue(setup.status.contains("already in the list"))
+    }
+
+    func testARootThatIsNotAFolderStaysListedAndIsMarked() {
+        defaults.values[SetupModel.rootsPreferenceKey] = ["~/Documents/GitHub", "/Volumes/Work/src"]
+        let setup = model(directories: ["/Volumes/Work/src"])
+        XCTAssertEqual(setup.roots, ["~/Documents/GitHub", "/Volumes/Work/src"])
+        XCTAssertFalse(setup.rootExists("~/Documents/GitHub"))
+        XCTAssertTrue(setup.rootExists("/Volumes/Work/src"))
     }
 
     func testTheLastRootCannotBeRemoved() {

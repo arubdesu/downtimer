@@ -25,9 +25,10 @@ usage: tools/clean_mac_vm.sh base [IPSW] | new <name> | install <name> [zip URL]
              base, it skips the creation and repeats the setup.
   new        clone the newest base (or VM_BASE) to <name>, start it, wait for SSH, print the ssh
              command
-  install    download a build's zip in <name>, unpack it into /Applications, print Gatekeeper's
-             verdict and open it; the zip is the one releases/latest.json names unless a URL
-             is given, such as the first nightly's:
+  install    start <name> when it is not running and wait for SSH, download a build's zip in it,
+             unpack it into /Applications, print Gatekeeper's verdict and open it; the zip is
+             the one releases/latest.json names unless a URL is given, such as the first
+             nightly's:
              https://upd8s.downtimer.jp.net/Downtimer-0.1.0-20261224.0757.zip
   timeline   print the updater's log lines, update.log, bootstrap.log, the update folder and
              the installed build from <name>, and how long the last restart to an update took
@@ -568,11 +569,11 @@ shut_down() {
     fatal "${EXIT_NOT_STOPPED}" "${name} was not stopped after ${VM_WAIT_TRIES} looks; tart stop ${name} stops it"
 }
 
-# --- install and timeline, which need a running VM. ---
+# --- install, which starts its VM, and timeline, which needs it running. ---
 
 require_running() {
     [ "$(vm_state "$1")" = running ] \
-        || fatal "${EXIT_NOT_RUNNING}" "$1 is not running; tart run $1 & starts it"
+        || fatal "${EXIT_NOT_RUNNING}" "$1 is not running; tart run --no-audio $1 & starts it"
 }
 
 open_app() {
@@ -682,11 +683,14 @@ new_vm() {
     echo "${command% }"
 }
 
+# A stopped VM is started as new starts its clone, without provisioning, and is never deleted
+# when it does not start, since this run did not clone it.
 install_build() {
     local verdict
     require_vm "${VM_NAME}"
-    require_running "${VM_NAME}"
+    [ "$(vm_state "${VM_NAME}")" = running ] || start_vm "${VM_NAME}"
     wait_for_ip "${VM_NAME}"
+    wait_for_port
     ssh_options "${VM_NAME}"
     ensure_login
     if [ -z "${ZIP_URL}" ]; then

@@ -209,7 +209,7 @@ enum SettingsCatalog {
         SettingEntry(
             key: "GitRoots", light: .git, group: "Where it looks",
             path: ["git", "roots"], kind: .list,
-            defaultValue: .list(["~/Documents/GitHub", "~/Library/AutoPkg/RecipeRepos"]),
+            defaultValue: .list(["~/Library/AutoPkg/RecipeRepos"]),
             presentation: .elsewhere(setup), check: .elsewhere,
             title: "Where repositories live"
         ),

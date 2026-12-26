@@ -372,7 +372,6 @@ REASONS: Dict[str, Optional[Title]] = {
     "provenance_unavailable": fixed("provenance unavailable, so counts below are overstated"),
     # checks_git
     "repos_need_attention": None,
-    "git_root_missing": None,
     # dependencies
     "dependency_missing": None,
     "dependency_unusable": None,

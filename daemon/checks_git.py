@@ -333,6 +333,8 @@ ENTRY_ROOT = "root"
 ENTRY_NON_GIT = "non_git"
 ENTRY_IGNORED = "ignored"
 ENTRY_REPO = "repo"
+# A configured root that is not a folder on this Mac: walked past, said, and never a failure.
+MISSING_ROOT_DETAIL = "not found, so not walked (Settings → Setup edits the list)"
 
 
 class PatchMatches(TypedDict):
@@ -1364,8 +1366,9 @@ def check_git_in_session(
     offenders: List[str] = []
     # Recorded with their problems, filed under the non-blocking duplicate row, and not counted.
     uncounted_duplicates: List[str] = []
-    # Apart from the repo offenders: no row is ever filed for a root, so counting one among them
-    # failed the light for a category that could have no row for it.
+    # Said in the details and the passing summary, never a failure: a folder that is not there
+    # holds no repository to judge, and a clean Mac without the folder is not at fault. Decision
+    # *A setup state may take a shape other than a square*, amended 2026-12-26.
     missing_roots: List[str] = []
     records: List[Dict[str, Any]] = []
     inspected = len(repo_entries)
@@ -1374,7 +1377,7 @@ def check_git_in_session(
     parked_records: List[Dict[str, Any]] = []
     for entry in plan:
         if entry["kind"] == ENTRY_MISSING_ROOT:
-            details.append("{}: root missing".format(entry["name"]))
+            details.append("{}: {}".format(entry["name"], MISSING_ROOT_DETAIL))
             missing_roots.append(entry["name"])
         elif entry["kind"] == ENTRY_ROOT:
             details.append("--- {} ---".format(entry["path"]))
@@ -1485,32 +1488,17 @@ def check_git_in_session(
     details.extend(hook_details)
     pin_fragment = ", ".join(fragment for fragment in (pin_fragment, hook_fragment) if fragment)
     label = LIGHT_LABEL_WITH_PINS if pins_enabled else LIGHT_LABEL
-    if offenders or missing_roots:
-        failures: List[dtcommon.LightFailure] = []
-        if offenders:
-            # Not "off default/HEAD" any more: since decision 11 that phrase describes a state
-            # this count deliberately excludes, and naming the classes says what to go and do.
-            failures.append(
-                dtcommon.failure(
-                    "repos_need_attention",
-                    "{} of {} repos need attention".format(len(offenders), inspected),
-                    category=REPO_CATEGORIES,
-                    count=len(offenders),
-                )
+    if offenders:
+        # Not "off default/HEAD" any more: since decision 11 that phrase describes a state
+        # this count deliberately excludes, and naming the classes says what to go and do.
+        failures: List[dtcommon.LightFailure] = [
+            dtcommon.failure(
+                "repos_need_attention",
+                "{} of {} repos need attention".format(len(offenders), inspected),
+                category=REPO_CATEGORIES,
+                count=len(offenders),
             )
-        if missing_roots:
-            # No category: GitRoots or a mkdir closes it, and no row does, which is exactly what
-            # the menu says beside a reason that names none.
-            failures.append(
-                dtcommon.failure(
-                    "git_root_missing",
-                    "{} missing: {}".format(
-                        dtcommon.counted(len(missing_roots), "configured root"),
-                        ", ".join(missing_roots),
-                    ),
-                    count=len(missing_roots),
-                )
-            )
+        ]
         return dtcommon.make_light(
             LIGHT_KEY, label, False, dtcommon.failure_summary(failures), details, failures
         )
@@ -1525,7 +1513,18 @@ def check_git_in_session(
         summary += ", {} with upstream skipped".format(declined)
     if pin_fragment:
         summary += ", " + pin_fragment
+    if missing_roots:
+        # Last, after what was judged: a folder that is not there is a note about the list in
+        # Settings → Setup, not about any repository.
+        summary += ", " + missing_roots_fragment(missing_roots)
     return dtcommon.make_light(LIGHT_KEY, label, True, summary, details)
+
+
+def missing_roots_fragment(missing_roots: List[str]) -> str:
+    """The passing summary's note for the configured roots that are not folders on this Mac."""
+    return "{} not found: {}".format(
+        dtcommon.counted(len(missing_roots), "location"), ", ".join(missing_roots)
+    )
 
 
 def parked_matcher(ignore_repos: Any) -> Callable[[str], bool]:
