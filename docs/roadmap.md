@@ -12,15 +12,15 @@ Status as of 2026-12-25:
 | --- | --- |
 | The three lights, the Resolutions window, Settings, re-check | built. 2879 Python tests under managed_python3 and 858 Swift tests pass, with ruff, ty, `mypy --strict`, the docs audit and the latest redirect's `node --test` |
 | Open items in `design-blockage-and-todos.md` | 62 numbered items. Each one's **Status** line says whether it is open, built with edges left, or waiting on a condition |
-| Signing, notarizing and publishing | `tools/release.sh` has run for real. It published 0.1.0, build `20261224.0757`, on 2026-12-24: a notarized and stapled app, its zip and its disk image, with the nightly feed at `https://upd8s.downtimer.jp.net/index.xml` naming it, and `Downtimer.dmg` linked from the splash page. Gatekeeper and `stapler validate` accept the published disk image. Later releases go under `releases/<version>/<build>/` with the pointer `releases/latest.json`. No signed build has been installed on a Mac that never had a development build, which is blocker 1 |
+| Signing, notarizing and publishing | `tools/release.sh` has run for real. It published 0.1.0, build `20261224.0757`, on 2026-12-24: a notarized and stapled app, its zip and its disk image, with the nightly feed at `https://upd8s.downtimer.jp.net/index.xml` naming it, and `Downtimer.dmg` linked from the splash page. Gatekeeper and `stapler validate` accept the published disk image. Later releases go under `releases/<version>/<build>/` with the pointer `releases/latest.json`. On 2026-12-26 Gatekeeper accepted the notarized `20261224.0757` in a clean VM, and its update to `20261226.0149` staged, restarted and was rolled back, as blocker 1 records. The update from `20261226.0149` and a forced rollback have not run yet, which is blocker 1 |
 | De-identification | done: the tree was scrubbed on 2026-12-24, and the repository was recreated with one commit and made public, so no earlier history exists on GitHub |
 | License | MIT, in `LICENSE`, and copied into the bundle by `build.sh`, with Thrift's Apache-2.0 LICENSE and NOTICE from `third-party/thrift/` in `Contents/Resources/third-party/thrift/` |
-| Security, privacy and changes | [SECURITY.md](../SECURITY.md) has private reporting through GitHub and the supported version (the newest nightly), and `site/.well-known/security.txt` names it, which the site serves only from its next deploy: today that URL answers with the home page. [getting-started.md](getting-started.md)'s *What Downtimer reads, stores and sends* names the hosts it asks and what stays on the Mac, and the splash page summarizes it. [CHANGELOG.md](../CHANGELOG.md) lists each release. Private vulnerability reporting is off in the repository's settings, which is blocker 2 |
+| Security, privacy and changes | [SECURITY.md](../SECURITY.md) has private reporting through GitHub and the supported version (the newest nightly), and `site/.well-known/security.txt` names it, which the site serves only from its next deploy: today that URL answers with the home page. [getting-started.md](getting-started.md)'s *What Downtimer reads, stores and sends* names the hosts it asks and what stays on the Mac, and the splash page summarizes it. [CHANGELOG.md](../CHANGELOG.md) lists each release. Private vulnerability reporting is on in the repository's settings (`{"enabled":true}` on 2026-12-26) |
 | Setup for someone new | [getting-started.md](getting-started.md) covers one person on one personal Mac: the five tools, the disk image, the prompts, the first run, updates and privacy. `docs/deployment.md` covers a managed deployment |
 
 ## Before release
 
-Two blockers are left. Left undone, the first leaves a new user with an install path, an update and a rollback that nobody has watched work on a Mac like theirs, and the second leaves the security contact the site publishes pointing at a form that does not exist.
+One blocker is left. Left undone, it leaves a new user with an install path, an update and a rollback that nobody has watched work on a Mac like theirs.
 
 ### 1. Install a signed release on a clean Mac, and force a rollback against a test feed
 
@@ -31,6 +31,17 @@ Install the published `Downtimer.dmg` on clean macOS VMs that never had a develo
 - agent registration on a first install
 - an update and *Restart to Update*
 - a forced rollback
+
+**The clean-Mac VMs.** [`tools/clean_mac_vm.sh`](../tools/clean_mac_vm.sh) sets them up with Tart, as the README's [*Clean-Mac test VMs*](../README.md#clean-mac-test-vms) describes: `prepare` makes a prepped base once from a pristine clone of `ghcr.io/cirruslabs/macos-golden-gate-vanilla:latest` (macOS 27.3), `new <name>` clones it for each test, `install <name> [zip URL]` installs a build, and `timeline <name>` prints the updater's log lines, its files and the restart time. The one step it cannot do is the Gatekeeper click in the VM's window. A macOS 13 VM is not covered yet.
+
+**What the first clean-Mac run found, 2026-12-26.** In a VM made from the vanilla image, which has no MacAdmins Python and no developer tools:
+
+- Gatekeeper rejected the notarized `0.1.0 (20261224.0757)` until *Allow applications from: App Store & Known Developers* was chosen, and then accepted it as `source=Notarized Developer ID`. The image ships with assessments off, and from macOS 15 that choice cannot be made from the command line. The app was downloaded with `curl`, which sets no quarantine attribute, so a Safari download is still the first-download test.
+- The update to `20261226.0149` staged in `/Applications/.Downtimer-update.noindex/` and *Restart to Update* appeared in the Resolutions window's title bar. After the click, the old copy logged `installed; restarting` and the new copy's first line came 0.87 seconds later.
+- About 71 seconds after the restart, the watcher rolled the update back (`rolledBack("build 20261226.0149's probes did not finish within 60s")`), `refused.json` listed `20261226.0149`, and the installed build was `20261224.0757` again. The previous build judges an update with its own watcher, by decision *A failed update is rolled back by the previous version's own executable*, and `20261224.0757` predates the no-interpreter handling: on a Mac without MacAdmins Python its probes never answer within its 60-second deadline, and its watcher counts that as a failed health check. From `20261226.0149` on, a copy with no interpreter reports itself unprobed, and the watcher judges that healthy.
+- So a `20261224.0757` install on a Mac without MacAdmins Python rolls back every update and refuses it, and the fix is to install a newer build by hand. Rollback itself worked, but against the wrong verdict.
+
+The test that still counts is an install of `20261226.0149` and its update to the next build, judged by the fixed watcher, then the forced rollback below.
 
 **The update and the rollback use a test feed, never the public one.** A broken build in `https://upd8s.downtimer.jp.net/index.xml` would be staged by every installed copy, and a copy with `UpdateAutoRestart` on would take the rollback path nobody has proven. So the public feed, the `releases/` archives and `Downtimer.dmg` stay untouched, and on each VM only:
 
@@ -66,11 +77,9 @@ cp "$WORK/healthy/index.xml" "$WORK/broken/index.xml"
 
 Record the results in decisions *An update swaps beside the app under all three run locks, and keeps one previous version* and *A failed update is rolled back by the previous version's own executable*, which list what is not yet measured, App Management's answer to the rename among them. Until the rollback passes, the site and the guide say the rollback is designed but not yet tested on a clean Mac.
 
-### 2. Turn on private vulnerability reporting, before the site is deployed again
-
-`SECURITY.md` and `site/.well-known/security.txt` name GitHub's private vulnerability reporting form as the contact, and on 2026-12-25 the repository had it off, so the form does not exist. The owner turns it on under *Settings > Code security > Private vulnerability reporting* on `arubdesu/downtimer`, then checks that *Security > Report a vulnerability* is there, before the next deploy publishes `security.txt`. Until then `SECURITY.md` tells a reporter to ask for a private contact in an issue that names nothing. An email `Contact` line beside the form is the operator's choice, and none is given yet.
-
 ### What is no longer a blocker
+
+**Private vulnerability reporting.** `SECURITY.md` and `site/.well-known/security.txt` name GitHub's private vulnerability reporting form as the contact. The repository had it off on 2026-12-25, and on 2026-12-26 `gh api repos/arubdesu/downtimer/private-vulnerability-reporting` answered `{"enabled":true}`, so *Security > Report a vulnerability* exists. An email `Contact` line beside the form is the operator's choice, and none is given yet.
 
 **A setup path for someone who is not a Mac admin.** The lights need five tools, and a personal Mac usually has one of them. A missing tool no longer fails its light on a fresh install: by decision *A missing tool degrades a light on a fresh install and fails it on an existing one*, the Apple light and the third-party light run everything that does not need the missing tool, pass *as far as checked*, and name what they did not check. A Mac that already ran Downtimer fails the light under `dependencies` instead, because there the missing tool is a regression.
 

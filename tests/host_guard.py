@@ -74,7 +74,8 @@ SPAWNABLE: Dict[str, str] = {
     XCRUN: "git_binary asks it once which git the /usr/bin/git shim would run",
     "/bin/sh": "quoting tests round-trip a handed-over command through the shell that runs it",
     "/bin/bash": "test_release_script runs tools/release.sh and build.sh's early refusal against "
-    "fixtures, with every program they would reach answered by a fake on PATH",
+    "fixtures, and test_clean_mac_vm runs tools/clean_mac_vm.sh with no VM, with every program "
+    "they would reach answered by a fake on PATH",
     "/bin/zsh": "test_release_script pastes a release's recovery file into an interactive zsh, the "
     "operator's shell, with every program it reaches a fake",
     "/usr/bin/csreq": "the docs audit compiles the PPPC profile's code requirements",

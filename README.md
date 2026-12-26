@@ -247,6 +247,7 @@ tools/text_catalog.py         the daemon's text keys and English, as entries in 
 
 tools/release_feed.py         signs a release archive into the update feed, from a key file
 tools/release.sh              the operator's release: build, notarize, zip, dmg, index.xml, upload, tag, GitHub release
+tools/clean_mac_vm.sh         the maintainer's clean-Mac test VMs on Tart: prepare, new, install, timeline
 tools/site_pages.py           renders docs/getting-started.md into site/ for the splash page
 site/                     the splash page at downtimer.jp.net: index.html, style.css, icon.png, _headers,
                           .well-known/security.txt
@@ -3467,6 +3468,77 @@ defaults write com.github.arubdesu.downtimer UpdateFeedURL http://127.0.0.1:8765
 ```
 
 A copy built without `UPDATE_PUBLIC_KEY`, or signed ad hoc, logs why it staged nothing, which is the expected answer on a development build. `defaults delete com.github.arubdesu.downtimer UpdateFeedURL` returns it to the feed the build sealed, which a development build leaves empty, so the updater is off again. `defaults write com.github.arubdesu.downtimer UpdatesDisabled -bool true` turns it off whatever the build sealed.
+
+### Clean-Mac test VMs
+
+`tools/clean_mac_vm.sh` makes and reads the macOS VMs the maintainer installs a release on, the clean Mac that [docs/roadmap.md](docs/roadmap.md#1-install-a-signed-release-on-a-clean-mac-and-force-a-rollback-against-a-test-feed) blocker 1 needs. It runs by hand on the maintainer's Mac, never from a check, an agent or the suite, and needs [Tart](https://tart.run) (`/usr/local/bin/tart`), `jq` (`/usr/bin/jq`, macOS 15 and later), `ssh`, `ssh-keygen`, `nc` and `curl`. Decision *Clean-Mac tests run in Tart VMs cloned from a prepped vanilla image, reached over SSH* has the reasoning. The pristine VM is a local clone of `ghcr.io/cirruslabs/macos-golden-gate-vanilla:latest`, made once by hand and kept untouched:
+
+```bash
+tart clone ghcr.io/cirruslabs/macos-golden-gate-vanilla:latest golden-gate-clean
+```
+
+```bash
+tools/clean_mac_vm.sh prepare
+tools/clean_mac_vm.sh new downtimer-test-1
+tools/clean_mac_vm.sh install downtimer-test-1
+tools/clean_mac_vm.sh install downtimer-test-1 https://upd8s.downtimer.jp.net/Downtimer-0.1.0-20261224.0757.zip
+tools/clean_mac_vm.sh timeline downtimer-test-1
+```
+
+Settings, from the environment: `VM_BASE` (the pristine VM, default `golden-gate-clean`), `VM_PREPPED` (the prepped base, default `golden-gate-prepped`), `VM_USER` and `VM_PASSWORD` (the image's login, default `admin` and `admin`), `VM_DNS` (the VM's DNS servers, space-separated, default this Mac's own), `VM_STATE_DIR` (default `$TMPDIR/downtimer-clean-mac-vm`), `UPDATE_HOST` (default `upd8s.downtimer.jp.net`), `VM_LOG_HOURS` (default 6), and `VM_WAIT_TRIES` and `VM_POLL_SECONDS` (default 90 looks, 2 seconds apart, for each wait).
+
+**SSH, its own key, and what it writes on the Mac.** The vanilla image has no Tart Guest Agent, so `tart exec` does not work, and every command in a VM runs over SSH as `admin`. The script has a key pair of its own for test VMs, `<VM_STATE_DIR>/vm_ed25519`, made with `ssh-keygen -t ed25519 -N "" -C downtimer-clean-mac-vm` on first use and again whenever either half is missing, such as after `$TMPDIR` was cleared. It never offers the maintainer's keys and never asks an SSH agent: an agent such as Secretive asks for approval on every signature and can refuse (*agent refused operation*), and a VM prepped with the maintainer's key fails once that key changes. Every ssh call has `-o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=<VM_STATE_DIR>/<vm>.known_hosts -o IdentitiesOnly=yes -o IdentityAgent=none -i <VM_STATE_DIR>/vm_ed25519`, and every call but the key's installation adds `-o BatchMode=yes` and reads its input from `/dev/null`, so none can eat the answer to the Return prompt. Each VM has its own known_hosts file, removed when a VM of that name is cloned, because Tart hands a new clone an address an earlier clone had, with another host key. Nothing under `~/.ssh` is read or written. Each run makes a scratch folder `<VM_STATE_DIR>/run.XXXXXX` for ssh's error output and the askpass script, and removes it on exit. `tart run`'s output goes to `<VM_STATE_DIR>/<vm>.tart-run.log`.
+
+**A refused key is installed with the password.** Every subcommand that reaches a VM logs in with the key first (`ssh … true`). When that fails, as on a clone of a base prepped with a key pair that no longer exists, the key is installed with the password, and the key is tried once more. The installation is `ssh` with `SSH_ASKPASS` set to a scratch script that prints `VM_PASSWORD`, `SSH_ASKPASS_REQUIRE=force`, `PubkeyAuthentication=no` and `NumberOfPasswordPrompts=1`, running `umask 077 && mkdir -p .ssh && touch .ssh/authorized_keys`, then appending the public key, read from its input, only when `grep -qxF` finds no such line (exit 10). OpenSSH's own askpass hook is used because `sshpass` is not on a stock Mac. A key refused after that stops with exit 11. So `authorized_keys` keeps one line per key pair the script ever made, and a cleared `$TMPDIR` costs one password login per VM.
+
+**Reaching a VM needs Local Network permission.** macOS refuses the terminal app's connections to the VM's `192.168.64.x` address with *No route to host* until the app is allowed in *System Settings > Privacy & Security > Local Network*. The script cannot grant it, so every stop for an unreachable VM (exit 9, and ssh's own 255 in any later step) says to.
+
+The exact flow:
+
+1. **Arguments.** `prepare`, `new <name>`, `install <name> [zip URL]`, `timeline <name>` or `--help`. Anything else, a VM name that is not letters, digits, `.`, `_` and `-` starting with a letter or digit, or a zip URL that is not `https://`, ends in `.zip`, or has characters outside letters, digits and `./_%+=-`, prints the usage and exits 64. The name becomes a file name and the URL goes into a remote command, so neither may hold anything a shell reads specially.
+2. **Tools, the state folder and the key.** `tart`, `jq`, `ssh`, `ssh-keygen`, `nc` and `curl` must be on `PATH` (exit 1). `VM_STATE_DIR` is made with mode 700 and the run's scratch folder inside it (exit 2). The key pair is made when either half is missing (exit 3).
+3. **`prepare`:**
+   1. `tart list --format json`, read with `jq`, must name `VM_BASE` (exit 4) and must not name `VM_PREPPED` (exit 5). `tart clone <base> <prepped>` (exit 6), then the prepped VM's known_hosts file is removed.
+   2. `nohup tart run <prepped> &`, with its window, since step 7 is a click in it. The script looks at `tart list` until the VM is `running`, and stops with exit 7 when `tart run` ended without that or the looks ran out. Then `tart ip <prepped>` until it prints an address (exit 8), and `nc -z -G 3 <address> 22` until port 22 answers (exit 9).
+   3. The key login, with the password as the fallback when the key is refused, as above (exits 10 and 11).
+   4. **DNS.** The host's VM DNS relay at `192.168.64.1` does not answer on every Mac, and then the VM resolves nothing. The servers are `VM_DNS` when set, otherwise the `nameserver[N]` lines of `resolver #1` in this Mac's `scutil --dns`, read at each run and stored nowhere, without loopback (`127.*`, `::1`) and link-local (`%`) servers the VM cannot reach. None left stops with exit 12. The VM's first enabled service from `networksetup -listallnetworkservices` (the first line after the header that does not start with `*`, `Ethernet` in the vanilla image) gets them with `sudo -n networksetup -setdnsservers <service> <servers…>` (exit 12 for a failed listing, no enabled service, or a failed setting). `sudo` needs no password in this image.
+   5. `sudo -n spctl --global-enable` turns Gatekeeper's assessments on, which the image ships off (`spctl --assess` prints `override=security disabled`) (exit 13).
+   6. `curl -sSI https://<UPDATE_HOST>/index.xml` in the VM checks that DNS and the network work (exit 14).
+   7. **The one manual step.** The script prints it and waits: in the VM's window, *System Settings > Privacy & Security > Security > Allow applications from > App Store & Known Developers*, then the admin password. From macOS 15, `spctl` no longer changes the assessment rules from the command line, and without this choice Gatekeeper rejects a notarized Developer ID app (*rejecting due to lack of matching active rule*). Return alone goes on; anything typed first, or the end of input, stops with exit 15 and leaves the VM running.
+   8. **The check.** `curl -q -fsS --proto '=https' https://<UPDATE_HOST>/releases/latest.json` on this Mac, and its `zip` read with `jq`, must be a path under `/releases/` ending in `.zip` without `..` (exit 16). In the VM, `mktemp -d`, `curl -q -fsSLO <zip URL>` and `ditto -xk <zip> .` in that folder (exit 17), then `spctl --assess -vv <folder>/Downtimer.app`, printed, must say `accepted` and `source=Notarized Developer ID` (exit 18). The folder is removed either way. curl sets no quarantine attribute, so this tests the app's notarization, not a first download: a Safari download in the VM is that test.
+   9. `sudo -n shutdown -h now`, whose ssh ends as the VM goes, then `tart list` until the VM is `stopped` (exit 19).
+4. **`new <name>`.** `tart list` must name `VM_PREPPED` (exit 4) and not `<name>` (exit 5). Then it is cloned (exit 6), started (exit 7), given an address (exit 8) and port 22 (exit 9) as in `prepare`, and the key login must work, with the password as the fallback when the key is refused (exits 10 and 11). It prints the `ssh` command with the options above, `-i`, `IdentitiesOnly` and `IdentityAgent=none` included, each argument quoted, and leaves the VM running.
+5. **`install <name> [zip URL]`.** `<name>` must exist (exit 4) and be `running` (exit 20), with an address (exit 8) and a working key login, with the password as the fallback when the key is refused (exits 10 and 11). The zip is the URL given, otherwise the one `releases/latest.json` names (exit 16). In the VM, `curl -q -fsSLO <zip URL>` into a new temporary folder and `ditto -xk <zip> /Applications` (exit 17), then `spctl --assess -vv /Applications/Downtimer.app`, printed and not judged, since a test may install a build Gatekeeper refuses, then `open /Applications/Downtimer.app` (exit 21).
+6. **`timeline <name>`.** `<name>` must exist (exit 4) and be `running` (exit 20), with an address (exit 8) and a working key login, with the password as the fallback when the key is refused (exits 10 and 11). `sudo -n log show --last <VM_LOG_HOURS>h --style compact --predicate 'process == "Downtimer"'` in the VM (exit 22; without `sudo` it printed nothing over ssh), filtered on this Mac to the lines containing `Downtimer: update:` or `Downtimer: hand-off:`, is printed. Then, in one ssh call whose failures are printed and do not stop it: `~/Library/Logs/Downtimer/update.log`, the last 20 lines of `bootstrap.log`, `ls -la` of `/Applications/.Downtimer-update.noindex` and its `staged/` and `previous/`, each `*.json` in it, and the installed `CFBundleVersion`. Last, `restart: <seconds>s (pid <old> -> pid <new>)`: from the last `installed; restarting` line to the next line from another process, the compact style's times compared as seconds of the day, or `restart: no restart to an update in these lines`.
+
+`tools/clean_mac_vm.sh` exits:
+
+| Code | Meaning |
+| --- | --- |
+| 1 | `tart`, `jq`, `ssh`, `ssh-keygen`, `nc` or `curl` is not on `PATH` |
+| 2 | `VM_STATE_DIR` or the run's scratch folder in it could not be made |
+| 3 | `ssh-keygen` could not make the script's key pair `<VM_STATE_DIR>/vm_ed25519` |
+| 4 | `tart list` has no VM of the name: `VM_BASE` for `prepare`, `VM_PREPPED` for `new`, `<name>` for `install` and `timeline` |
+| 5 | the VM to be made, `VM_PREPPED` or `<name>`, already exists |
+| 6 | `tart clone` failed |
+| 7 | `tart run` ended before the VM was `running`, or it was not `running` after the looks ran out |
+| 8 | `tart ip` gave no address |
+| 9 | port 22 did not answer; the message names Local Network permission |
+| 10 | the key was refused and could not be installed with the password |
+| 11 | ssh with the key failed after the password installed it |
+| 12 | no usable DNS server from `scutil --dns` and no `VM_DNS`, or the VM's network services could not be listed, none is enabled, or setting their DNS failed |
+| 13 | `sudo spctl --global-enable` failed in the VM |
+| 14 | the VM could not fetch the feed's headers, so its DNS or network does not work |
+| 15 | the manual Gatekeeper step was answered with anything but Return, or input ended |
+| 16 | `releases/latest.json` could not be fetched or names no zip under `/releases/` |
+| 17 | the VM could not download or unpack the zip |
+| 18 | Gatekeeper did not accept the newest build as Notarized Developer ID |
+| 19 | the prepped VM was not `stopped` after its shutdown |
+| 20 | `install` or `timeline`: the VM is not `running` |
+| 21 | `open /Applications/Downtimer.app` failed in the VM |
+| 22 | `sudo log show` failed in the VM |
+
+Every stop prints `FATAL (exit N): …`, and an ssh failure adds ssh's own error and exit status. 64 is a usage error, outside the ladder because nothing has been attempted. `tests/test_clean_mac_vm.py` runs the script with fakes on `PATH` for `tart`, `ssh`, `nc`, `curl` and `scutil`, which record their calls, and the real `jq` and `ssh-keygen`. `HOME` and `TMPDIR` are the fixture, and the fake `ssh` runs the key's installation in a folder standing for the VM's home and accepts the key while its `authorized_keys` lists it. It reaches every code above, checks that the DNS servers come from the fake `scutil` and that `VM_DNS` replaces them, that every ssh call names the VM's own known_hosts file, the script's key and `IdentityAgent=none`, that `~/.ssh` is never created, that the key pair is made when missing, that a refused key is installed with the password and tried again, without a second `authorized_keys` line for the same key, and that a key refused after that stops, that no ssh call reads the script's input, that the Return prompt stops on anything else, and the restart time `timeline` computes from the real run's log lines, and holds this table equal to the script's codes in the order they are first used.
 
 ## Development
 

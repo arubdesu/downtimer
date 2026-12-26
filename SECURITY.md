@@ -17,7 +17,7 @@ Report privately, through GitHub's private vulnerability reporting: on [github.c
 
 Do not open a public issue or pull request for a security problem. Include the build: the version and the *Built* and *Source fingerprint* lines from *About Downtimer*, or the menu's *Built … · <fingerprint>* line. Also include the macOS version, what you did, what happened, and what you expected.
 
-Private vulnerability reporting is a setting of the repository, which its owner turns on under *Settings > Code security > Private vulnerability reporting*. It is not on yet: turning it on is a release blocker in [docs/roadmap.md](docs/roadmap.md), done before the site is deployed again. While the *Report a vulnerability* button is missing, open a public issue that asks for a private contact and says nothing about the problem.
+Private vulnerability reporting is a setting of the repository, which its owner turns on under *Settings > Code security > Private vulnerability reporting*. It has been on since 2026-12-26. If the *Report a vulnerability* button is ever missing, open a public issue that asks for a private contact and says nothing about the problem.
 
 ## What to expect
 
