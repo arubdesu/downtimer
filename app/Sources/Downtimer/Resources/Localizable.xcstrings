@@ -597,7 +597,7 @@
     "How to do this, step by step" : {},
     "How to run git without the shim" : {},
     "In this report the rules mark nothing the table does not." : {},
-    "Install the Command Line Tools so AutoPkg can add recipe repos" : {},
+    "Install the Command Line Tools: their git lets AutoPkg add recipe repos and runs the Git light" : {},
     "Interpreter not found" : {},
     "Less" : {},
     "Look at the update feed now, rather than at the next daily look" : {},
@@ -627,7 +627,7 @@
       }
     },
     "Next: AutoPkg, to check apps against their recipes" : {},
-    "Next: Command Line Tools, so AutoPkg can add recipe repos" : {},
+    "Next: Command Line Tools, whose git AutoPkg's recipe repos and the Git light need" : {},
     "Next: MacAdmins Python, so checks run" : {},
     "Next: osquery, to read app usage and munki" : {},
     "Next: osquery, to read when %lld apps were last used" : {

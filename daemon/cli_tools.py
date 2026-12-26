@@ -215,6 +215,8 @@ OWNER_NOTES = {
     "toolbox_managed": "JetBrains Toolbox updates it",
     OWNER_MUNKI: "munki manages it; currency is munki's job",
     "in_house": "it is built in-house, so there is no upstream to compare",
+    "updates_itself": "Downtimer's own updater keeps it current",
+    "updates_off": "Downtimer's own updater is turned off",
 }
 
 

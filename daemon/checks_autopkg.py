@@ -204,6 +204,14 @@ STATE_IN_HOUSE = "in_house"
 # At a path JetBrains Toolbox records installing to. Toolbox updates it, and whether it has is
 # jetbrains_toolbox's comparison rather than a recipe's.
 STATE_TOOLBOX_MANAGED = "toolbox_managed"
+# Downtimer's own bundle, wherever it is installed: its own updater keeps it current, so no
+# recipe is owed for it.
+STATE_UPDATES_ITSELF = "updates_itself"
+# The same bundle with `UpdatesDisabled` true, from any layer: the person or the administrator
+# turned its updater off, so its updates are muted rather than owed to a recipe.
+STATE_UPDATES_OFF = "updates_off"
+DOWNTIMER_BUNDLE_ID = dtcommon.PREFERENCES_DOMAIN
+UPDATES_DISABLED_KEY = "UpdatesDisabled"
 # Somebody patches each of these, and it is never autopkg, so none of them fail the light.
 COVERED_ELSEWHERE_STATES = (
     STATE_MAC_APP_STORE,
@@ -211,6 +219,8 @@ COVERED_ELSEWHERE_STATES = (
     STATE_TOOLBOX_MANAGED,
     STATE_MUNKI_MANAGED,
     STATE_IN_HOUSE,
+    STATE_UPDATES_ITSELF,
+    STATE_UPDATES_OFF,
 )
 # Nobody patches these, because there is nothing in the bundle to patch: see
 # `executable_absence`. Out of scope for the reason an Apple platform binary is, and like those
@@ -2437,6 +2447,12 @@ def map_enforced_package_apps(
     return sorted(unmapped[real][0] for real in owners)
 
 
+def own_updates_disabled() -> bool:
+    """`UpdatesDisabled` true in Downtimer's own domain, from any layer, as the app reads it."""
+    values, _sources = dtcommon.effective_preferences((UPDATES_DISABLED_KEY,))
+    return values.get(UPDATES_DISABLED_KEY) is True
+
+
 def covering_state(
     provenance: app_provenance.ProvenanceIndex,
     managed: munki_managed.ManagedIndex,
@@ -2452,6 +2468,10 @@ def covering_state(
     membership is a fact about this Mac's manifest, and is checked after so that a store app
     someone also happens to list in munki still reads as a store app.
     """
+    # Downtimer itself, in /Applications or ~/Applications: its updater's job, never a recipe's,
+    # and muted when that updater is turned off.
+    if bundle["bundle_id"] == DOWNTIMER_BUNDLE_ID:
+        return STATE_UPDATES_OFF if own_updates_disabled() else STATE_UPDATES_ITSELF
     from_signature = app_provenance.classify(
         provenance, bundle["path"], bundle["bundle_id"], extra_store_ids
     )
@@ -3022,6 +3042,8 @@ def describe_map(
         (STATE_TOOLBOX_MANAGED, "installed by JetBrains Toolbox, which updates it"),
         (STATE_MUNKI_MANAGED, "delivered by munki, so somebody else's autopkg"),
         (STATE_IN_HOUSE, "in-house, so no upstream recipe can exist"),
+        (STATE_UPDATES_ITSELF, "Downtimer itself, which its own updater keeps current"),
+        (STATE_UPDATES_OFF, "Downtimer itself, with its updater turned off"),
         (STATE_NO_EXECUTABLE, "no executable of its own, so nothing to patch"),
         (STATE_BROWSER_WEB_APP, "browser web-app shims, which their browser keeps"),
         (STATE_SUITE_COMPONENT, "one part of a suite the org has recipes for"),

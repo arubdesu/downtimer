@@ -107,6 +107,14 @@ struct DependenciesView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .gridCellColumns(5)
                 }
+                if let reminder = model.recipeRepoReminder(for: tool) {
+                    GridRow {
+                        Text(reminder).font(Font(Typography.secondary))
+                            .foregroundColor(.secondary).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 28).gridCellColumns(5)
+                    }
+                }
                 if let advice = model.shimAdvice(for: tool) {
                     GridRow {
                         shimAdvice(advice).padding(.leading, 28).gridCellColumns(5)

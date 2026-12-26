@@ -15,6 +15,8 @@ private final class FixtureHost {
     var pythonOutput: String?
     /// The last run's counts; never the host's status.json.
     var wouldAdd: ToolProbe.WouldAdd = [:]
+    /// AutoPkg's preference domain; never the host's.
+    var autopkgPreferences: [String: Any] = [:]
     private(set) var ran: [[String]] = []
 
     var environment: ToolProbe.Environment {
@@ -34,7 +36,8 @@ private final class FixtureHost {
                 }
                 return self.pythonOutput.map { (0, $0) }
             },
-            wouldAdd: { self.wouldAdd }
+            wouldAdd: { self.wouldAdd },
+            autopkgPreference: { self.autopkgPreferences[$0] }
         )
     }
 
@@ -48,7 +51,21 @@ private final class FixtureHost {
         host.files = Set(ToolProbe.tools.map(\.defaultPath) + [ToolProbe.commandLineToolsGit])
         host.links["/usr/local/bin/managed_python3"] = app + "/Contents/MacOS/Python"
         host.plists[app + "/Contents/Info.plist"] = ["CFBundleShortVersionString": version]
+        host.addRecipeRepos(ToolProbe.setupRecipeRepos)
         return host
+    }
+
+    static let recipeReposFolder = "/Users/fixture/Library/AutoPkg/RecipeRepos/"
+
+    /// Each repo as `repo-add` records it: a `RECIPE_REPOS` key and a directory on disk.
+    func addRecipeRepos(_ names: [String]) {
+        var repos = autopkgPreferences["RECIPE_REPOS"] as? [String: Any] ?? [:]
+        for name in names {
+            let path = Self.recipeReposFolder + ToolProbe.recipeRepoPrefix + name
+            repos[path] = ["URL": "https://github.com/autopkg/\(name)"]
+            files.insert(path)
+        }
+        autopkgPreferences["RECIPE_REPOS"] = repos
     }
 }
 
@@ -100,6 +117,37 @@ final class ToolProbeTests: XCTestCase {
 
     /// git's default is the Command Line Tools' copy when that file exists, read by the file
     /// existing and never run; a configured `GitPath` still wins.
+    /// `RECIPE_REPOS` keys and `RECIPE_SEARCH_DIRS` entries as `resolutions.added_recipe_repos`
+    /// reads them: the prefix stripped and lower-cased, and only a directory that exists.
+    func testRecipeReposAreReadAsTheDaemonReadsThem() {
+        let host = FixtureHost.complete()
+        host.autopkgPreferences = [:]
+        host.files = host.files.filter { !$0.hasPrefix(FixtureHost.recipeReposFolder) }
+        XCTAssertEqual(
+            ToolProbe.probe(gitEnabled: false, environment: host.environment).missingRecipeRepos,
+            ["recipes", "smithjw-recipes"]
+        )
+        let folder = FixtureHost.recipeReposFolder
+        host.autopkgPreferences = [
+            "RECIPE_REPOS": [folder + "com.github.autopkg.recipes": [:]],
+            "RECIPE_SEARCH_DIRS": [
+                ".", folder + "com.github.autopkg.SmithJW-Recipes", "/elsewhere/Recipes",
+            ],
+        ]
+        host.files.formUnion([
+            folder + "com.github.autopkg.SmithJW-Recipes", "/elsewhere/Recipes",
+        ])
+        let gone = ToolProbe.probe(gitEnabled: false, environment: host.environment)
+        XCTAssertEqual(gone.missingRecipeRepos, ["recipes"], "named, but not on disk")
+        XCTAssertTrue(gone.recipeReposMissing)
+        XCTAssertTrue(gone.setupIncomplete)
+        XCTAssertFalse(gone.drawsTriangle(gitEnabled: false), "repos never raise the triangle")
+        host.files.insert(folder + "com.github.autopkg.recipes")
+        let added = ToolProbe.probe(gitEnabled: false, environment: host.environment)
+        XCTAssertEqual(added.missingRecipeRepos, [])
+        XCTAssertFalse(added.setupIncomplete)
+    }
+
     func testGitPrefersTheCommandLineToolsCopyWithoutRunningIt() {
         let host = FixtureHost.complete()
         let found = ToolProbe.probe(gitEnabled: true, environment: host.environment)
@@ -332,8 +380,8 @@ final class SetupIndicatorTests: XCTestCase {
         let rowTitle = row?.attributedTitle?.string ?? ""
         XCTAssertTrue(rowTitle.hasPrefix(StatusIndicatorImage.setupMarker), rowTitle)
         let titles = row?.submenu?.items.map { $0.attributedTitle?.string ?? $0.title } ?? []
-        XCTAssertTrue(titles.contains { $0.contains("autopkg") }, "\(titles)")
-        XCTAssertTrue(titles.contains { $0.contains("Add AutoPkg") }, "\(titles)")
+        XCTAssertTrue(titles.contains { $0.hasPrefix("2. AutoPkg") }, "\(titles)")
+        XCTAssertTrue(titles.contains("  Open AutoPkg's Releases Page"), "\(titles)")
         XCTAssertEqual(titles.last, "Open Setup…")
         XCTAssertTrue(row?.submenu?.items.last?.target === target)
     }
@@ -483,4 +531,74 @@ private final class ForcedPreferences: PreferenceStore {
     func set(_ value: Any?, forKey defaultName: String) { values[defaultName] = value }
     func removeObject(forKey defaultName: String) { values.removeValue(forKey: defaultName) }
     func objectIsForced(forKey key: String) -> Bool { true }
+}
+
+/// The VM case of 2026-12-26: a tool installed after the menu's last probe. The menu, its
+/// *Setup* submenu and the setup bar read a fresh probe on every open (`AppDelegate.applyProbe`
+/// from `menuNeedsUpdate`), so the next open drops the step, clears its confirmation and fills
+/// its segment, and MacAdmins Python arriving starts the first check once.
+@MainActor
+final class SetupFreshProbeTests: XCTestCase {
+    func testAToolInstalledAfterTheLastProbeLeavesTheMenuOnTheNextOpen() throws {
+        let host = FixtureHost.complete()
+        host.files.remove("/usr/local/bin/managed_python3")
+        let before = ToolProbe.probe(gitEnabled: false, environment: host.environment)
+        XCTAssertTrue(before.interpreterMissing)
+        let copied = SetupSteps.Action.copyCommand(SetupSteps.pythonCommand)
+        let stale = try XCTUnwrap(AppDelegate.setupMenuItem(
+            probe: before, target: nil, performed: copied
+        ))
+        let staleTitles = stale.submenu?.items.map { $0.attributedTitle?.string ?? $0.title } ?? []
+        XCTAssertTrue(staleTitles.contains("  Copied: paste it into Terminal"), "\(staleTitles)")
+        XCTAssertEqual(
+            SetupProgress.state(probe: before, gitEnabled: false, gitHasRun: false).caption,
+            "4 of 5 · Next: MacAdmins Python, so checks run"
+        )
+
+        host.files.insert("/usr/local/bin/managed_python3")
+        let after = ToolProbe.probe(gitEnabled: false, environment: host.environment)
+        XCTAssertNil(
+            AppDelegate.setupMenuItem(probe: after, target: nil, performed: copied),
+            "nothing is missing, so the Setup row leaves the menu"
+        )
+        let bar = SetupProgress.state(probe: after, gitEnabled: false, gitHasRun: false)
+        XCTAssertTrue(bar.isComplete, bar.caption)
+        XCTAssertNil(AppDelegate.setupBarMenuItem(bar))
+        XCTAssertNil(
+            SetupSteps.stillPending(copied, rows: SetupSteps.rows(probe: after)),
+            "a present step's Copied line is dropped"
+        )
+        XCTAssertEqual(
+            SetupSteps.stillPending(copied, rows: SetupSteps.rows(probe: before)), copied
+        )
+        XCTAssertTrue(AppDelegate.interpreterArrived(previous: before, current: after))
+        XCTAssertFalse(AppDelegate.interpreterArrived(previous: after, current: after))
+        XCTAssertFalse(
+            AppDelegate.interpreterArrived(previous: .unprobed, current: after),
+            "a launch with Python in place starts nothing"
+        )
+    }
+
+    func testTheMenuReprobesOnEveryOpen() throws {
+        // Read from the source: the fresh probe is the first thing the root menu does.
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/Downtimer/AppDelegate.swift"), encoding: .utf8)
+        let body = try XCTUnwrap(source.components(separatedBy: "func menuNeedsUpdate(").last)
+            .prefix(900)
+        XCTAssertTrue(body.contains("applyProbe(ToolProbe.probe(gitEnabled: gitLightEnabled))"))
+    }
+
+    func testTheNoStatusRowSaysTheFirstCheckIsRunning() {
+        XCTAssertEqual(AppDelegate.noStatusTitle(checking: false), "No status yet — run a check")
+        XCTAssertEqual(
+            AppDelegate.noStatusTitle(checking: true), "No status yet — the first check is running"
+        )
+        XCTAssertEqual(FootprintMenu.firstRecording(
+            interpreterMissing: false, checked: nil, schedule: nil, now: Date(), running: true
+        ), .running)
+        XCTAssertEqual(FootprintMenu.placeholder(.running), [
+            "No footprint yet: one is recorded when the check running now finishes",
+        ])
+    }
 }

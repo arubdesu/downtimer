@@ -8,46 +8,25 @@ Downtimer is a menu bar app that says whether this Mac is current. It draws up t
 
 ## Before you install: five tools, in order
 
-The checks use five tools that a personal Mac usually lacks. Install them in this order, because each step needs the ones before it: AutoPkg runs on its own bundled Python, so it works before anything else is there, and with the Command Line Tools' git it installs osquery and the macadmins extension with their signatures checked. Downtimer's checks run under MacAdmins Python. The app still opens with any of them missing: a missing tool shows as a triangle in the menu bar or a line in the *Setup* menu, never as a failure it cannot explain. Each missing step in the *Setup* menu and in *Settings > Setup* has a button that opens the step's download or copies its command. Downtimer never downloads or installs anything for you.
+The checks use five tools that a personal Mac usually lacks. Install them in this order. The Command Line Tools come first because their git is what AutoPkg uses to add recipe repositories, and their install comes from Apple's software update feed, which can be slow or fail and need another try. AutoPkg runs on its own bundled Python, and once it has git it installs osquery and the macadmins extension with their signatures checked. Downtimer's checks run under MacAdmins Python, which needs no earlier step: start its install while the Command Line Tools install, and the checks start sooner. AutoPkg's pkg installs without the Command Line Tools too, so you can install it while you wait. The app still opens with any of them missing: a missing tool shows as a triangle in the menu bar or a line in the *Setup* menu, never as a failure it cannot explain. Each missing step in the *Setup* menu and in *Settings > Setup* has a button that opens the step's download or copies its command. Downtimer never downloads or installs anything for you.
 
 | Order | Tool | What it unlocks |
 | --- | --- | --- |
-| 1 | AutoPkg | the third-party square's checks against AutoPkg recipes, and installing steps 4 and 5 |
-| 2 | git from the Command Line Tools | AutoPkg's recipe repositories, and the Git square if you turn it on |
-| 3 | MacAdmins Python 3.15 (`managed_python3`) | every check: it runs Downtimer's daemon |
+| 1 | git from the Command Line Tools | AutoPkg's recipe repositories, and the Git square if you turn it on |
+| 2 | AutoPkg | the third-party square's checks against AutoPkg recipes, and installing steps 4 and 5 |
+| 3 | MacAdmins Python 3.15 (`managed_python3`), which you can install while step 1 runs | every check: it runs Downtimer's daemon |
 | 4 | osquery (`osqueryi`), installed with AutoPkg | the Apple square, and when apps were last opened |
 | 5 | the macadmins osquery extension, installed with AutoPkg | the Apple square's comparison with the SOFA feed |
 
-### 1. AutoPkg
+### 1. git from the Command Line Tools
 
-AutoPkg's release pkg is unsigned, so it installs from Terminal after a check that the file is the one AutoPkg published.
-
-1. Download [autopkg-3.0.0.pkg](https://github.com/autopkg/autopkg/releases/download/v3.0.0/autopkg-3.0.0.pkg) from AutoPkg's [3.0.0 release](https://github.com/autopkg/autopkg/releases/tag/v3.0.0). *Download* on this step in Downtimer's *Setup* menu opens the same link. Your browser saves it to Downloads.
-2. Run this command in Terminal. *Copy Command* on the same step copies it. It looks for the pkg in `~/Downloads` and says so if it is not there: if your browser saves downloads to another folder, replace `~/Downloads` in the command with that folder. It compares the file with the SHA-256 GitHub publishes for it, and runs the installer only if the two match. `sudo` asks for your password.
-
-   ```bash
-   p=~/Downloads/autopkg-3.0.0.pkg; if [ ! -f "$p" ]; then echo "autopkg-3.0.0.pkg is not in ~/Downloads. If your browser saves downloads somewhere else, replace ~/Downloads in this command with that folder."; else echo "cd554cc4b807dec7fb0aee73fe9ab0cddf764e215fb6f10c1b7f7d263c52f8cf  $p" | shasum -a 256 -c && sudo installer -pkg "$p" -target /; fi
-   ```
-
-   `shasum` prints the pkg's path and `OK` before the install starts, and the install does not start if it prints `FAILED`.
-
-Confirm:
-
-```bash
-/usr/local/bin/autopkg version
-```
-
-It prints `3.0.0` or newer.
-
-### 2. git from the Command Line Tools
-
-Apple's Command Line Tools include the git Downtimer prefers and the git AutoPkg uses to add recipe repositories, which steps 4 and 5 need. Install them, with the command *Copy Command* on this step in the *Setup* menu copies:
+Apple's Command Line Tools include the git Downtimer prefers and the git AutoPkg uses to add recipe repositories, which steps 4 and 5 need. The install comes from Apple's software update feed. If it fails, run the command again. Install them, with the command *Copy Install Command* on this step in the *Setup* menu copies:
 
 ```bash
 xcode-select --install
 ```
 
-Choose *Install* in the dialog that opens. Confirm:
+It opens *Install Command Line Developer Tools*, which can open behind other windows: if nothing shows, look for it in the Dock. Choose *Install*. On a fast connection it finishes in about a minute. Confirm:
 
 ```bash
 /Library/Developer/CommandLineTools/usr/bin/git --version
@@ -55,15 +34,48 @@ Choose *Install* in the dialog that opens. Confirm:
 
 It prints `git version 2.` and Apple's build in parentheses.
 
-### 3. MacAdmins Python 3.15
+### 2. AutoPkg
 
-MacAdmins Python's pkg is signed by Mac Admins Open Source and notarized. Install it from Terminal: opening it in Finder makes Installer ask for Rosetta 2 on Apple silicon, because the pkg does not say which processors it supports ([macadmins/python#85](https://github.com/macadmins/python/issues/85)), and the Python it installs is universal and does not need Rosetta. `installer` in Terminal does not ask.
+AutoPkg's release pkg is unsigned, so it installs from Terminal: Gatekeeper stops an unsigned pkg opened from Finder, and `installer` in Terminal does not make that check. It installs without the Command Line Tools, so you can do this step while step 1 runs. The same command then adds the `recipes` and `smithjw-recipes` recipe repos, whose recipes check AutoPkg and MacAdmins Python. Adding them runs the Command Line Tools' git, so that part needs step 1 finished.
 
-1. Download [python_recommended_signed-3.15.1.80795.pkg](https://github.com/macadmins/python/releases/download/v3.15.1.80795/python_recommended_signed-3.15.1.80795.pkg) from the [3.15.1.80795 release](https://github.com/macadmins/python/releases/tag/v3.15.1.80795). *Download* on this step in the *Setup* menu opens the same link. Your browser saves it to Downloads.
-2. Run this command in Terminal. *Copy Command* on the same step copies it. It looks for the pkg in `~/Downloads` and says so if it is not there, as AutoPkg's does. It checks that the pkg is signed by *Developer ID Installer: Mac Admins Open Source (T4SK8ZXCXG)*, and runs the installer only if it is. `sudo` asks for your password.
+1. Open AutoPkg's [latest release](https://github.com/autopkg/autopkg/releases/latest) and download its `autopkg-….pkg`. *Open AutoPkg's Releases Page* on this step in Downtimer's *Setup* menu opens the same page. Your browser saves it to Downloads.
+2. Run this command in Terminal. *Copy Install Command* on the same step copies it. It installs the newest `autopkg-*.pkg` in `~/Downloads`, then adds the two recipe repos. If your browser saves downloads to another folder, replace `~/Downloads` with that folder. `sudo` asks for your password.
 
    ```bash
-   p=~/Downloads/python_recommended_signed-3.15.1.80795.pkg; if [ ! -f "$p" ]; then echo "python_recommended_signed-3.15.1.80795.pkg is not in ~/Downloads. If your browser saves downloads somewhere else, replace ~/Downloads in this command with that folder."; else pkgutil --check-signature "$p" | grep -qF "Developer ID Installer: Mac Admins Open Source (T4SK8ZXCXG)" || { echo "python_recommended_signed-3.15.1.80795.pkg is not signed by Mac Admins Open Source (T4SK8ZXCXG), so it is not installed."; false; } && sudo installer -pkg "$p" -target /; fi
+   sudo installer -pkg "$(ls -t ~/Downloads/autopkg-*.pkg | head -1)" -target / && autopkg repo-add recipes smithjw-recipes
+   ```
+
+   The command checks nothing about the file itself: it installs the pkg you downloaded, so download it from that page.
+
+3. If the Command Line Tools were not finished, AutoPkg installs and adding the repos fails. Once step 1 is done, run the repo part alone. *Copy Recipe Repos Command* on the AutoPkg step copies it, and the step stays in the *Setup* menu until both repos are added.
+
+   ```bash
+   autopkg repo-add recipes smithjw-recipes
+   ```
+
+Confirm:
+
+```bash
+/usr/local/bin/autopkg version
+```
+
+It prints `3.0.0` or newer. Then confirm the repos:
+
+```bash
+autopkg repo-list
+```
+
+It lists `com.github.autopkg.recipes` and `com.github.autopkg.smithjw-recipes`.
+
+### 3. MacAdmins Python 3.15
+
+This step needs no earlier one, so you can do it while step 1 runs: Downtimer's checks start once it is installed. MacAdmins Python's pkg is signed by Mac Admins Open Source and notarized. Install it from Terminal: opening it in Finder makes Installer ask for Rosetta 2 on Apple silicon, because the pkg does not say which processors it supports ([macadmins/python#85](https://github.com/macadmins/python/issues/85)), and the Python it installs is universal and does not need Rosetta. `installer` in Terminal does not ask.
+
+1. Open MacAdmins Python's [latest release](https://github.com/macadmins/python/releases/latest) and download its `python_recommended_signed-….pkg`. *Open MacAdmins Python's Releases Page* on this step in the *Setup* menu opens the same page.
+2. Run this command in Terminal. *Copy Install Command* on the same step copies it. It installs the newest `python_recommended_signed-*.pkg` in `~/Downloads`. `installer` refuses a pkg whose signature is invalid. `sudo` asks for your password.
+
+   ```bash
+   sudo installer -pkg "$(ls -t ~/Downloads/python_recommended_signed-*.pkg | head -1)" -target /
    ```
 
 It installs a framework in `/Library/ManagedFrameworks/Python/` and the link `/usr/local/bin/managed_python3`. Confirm:
@@ -78,7 +90,7 @@ It prints `Python 3.15.1` or newer.
 
 ### 4. osquery, installed with AutoPkg
 
-AutoPkg installs osquery with the `osquery.install` recipe from the keeleysam-recipes repository (`com.github.keeleysam.recipes.osquery.install`). Its download recipe checks the package's signature, *Developer ID Installer: OSQUERY A Series of LF Projects, LLC (3522FA9PXF)*, before anything is installed. This is the command *Copy Command* on this step in the *Setup* menu copies:
+AutoPkg installs osquery with the `osquery.install` recipe from the keeleysam-recipes repository (`com.github.keeleysam.recipes.osquery.install`). Its download recipe checks the package's signature, *Developer ID Installer: OSQUERY A Series of LF Projects, LLC (3522FA9PXF)*, before anything is installed. This is the command *Copy AutoPkg Install Command* on this step in the *Setup* menu copies:
 
 ```bash
 autopkg repo-add keeleysam-recipes && autopkg run osquery.install
@@ -94,7 +106,7 @@ It prints `osqueryi version 5.24.1` or newer.
 
 ### 5. The macadmins osquery extension, installed with AutoPkg
 
-AutoPkg installs the extension with the `macadmins-extension.install` recipe from the zentral-recipes repository (`com.github.zentralpro.install.macadmins-extension`). Its download recipe checks `macadmins_extension.ext` against a code signing requirement for the MacAdmins team, Team ID T4SK8ZXCXG, and the package it builds installs the extension to `/opt/osquery-extensions/macadmins_extension.ext`, owned by root, the place Downtimer looks. This is the command *Copy Command* on this step in the *Setup* menu copies:
+AutoPkg installs the extension with the `macadmins-extension.install` recipe from the zentral-recipes repository (`com.github.zentralpro.install.macadmins-extension`). Its download recipe checks `macadmins_extension.ext` against a code signing requirement for the MacAdmins team, Team ID T4SK8ZXCXG, and the package it builds installs the extension to `/opt/osquery-extensions/macadmins_extension.ext`, owned by root, the place Downtimer looks. This is the command *Copy AutoPkg Install Command* on this step in the *Setup* menu copies:
 
 ```bash
 autopkg repo-add zentral-recipes && autopkg run macadmins-extension.install
@@ -140,7 +152,7 @@ Each prompt shows the reason the app gives, so you can read what it reads before
 
 - **The squares.** Apple's on the left, third-party's on the right. The middle position is empty while the Git square is off, or a triangle while MacAdmins Python or AutoPkg is missing.
 - **The first verdict takes a while.** Registering the agents starts each check once, and a scheduled check first waits a random interval, up to 10 minutes for the Apple square and 30 for the third-party one, so many Macs do not ask the same servers at the same moment. *Run all checks* in the menu starts them at once.
-- **The *Setup* row.** While a tool is missing, a row marked △ names it, says where Downtimer looked, says what adding it unlocks, and has a row that opens its download or copies its command. AutoPkg's and MacAdmins Python's rows also say how their pkg installs. osquery and the extension say to add AutoPkg and the Command Line Tools first while either is missing. Under the *Setup* row, a bar of five segments follows the five tools above, in the same order. *Open Setup…* opens *Settings > Setup*, which lists every tool and, under *Advanced*, the switch that turns on the Git square.
+- **The *Setup* row.** While a tool is missing, a row marked △ lists each missing step by its number and name, with at most one short line, and rows that open its releases page or copy its install command. osquery and the extension say they need the Command Line Tools and AutoPkg first while either is missing. A step leaves the list once it is installed, the next time the menu opens. When MacAdmins Python arrives, Downtimer starts the first check by itself, and the menu says *No status yet — the first check is running* until it finishes. *Settings > Setup* shows where Downtimer looked, how each step installs, and each command in full. Under the *Setup* row, a bar of five segments follows the five tools above, in the same order. *Open Setup…* opens *Settings > Setup*, which lists every tool and, under *Advanced*, the switch that turns on the Git square.
 - **A failing square** has its reasons in the menu, and *Resolutions…* opens the window with the command for each.
 
 ## How updates arrive

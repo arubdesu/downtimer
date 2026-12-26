@@ -80,6 +80,8 @@ APP_STATES: Tuple[Tuple[str, bool, str], ...] = (
     ("munki_managed", False, "already managed by munki"),
     ("toolbox_managed", False, "installed by JetBrains Toolbox, which updates it"),
     ("in_house", False, "in-house signature, no upstream"),
+    ("updates_itself", False, "Downtimer itself, kept current by its own updater"),
+    ("updates_off", False, "Downtimer itself, with its updater turned off"),
     ("apple_bundled", False, "Apple-signed, ships with the OS"),
     ("no_executable", False, "no executable of its own, nothing to patch"),
     ("browser_web_app", False, "a browser's web-app shim, which the browser keeps"),

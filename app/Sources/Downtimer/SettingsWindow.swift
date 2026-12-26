@@ -149,8 +149,18 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSTabViewDelegate {
     /// Only the Repositories tab follows the daemon's writes: the Dependencies tab has fields
     /// somebody may be typing into, and it is rebuilt when it is asked for instead.
     func refreshIfVisible() {
-        guard window?.isVisible == true, selectedTab == .repositories else { return }
+        guard window?.isVisible == true else { return }
+        // A tool installed in Terminal since the tab appeared: the Setup tab probes again, as
+        // the status menu does on every open.
+        if selectedTab == .setup { setup.reload() }
+        guard selectedTab == .repositories else { return }
         repositories.reloadIfChanged()
+    }
+
+    /// Back from Terminal after an install: the Setup tab probes again when the window becomes
+    /// key, so its rows match the status menu's.
+    func windowDidBecomeKey(_ notification: Notification) {
+        if selectedTab == .setup { setup.reload() }
     }
 
     /// What should take the keyboard when the Repositories tab opens: the table, so arrow keys

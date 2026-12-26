@@ -181,6 +181,8 @@ enum FootprintMenu {
         case nextCheck(Date)
         /// Nothing says when: no check has finished, or the estimate has passed (the Mac slept).
         case afterFirstCheck
+        /// The light's check is running now, and it has no record yet.
+        case running
     }
 
     /// A light's LaunchAgent schedule, from the plist the bundle registers.
@@ -212,9 +214,11 @@ enum FootprintMenu {
     /// started, which was before it finished, and the run then waits up to `splay`: so it
     /// starts no later than the last finish plus both. Past that, nothing says when.
     static func firstRecording(
-        interpreterMissing: Bool, checked: Date?, schedule: Schedule?, now: Date
+        interpreterMissing: Bool, checked: Date?, schedule: Schedule?, now: Date,
+        running: Bool = false
     ) -> FirstRecording {
         if interpreterMissing { return .noInterpreter }
+        if running { return .running }
         guard let checked, let schedule else { return .afterFirstCheck }
         let latest = checked.addingTimeInterval(schedule.interval + schedule.splay)
         return latest > now ? .nextCheck(latest) : .afterFirstCheck
@@ -231,6 +235,8 @@ enum FootprintMenu {
         case .nextCheck(let date):
             return [localized("No footprint yet: one is recorded when the next check finishes"),
                     localized("That check starts by about \(time(date))")]
+        case .running:
+            return [localized("No footprint yet: one is recorded when the check running now finishes")]
         case .afterFirstCheck:
             return [localized("No footprint yet: one is recorded when this light's first check finishes"),
                     localized("\(AppDelegate.runAllChecksMenuLabel) records one now")]

@@ -9,7 +9,7 @@ import XCTest
 final class SetupProgressTests: XCTestCase {
     /// The bar's milestones in order, the Command Line Tools as nil because no tool name fills it.
     private let barTools: [String?] = [
-        "autopkg", nil, "managed_python3", "osqueryi", "macadmins_extension",
+        nil, "autopkg", "managed_python3", "osqueryi", "macadmins_extension",
     ]
     private var probedTools: [String] { barTools.compactMap { $0 } }
 
@@ -40,14 +40,14 @@ final class SetupProgressTests: XCTestCase {
     /// Every combination of the five milestones: each segment follows its own tool, the count is
     /// the filled ones, the caption names the first one missing, and only all five complete it.
     func testEveryMilestoneCombination() {
-        let nextWords = ["AutoPkg", "Command Line Tools", "MacAdmins Python", "osquery",
+        let nextWords = ["Command Line Tools", "AutoPkg", "MacAdmins Python", "osquery",
                          "the macadmins extension"]
         for mask in 0..<32 {
             let filled = (0..<5).map { mask & (1 << $0) != 0 }
             // compactMap: the names of the probed tools this combination has.
             let present = Set(barTools.enumerated().compactMap { filled[$0.offset] ? $0.element : nil })
             let state = SetupProgress.state(
-                probe: probe(present: present, commandLineTools: filled[1]),
+                probe: probe(present: present, commandLineTools: filled[0]),
                 gitEnabled: false, gitHasRun: false
             )
             XCTAssertEqual(state.segments, filled.map { $0 ? .filled : .empty }, "mask \(mask)")
@@ -74,10 +74,16 @@ final class SetupProgressTests: XCTestCase {
         )
         XCTAssertEqual(counted.caption, "4 of 5 · Next: AutoPkg, to check 12 more apps")
         let unknown = SetupProgress.state(
+            probe: probe(present: three, commandLineTools: true, wouldAdd: ["autopkg": [:]]),
+            gitEnabled: false, gitHasRun: false
+        )
+        XCTAssertEqual(unknown.caption, "4 of 5 · Next: AutoPkg, to check apps against their recipes")
+        let tools = SetupProgress.state(
             probe: probe(present: three, commandLineTools: false, wouldAdd: ["autopkg": [:]]),
             gitEnabled: false, gitHasRun: false
         )
-        XCTAssertEqual(unknown.caption, "3 of 5 · Next: AutoPkg, to check apps against their recipes")
+        XCTAssertEqual(tools.caption, "3 of 5 · Next: Command Line Tools, whose git AutoPkg's "
+            + "recipe repos and the Git light need", "the Command Line Tools come first")
         let osquery = SetupProgress.state(
             probe: probe(present: ["managed_python3", "autopkg"], commandLineTools: true,
                          wouldAdd: ["osqueryi": ["apps": 52]]),
@@ -91,7 +97,7 @@ final class SetupProgressTests: XCTestCase {
             probe: probe(present: Set(probedTools), commandLineTools: nil),
             gitEnabled: false, gitHasRun: false
         )
-        XCTAssertEqual(state.segments[1], .unmeasured, "the Command Line Tools are second")
+        XCTAssertEqual(state.segments[0], .unmeasured, "the Command Line Tools are first")
         XCTAssertEqual(state.caption, "4 of 5 · the rest not checked yet")
         XCTAssertFalse(state.isComplete)
     }
@@ -176,7 +182,7 @@ final class SetupProgressTests: XCTestCase {
         let row = try XCTUnwrap(AppDelegate.setupMenuItem(probe: toolsOnly, target: nil))
         XCTAssertTrue(row.attributedTitle?.string.contains("1 tool to add") ?? false)
         let titles = row.submenu?.items.map { $0.attributedTitle?.string ?? $0.title } ?? []
-        XCTAssertEqual(titles.filter { $0.contains("Command Line Tools") }.count, 2, "\(titles)")
+        XCTAssertEqual(titles.filter { $0.contains("Command Line Tools") }.count, 1, "\(titles)")
         XCTAssertNil(AppDelegate.setupMenuItem(
             probe: probe(present: Set(probedTools), commandLineTools: true), target: nil
         ))

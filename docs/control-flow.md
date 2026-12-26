@@ -676,10 +676,10 @@ flowchart LR
 
 | Module | Lines | Log calls | Stage timers |
 | --- | --- | --- | --- |
-| `resolutions.py` | 6847 | 11 | **0** |
+| `resolutions.py` | 6858 | 11 | **0** |
 | `checks_git.py` | 5507 | 9 | 6 |
-| `checks_autopkg.py` | 3857 | 11 | 27 |
-| `cli_tools.py` | 3114 | 18 | **0** |
+| `checks_autopkg.py` | 3879 | 11 | 27 |
+| `cli_tools.py` | 3116 | 18 | **0** |
 | `checks_apple.py` | 2218 | 9 | 2 |
 | `resolvers_git.py` | 2104 | 2 | **0** |
 | `pkg_receipts.py` | 1626 | 2 | **0** |
@@ -688,9 +688,9 @@ flowchart LR
 | `dtcommon.py` | 1121 | 16 | **0** |
 | `recipe_index.py` | 1010 | 4 | **0** |
 | `self_updaters.py` | 1003 | 1 | **0** |
-| `rosetta.py` | 970 | 0 | **0** |
+| `rosetta.py` | 972 | 0 | **0** |
 | `munki_managed.py` | 948 | 12 | **0** |
-| `dependencies.py` | 915 | 7 | **0** |
+| `dependencies.py` | 913 | 7 | **0** |
 | `app_leftovers.py` | 907 | 0 | **0** |
 | `team_managed.py` | 890 | 0 | **0** |
 | `cache_prune.py` | 884 | 1 | **0** |
@@ -709,7 +709,7 @@ flowchart LR
 | `footprint.py` | 573 | 0 | **0** |
 | `osquery_client.py` | 568 | 4 | **0** |
 | `hook_tools.py` | 555 | 0 | **0** |
-| `coverage_report.py` | 515 | 0 | **0** |
+| `coverage_report.py` | 517 | 0 | **0** |
 | `cask_hints.py` | 506 | 4 | **0** |
 | `staged_updates.py` | 502 | 0 | **0** |
 | `categories.py` | 480 | 0 | **0** |
@@ -725,7 +725,7 @@ flowchart LR
 | `override_trust.py` | 405 | 0 | **0** |
 | `first_seen.py` | 359 | 0 | **0** |
 | `version_memo.py` | 357 | 6 | **0** |
-| `not_compared.py` | 349 | 0 | **0** |
+| `not_compared.py` | 351 | 0 | **0** |
 | `clones.py` | 347 | 0 | **0** |
 | `app_provenance.py` | 336 | 0 | **0** |
 | `override_download.py` | 316 | 0 | **0** |
