@@ -41,7 +41,9 @@ Install the published `Downtimer.dmg` on clean macOS VMs that never had a develo
 - About 71 seconds after the restart, the watcher rolled the update back (`rolledBack("build 20261226.0149's probes did not finish within 60s")`), `refused.json` listed `20261226.0149`, and the installed build was `20261224.0757` again. The previous build judges an update with its own watcher, by decision *A failed update is rolled back by the previous version's own executable*, and `20261224.0757` predates the no-interpreter handling: on a Mac without MacAdmins Python its probes never answer within its 60-second deadline, and its watcher counts that as a failed health check. From `20261226.0149` on, a copy with no interpreter reports itself unprobed, and the watcher judges that healthy.
 - So a `20261224.0757` install on a Mac without MacAdmins Python rolls back every update and refuses it, and the fix is to install a newer build by hand. Rollback itself worked, but against the wrong verdict.
 
-The test that still counts is an install of `20261226.0149` and its update to the next build, judged by the fixed watcher, then the forced rollback below.
+**What the second clean-Mac run found, 2026-12-26.** In a VM made from Apple's macOS 27.3.1 IPSW, with every Setup tool installed, `20261226.0149` found `20261226.1050` through its automatic look, since it has no manual check, and installed it, and the fixed watcher kept it. `20261226.0149` was then pulled from the feed, R2 and GitHub.
+
+The tests that still count are an install of `20261226.1050` on a Mac without MacAdmins Python and its update to the next build, which shows the watcher judging an unprobed copy healthy, then the forced rollback below.
 
 **The update and the rollback use a test feed, never the public one.** A broken build in `https://upd8s.downtimer.jp.net/index.xml` would be staged by every installed copy, and a copy with `UpdateAutoRestart` on would take the rollback path nobody has proven. So the public feed, the `releases/` archives and `Downtimer.dmg` stay untouched, and on each VM only:
 
