@@ -2439,6 +2439,8 @@ Installed first, because Foundation starts a child with every signal's default a
 
 **Amended 2026-12-25 (release review, round 1).** Private vulnerability reporting was off on the repository (`{"enabled":false}`), so the `Contact` named a form that did not exist. It stays the contact, because the operator has given no address for an email one, and turning it on before the site is deployed again is blocker 2 in `docs/roadmap.md`. `SECURITY.md` keeps the fallback for a reporter who finds no button: an issue that asks for a private contact and names nothing.
 
+**Amended 2026-12-26 (operator).** Private vulnerability reporting is on: `gh api repos/arubdesu/downtimer/private-vulnerability-reporting` answered `{"enabled":true}`, so the form `security.txt` names exists, and the roadmap's blocker for it is closed. `SECURITY.md` keeps the fallback for a reporter who finds no button.
+
 ## 188. The site calls the rollback designed, not proven, until a clean Mac proves it
 
 **Decided 2026-12-25 (release review).** The splash page's *Updates* and the guide's *How updates arrive* say the updater is designed to put the previous build back when the new one fails its health checks, and that this has not yet been tested on a clean Mac. They also name `UpdateAutoRestart`, the one way a restart happens without a click, and who signs a build: Allister Banks's Developer ID, notarized by Apple, as the updater requires of every staged build. The wording changes back when the clean-Mac install with a forced rollback in `docs/roadmap.md` passes. That rollback is forced against a test feed served on each VM's loopback and reached with `UpdateFeedURL`, made on the signing Mac so the release key never reaches the VM, from two builds with different build numbers, never through the public feed or `Downtimer.dmg`, because every installed copy reads the public feed and one with `UpdateAutoRestart` on would take the unproven path. The loopback server runs under `managed_python3`, not `/usr/bin/python3`, because on a Mac without the Command Line Tools that path is a stub that raises their install dialog, which the same test is watching for.
@@ -2455,11 +2457,19 @@ Installed first, because Foundation starts a child with every signal's default a
 
 **Cost:** `npm ci` in the checkout a release runs from, and again after the lockfile changes, with network access to the npm registry. Its `node_modules/` takes about 280 MB, mostly the `workerd` runtime, which the release never runs. npm has no mode that clones or links from its cache, so a second checkout that ran `npm ci` would take the same space again; other checkouts and worktrees set `WRANGLER` to the first one's copy instead. npm 11 does not run the postinstall scripts of `esbuild` and `workerd` until they are approved, and the binaries they would check come from their platform packages anyway. A new wrangler version is a change to `package.json` and the lockfile, made on purpose. Dependabot's pull requests, at most one a week, are reviewed and merged by hand, and the comparison asks npm once per run. Downtimer itself reporting a pin behind npm's latest, here and in any other repository, waits on the supply-chain tables in [roadmap.md](roadmap.md#after-release).
 
+## 190. Clean-Mac tests run in Tart VMs cloned from a prepped vanilla image, reached over SSH
+
+**Decided 2026-12-26 (operator).** The clean Mac that blocker 1 in [roadmap.md](roadmap.md#1-install-a-signed-release-on-a-clean-mac-and-force-a-rollback-against-a-test-feed) needs is a Tart VM. A local clone of `ghcr.io/cirruslabs/macos-golden-gate-vanilla:latest`, `golden-gate-clean`, stays pristine. `tools/clean_mac_vm.sh prepare` clones it once to `golden-gate-prepped`, installs the script's own SSH key, sets the VM's DNS, turns Gatekeeper's assessments on, waits for the one manual click, checks that Gatekeeper accepts the newest published build, and shuts it down. `new` clones the prepped base for each test, so every test starts from the same state and a used VM is deleted, never reset. SSH is the only channel, because the vanilla image has no Tart Guest Agent, so `tart exec` and clipboard sharing do not work. The script has a key pair of its own, `vm_ed25519` in its state folder, made with `ssh-keygen` on first use and whenever it is missing, and every ssh call offers only that key with `IdentitiesOnly=yes` and `IdentityAgent=none`. Whenever the key is refused, as on a clone of a base prepped with a key pair that has since been cleared with `$TMPDIR`, the script installs it with the image's password through OpenSSH's `SSH_ASKPASS`, appending it only when `authorized_keys` lacks it, and tries the key once more. `sshpass` is not on a stock Mac, and nothing is installed for this. Each VM has its own known_hosts file in the script's state folder, because Tart gives a new clone an address an earlier clone had, with another host key, and the maintainer's `~/.ssh/known_hosts` is never written. The VM's DNS servers are this Mac's resolver #1 from `scutil --dns`, read at each run, or `VM_DNS`, because the host's VM DNS relay at `192.168.64.1` did not answer on the maintainer's Mac, and reading them live keeps any private address out of the repository. *Allow applications from: App Store & Known Developers* stays a click in the VM's window: from macOS 15, `spctl` no longer changes the rule database or the assessment subsystem's global state (`man spctl`), and without that choice Gatekeeper rejects a notarized Developer ID app.
+
+**Why:** the first real `timeline` run on 2026-12-26 stopped with *Permission denied (publickey)*: the maintainer's ssh asks the Secretive agent, whose Secure Enclave key needs approval for every signature and sometimes refuses (*agent refused operation*), and the VM held that key from an earlier `ssh-copy-id` rather than the one the script offered. A key the script owns, offered without any agent, depends on nothing on the maintainer's side and raises no Touch ID prompt. A Mac that ever ran a development build has Login Items and TCC records that hide first-install failures, and a VM cloned from a pristine image has none. A prepped base turns a dozen setup steps into one run, and a clone per test makes a failed test cheap to throw away. Every step the script takes is one the maintainer took by hand on 2026-12-26, in the same order.
+
+**Cost:** the VM is not a clean Mac in four ways. `sudo` needs no password, the image logs in automatically, Remote Login is on, and sleep is off. A test that depends on any of them, such as an administrator prompt's wording or what happens at the login window, is done by hand. `curl` sets no quarantine attribute, so a Safari download in the VM is still the first-download Gatekeeper test. The Gatekeeper click is manual, so `prepare` cannot run unattended. A macOS 13 VM needs an image of its own, and none is set up yet. The script needs `jq` from macOS 15 and Local Network permission for the terminal app, which only the maintainer can grant. The key pair lives in `$TMPDIR`, so a cleared one costs a password login per VM, and `authorized_keys` in a long-lived VM gathers one line per key pair.
+
 ## What we chose not to do
 
 An option rejected, a claim that proved false, and a feature held back. Each is here because the reasoning behind it is plausible enough to arrive at again, and rediscovering why it fails costs more than reading it.
 
-## 190. Partial clone (`--filter=blob:none`) — rejected
+## 191. Partial clone (`--filter=blob:none`) — rejected
 
 **The anti-pattern:** adopting a technique because a neighboring tool uses it well, without checking that the question it answers is the question you have.
 
@@ -2471,7 +2481,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none for the recipe repos. If downtimer ever caches reference repositories of its own, revisit — that is exactly the case partial clone is for.
 
-## 191. osquery *can* reach upstream — retracted claim
+## 192. osquery *can* reach upstream — retracted claim
 
 **The anti-pattern:** asserting a dependency's limits from familiarity rather than from its table list, then designing around a wall that was never there. This one was repeated confidently several times before anybody checked, which is why it is kept.
 
@@ -2481,7 +2491,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost / limits:** no auth headers, so `api.github.com` sits at 60 requests/hour unauthenticated — which is what genuinely rules out pre-commit hook currency, rather than any lack of capability. One request per row and no caching, so `GROUP BY` or a `DISTINCT` subquery is load-bearing, not cosmetic.
 
-## 192. Fuzzy duration expectations in the UI — deferred
+## 193. Fuzzy duration expectations in the UI — deferred
 
 **A decision withheld rather than made:** the honest version needs duration data across many runs, and a plausible-sounding threshold ladder invented without it would be worse than showing nothing. Tracked as T27 in `design-blockage-and-todos.md`, unblocked by the churn history as it accumulates.
 
@@ -2500,7 +2510,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Worth knowing before designing it:** the three lights differ by an order of magnitude — 9.8s, 8.0s and 1.5s on the same run — and light 3's cheapest path is the one currently taken. Any estimate that treats "a re-scan" as one duration will be wrong about two of the three.
 
-## 193. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
+## 194. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
 
 **Rejected for now:** teaching `downtimer-provenance` to read Spotlight so light 3 keeps its Spotlight answers without osqueryi.
 
@@ -2510,7 +2520,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none measured. Two levers would change that and are recorded in T1: reading munki's usage database with Python's `sqlite3` would free the disuse check from osquery, and an `NSMetadataQuery` for application bundles in the helper could stand in for the `apps`-table scope sweep.
 
-## 194. One default per setting through `dtconfig.setting` for location settings — rejected
+## 195. One default per setting through `dtconfig.setting` for location settings — rejected
 
 **Rejected:** reading the twelve paths and lists that fall back to empty in code (`StatusPath` in eight modules, `AutopkgRecipeMapPath`, `AutopkgCacheDir`, `AutopkgAppDirs`, `GitRoots`, `AutopkgOverrideDirs`, `AutopkgCliSearchPath`, `SofaFeedURL`, the usage database and three munki paths) through `dtconfig.setting`, so each had one default.
 

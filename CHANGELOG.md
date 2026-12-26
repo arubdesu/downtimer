@@ -4,6 +4,9 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [Unreleased]
 
+- `tools/clean_mac_vm.sh`, the maintainer's clean-Mac test VMs on Tart: a prepped base made once from the vanilla macOS image, a clone per test, a build installed in it, and the updater's log lines, files and restart time read back out of it.
+- Known issue: `0.1.0 (20261224.0757)` on a Mac without MacAdmins Python rolls back every update and refuses it, because its own watcher judges the update and counts probes that cannot run as a failed health check. Install a newer build by hand, from `https://upd8s.downtimer.jp.net/Downtimer.dmg`. Builds from `20261226.0149` on judge an update with no interpreter as healthy.
+
 ## [0.1.0+20261226.0149] - 2026-12-26
 
 ### Added
