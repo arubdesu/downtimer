@@ -28,7 +28,7 @@ final class SetupModel: ObservableObject {
             let exists = FileManager.default.fileExists(atPath: path, isDirectory: &directory)
             return exists && directory.boolValue
         }
-        /// A step's *Open Releases Page* and *Copy Command*; `SetupSteps.perform`'s defaults.
+        /// A step's *Download* and *Copy Command*; `SetupSteps.perform`'s defaults.
         var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
         var copyToPasteboard: (String) -> Void = { command in
             NSPasteboard.general.clearContents()
@@ -77,8 +77,8 @@ final class SetupModel: ObservableObject {
     /// Which layer supplied `roots`, for the line under the list.
     @Published private(set) var rootsSource = "built-in default"
     @Published private(set) var probe = ToolProbe.Result.unprobed
-    /// The step whose button reads *Copied* or *Opened*, for a moment after it was clicked.
-    @Published private(set) var performed: SetupProgress.Milestone?
+    /// The action whose button reads *Copied* or *Opened*, for a moment after it was clicked.
+    @Published private(set) var performed: SetupSteps.Action?
     @Published private(set) var status = ""
 
     private let environment: Environment
@@ -150,14 +150,14 @@ final class SetupModel: ObservableObject {
     private var performGeneration = 0
 
     /// A step's button: opens the page or copies the command, never runs it, and says which in
-    /// the status line under the rows.
-    func perform(_ row: SetupSteps.Row) {
-        guard let action = row.action else { return }
+    /// the status line under the rows. `action` is one of the row's, its first when nil.
+    func perform(_ row: SetupSteps.Row, action chosen: SetupSteps.Action? = nil) {
+        guard let action = chosen ?? row.action, row.actions.contains(action) else { return }
         SetupSteps.perform(
             action, openURL: environment.openURL, copy: environment.copyToPasteboard
         )
         status = action.confirmation
-        performed = row.milestone
+        performed = action
         performGeneration += 1
         let generation = performGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + RepositoriesModel.copiedInterval) {

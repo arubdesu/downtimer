@@ -845,7 +845,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainMenu.beginWindowedSession()
     }
 
-    /// A *Setup* submenu row's action: opens the releases page or copies the command, and
+    /// A *Setup* submenu row's action: opens a pkg's download or copies the command, and
     /// remembers it so the row reads as done the next time the submenu opens. Runs nothing.
     @objc func performSetupAction(_ sender: NSMenuItem) {
         guard let action = (sender.representedObject as? SetupActionBox)?.action else { return }
@@ -1573,9 +1573,10 @@ extension AppDelegate: NSMenuDelegate {
 
     /// The menu's row for the setup triangle, with a submenu naming each missing step in setup's
     /// order (`SetupSteps.rows`): the probe's line, what adding it would add (counted where the
-    /// last run counted it), and an enabled row that opens its releases page or copies its
-    /// command. A step whose command needs an earlier missing step has a disabled row naming that
-    /// step instead. `performed`, the last action chosen from this submenu, reads as its
+    /// last run counted it), a row per sentence of its notes on how its pkg installs, and an
+    /// enabled row per action that opens a pkg's download or copies a command (AutoPkg and
+    /// MacAdmins Python have both). A step whose command needs an earlier missing step has a
+    /// disabled row naming that step instead. `performed`, the last action chosen from this submenu, reads as its
     /// confirmation the next time the submenu opens. Nil when nothing is missing. Static, with
     /// the target injected, so a test can read the rows without `NSApp`.
     static func setupMenuItem(
@@ -1600,21 +1601,30 @@ extension AppDelegate: NSMenuDelegate {
             hint.attributedTitle = Typography.menuItem("  " + step.hint, secondary: true)
             hint.isEnabled = false
             submenu.addItem(hint)
-            let act = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            if let action = step.action {
+            for note in step.notes {
+                let row = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+                row.attributedTitle = Typography.menuItem("  " + note, secondary: true)
+                row.isEnabled = false
+                submenu.addItem(row)
+            }
+            for action in step.actions {
+                let act = NSMenuItem(title: "", action: nil, keyEquivalent: "")
                 let text = action == performed ? action.confirmation : action.menuTitle
                 act.attributedTitle = Typography.menuItem("  " + text)
                 act.action = #selector(performSetupAction(_:))
                 act.target = target
                 act.representedObject = SetupActionBox(action)
                 act.isEnabled = true
-            } else {
+                submenu.addItem(act)
+            }
+            if step.actions.isEmpty {
+                let act = NSMenuItem(title: "", action: nil, keyEquivalent: "")
                 act.attributedTitle = Typography.menuItem(
                     "  " + SetupSteps.waitingText(step.waitingOn), secondary: true
                 )
                 act.isEnabled = false
+                submenu.addItem(act)
             }
-            submenu.addItem(act)
         }
         submenu.addItem(.separator())
         let open = NSMenuItem(

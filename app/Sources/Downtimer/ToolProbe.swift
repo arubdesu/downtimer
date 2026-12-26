@@ -47,11 +47,6 @@ enum ToolProbe {
     // order.
     static let tools: [Tool] = [
         Tool(
-            name: "managed_python3", defaultPath: "/usr/local/bin/managed_python3",
-            preferenceKey: "PythonPath", requiredBy: "the daemon itself",
-            unlocks: "Add MacAdmins Python 3.15 or newer: no check runs without it"
-        ),
-        Tool(
             name: "autopkg", defaultPath: "/usr/local/bin/autopkg",
             preferenceKey: "AutopkgPath", requiredBy: "thirdparty",
             unlocks: "Add AutoPkg to check more apps against their recipes"
@@ -61,6 +56,11 @@ enum ToolProbe {
             preferenceKey: "GitPath", requiredBy: "git",
             preferredPath: ToolProbe.commandLineToolsGit,
             unlocks: "Install the Command Line Tools to run the Git light"
+        ),
+        Tool(
+            name: "managed_python3", defaultPath: "/usr/local/bin/managed_python3",
+            preferenceKey: "PythonPath", requiredBy: "the daemon itself",
+            unlocks: "Add MacAdmins Python 3.15 or newer: no check runs without it"
         ),
         Tool(
             name: "osqueryi", defaultPath: "/usr/local/bin/osqueryi",
@@ -80,7 +80,7 @@ enum ToolProbe {
     /// whether the app calls setup complete.
     static let fullPowerPythonMinimum = "3.15"
 
-    /// Apple's git from the Command Line Tools: the Setup bar's third milestone, and git's
+    /// Apple's git from the Command Line Tools: the Setup bar's second milestone, and git's
     /// preferred path (`dependencies.COMMAND_LINE_TOOLS_GIT`). Checked by the file existing and
     /// never run: AutoPkg's `repo-add` falls back to the `/usr/bin/git` stub without it, and the
     /// stub raises the install dialog.

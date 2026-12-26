@@ -5,9 +5,10 @@ import AppKit
 /// the bar that never counts toward complete, because a person who never wants it has finished.
 ///
 /// The order is decision *Setup is five steps in the order each one can be done, and each
-/// missing step has an action*: MacAdmins Python, which every check runs under; AutoPkg; the
-/// Command Line Tools, whose git AutoPkg's `repo-add` needs; then osquery and the macadmins
-/// extension, which AutoPkg installs. `SetupSteps` holds each step's action.
+/// missing step has an action*: AutoPkg, which runs on its own bundled Python; the Command Line
+/// Tools, whose git AutoPkg's `repo-add` needs; MacAdmins Python, which every check runs under;
+/// then osquery and the macadmins extension, which AutoPkg installs. `SetupSteps` holds each
+/// step's action.
 ///
 /// `state(probe:gitEnabled:gitHasRun:)` decides everything a reader sees and draws nothing, so a
 /// test asserts the segments and the caption without a menu; `image(for:size:)` draws that state
@@ -15,15 +16,15 @@ import AppKit
 /// `labelColor`, like the triangle, because setup is not a verdict.
 enum SetupProgress {
     enum Milestone: CaseIterable, Equatable {
-        case checksRun, autopkg, commandLineTools, osquery, sofa
+        case autopkg, commandLineTools, checksRun, osquery, sofa
 
         /// The `ToolProbe.tools` name whose presence fills it; nil for the Command Line Tools,
         /// which `ToolProbe.Result.commandLineToolsGit` answers.
         var toolName: String? {
             switch self {
-            case .checksRun: return "managed_python3"
             case .autopkg: return "autopkg"
             case .commandLineTools: return nil
+            case .checksRun: return "managed_python3"
             case .osquery: return "osqueryi"
             case .sofa: return "macadmins_extension"
             }
@@ -62,7 +63,7 @@ enum SetupProgress {
         )
     }
 
-    /// "3 of 5 · Next: AutoPkg, to check 12 more apps": the count, then the first milestone
+    /// "2 of 5 · Next: MacAdmins Python, so checks run": the count, then the first milestone
     /// measured as missing, with the last run's count where it took one.
     static func caption(segments: [SegmentState], probe: ToolProbe.Result) -> String {
         guard segments.contains(where: { $0 != .unmeasured }) else {

@@ -66,21 +66,32 @@ struct SetupView: View {
         }
     }
 
-    /// What adding the step unlocks, then its button, or the earlier steps it waits on.
+    /// What adding the step unlocks, how its pkg installs, then its buttons,
+    /// or the earlier steps it waits on.
     private func stepDetails(_ step: SetupSteps.Row) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(step.hint).font(Font(Typography.secondary))
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let action = step.action {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Button(model.performed == step.milestone ? action.doneTitle : action.title) {
-                        model.perform(step)
-                    }
-                    .fixedSize()
-                    if case .copyCommand(let command) = action {
-                        Text(command).font(Font(Typography.mono)).textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+            if !step.notes.isEmpty {
+                Text(step.notes.joined(separator: " ")).font(Font(Typography.secondary))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !step.actions.isEmpty {
+                ForEach(step.actions, id: \.title) { action in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Button(model.performed == action ? action.doneTitle : action.title) {
+                            model.perform(step, action: action)
+                        }
+                        .fixedSize()
+                        if case .copyCommand(let command) = action {
+                            Text(command).font(Font(Typography.mono)).textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if case .download(let url) = action {
+                            Text(url.lastPathComponent).font(Font(Typography.mono))
+                        }
                     }
                 }
             } else {

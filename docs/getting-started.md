@@ -8,31 +8,30 @@ Downtimer is a menu bar app that says whether this Mac is current. It draws up t
 
 ## Before you install: five tools, in order
 
-The checks use five tools that a personal Mac usually lacks. Install them in this order, because each step needs the ones before it: Downtimer's checks run under MacAdmins Python, and AutoPkg, with the Command Line Tools' git, installs osquery and the macadmins extension with their signatures checked. The app still opens with any of them missing: a missing tool shows as a triangle in the menu bar or a line in the *Setup* menu, never as a failure it cannot explain. Each missing step in the *Setup* menu and in *Settings > Setup* has a button that opens the step's releases page or copies its command. Downtimer never runs the install for you.
+The checks use five tools that a personal Mac usually lacks. Install them in this order, because each step needs the ones before it: AutoPkg runs on its own bundled Python, so it works before anything else is there, and with the Command Line Tools' git it installs osquery and the macadmins extension with their signatures checked. Downtimer's checks run under MacAdmins Python. The app still opens with any of them missing: a missing tool shows as a triangle in the menu bar or a line in the *Setup* menu, never as a failure it cannot explain. Each missing step in the *Setup* menu and in *Settings > Setup* has a button that opens the step's download or copies its command. Downtimer never downloads or installs anything for you.
 
 | Order | Tool | What it unlocks |
 | --- | --- | --- |
-| 1 | MacAdmins Python 3.15 (`managed_python3`) | every check: it runs Downtimer's daemon |
-| 2 | AutoPkg | the third-party square's checks against AutoPkg recipes, and installing steps 4 and 5 |
-| 3 | git from the Command Line Tools | AutoPkg's recipe repositories, and the Git square if you turn it on |
+| 1 | AutoPkg | the third-party square's checks against AutoPkg recipes, and installing steps 4 and 5 |
+| 2 | git from the Command Line Tools | AutoPkg's recipe repositories, and the Git square if you turn it on |
+| 3 | MacAdmins Python 3.15 (`managed_python3`) | every check: it runs Downtimer's daemon |
 | 4 | osquery (`osqueryi`), installed with AutoPkg | the Apple square, and when apps were last opened |
 | 5 | the macadmins osquery extension, installed with AutoPkg | the Apple square's comparison with the SOFA feed |
 
-### 1. MacAdmins Python 3.15
+### 1. AutoPkg
 
-Download the newest `python_recommended_signed-3.15.*.pkg` from the [latest MacAdmins Python release](https://github.com/macadmins/python/releases/latest) and open it. *Open Releases Page* on this step in Downtimer's *Setup* menu opens the same page. On 2026-12-24 that is `python_recommended_signed-3.15.1.80795.pkg`. It installs a framework in `/Library/ManagedFrameworks/Python/` and the link `/usr/local/bin/managed_python3`. Confirm:
+AutoPkg's release pkg is unsigned, so it installs from Terminal after a check that the file is the one AutoPkg published.
 
-```bash
-/usr/local/bin/managed_python3 -V
-```
+1. Download [autopkg-3.0.0.pkg](https://github.com/autopkg/autopkg/releases/download/v3.0.0/autopkg-3.0.0.pkg) from AutoPkg's [3.0.0 release](https://github.com/autopkg/autopkg/releases/tag/v3.0.0). *Download* on this step in Downtimer's *Setup* menu opens the same link. Your browser saves it to Downloads.
+2. Run this command in Terminal. *Copy Command* on the same step copies it. It looks for the pkg in `~/Downloads` and says so if it is not there: if your browser saves downloads to another folder, replace `~/Downloads` in the command with that folder. It compares the file with the SHA-256 GitHub publishes for it, and runs the installer only if the two match. `sudo` asks for your password.
 
-It prints `Python 3.15.1` or newer.
+   ```bash
+   p=~/Downloads/autopkg-3.0.0.pkg; if [ ! -f "$p" ]; then echo "autopkg-3.0.0.pkg is not in ~/Downloads. If your browser saves downloads somewhere else, replace ~/Downloads in this command with that folder."; else echo "cd554cc4b807dec7fb0aee73fe9ab0cddf764e215fb6f10c1b7f7d263c52f8cf  $p" | shasum -a 256 -c && sudo installer -pkg "$p" -target /; fi
+   ```
 
-**Why 3.15, and what 3.14 would do.** Downtimer's own dependency check accepts 3.14.5 or newer (`dependencies.py`), and the osquery bindings it uses are pure Python, so a 3.14 interpreter is not refused. But this release is built and tested on 3.15 only: its precompiled bytecode and the vendored thrift extension are built for CPython 3.15, so under 3.14 every module is compiled again on each run and the extension is not loaded. The menu bar's setup bar also counts the first step as done only at 3.15 or newer. Running it under 3.14 is not tested. Install 3.15.
+   `shasum` prints the pkg's path and `OK` before the install starts, and the install does not start if it prints `FAILED`.
 
-### 2. AutoPkg
-
-Download `autopkg-<version>.pkg` from the [latest AutoPkg release](https://github.com/autopkg/autopkg/releases/latest) (3.0.0 on 2026-12-24) and open it. *Open Releases Page* on this step in the *Setup* menu opens the same page. Confirm:
+Confirm:
 
 ```bash
 /usr/local/bin/autopkg version
@@ -40,9 +39,9 @@ Download `autopkg-<version>.pkg` from the [latest AutoPkg release](https://githu
 
 It prints `3.0.0` or newer.
 
-### 3. git from the Command Line Tools
+### 2. git from the Command Line Tools
 
-Apple's Command Line Tools include the git Downtimer prefers and the git AutoPkg uses to add recipe repositories, which the next two steps need. Install them, with the command *Copy Command* on this step in the *Setup* menu copies:
+Apple's Command Line Tools include the git Downtimer prefers and the git AutoPkg uses to add recipe repositories, which steps 4 and 5 need. Install them, with the command *Copy Command* on this step in the *Setup* menu copies:
 
 ```bash
 xcode-select --install
@@ -55,6 +54,27 @@ Choose *Install* in the dialog that opens. Confirm:
 ```
 
 It prints `git version 2.` and Apple's build in parentheses.
+
+### 3. MacAdmins Python 3.15
+
+MacAdmins Python's pkg is signed by Mac Admins Open Source and notarized. Install it from Terminal: opening it in Finder makes Installer ask for Rosetta 2 on Apple silicon, because the pkg does not say which processors it supports ([macadmins/python#85](https://github.com/macadmins/python/issues/85)), and the Python it installs is universal and does not need Rosetta. `installer` in Terminal does not ask.
+
+1. Download [python_recommended_signed-3.15.1.80795.pkg](https://github.com/macadmins/python/releases/download/v3.15.1.80795/python_recommended_signed-3.15.1.80795.pkg) from the [3.15.1.80795 release](https://github.com/macadmins/python/releases/tag/v3.15.1.80795). *Download* on this step in the *Setup* menu opens the same link. Your browser saves it to Downloads.
+2. Run this command in Terminal. *Copy Command* on the same step copies it. It looks for the pkg in `~/Downloads` and says so if it is not there, as AutoPkg's does. It checks that the pkg is signed by *Developer ID Installer: Mac Admins Open Source (T4SK8ZXCXG)*, and runs the installer only if it is. `sudo` asks for your password.
+
+   ```bash
+   p=~/Downloads/python_recommended_signed-3.15.1.80795.pkg; if [ ! -f "$p" ]; then echo "python_recommended_signed-3.15.1.80795.pkg is not in ~/Downloads. If your browser saves downloads somewhere else, replace ~/Downloads in this command with that folder."; else pkgutil --check-signature "$p" | grep -qF "Developer ID Installer: Mac Admins Open Source (T4SK8ZXCXG)" || { echo "python_recommended_signed-3.15.1.80795.pkg is not signed by Mac Admins Open Source (T4SK8ZXCXG), so it is not installed."; false; } && sudo installer -pkg "$p" -target /; fi
+   ```
+
+It installs a framework in `/Library/ManagedFrameworks/Python/` and the link `/usr/local/bin/managed_python3`. Confirm:
+
+```bash
+/usr/local/bin/managed_python3 -V
+```
+
+It prints `Python 3.15.1` or newer.
+
+**Why 3.15, and what 3.14 would do.** Downtimer's own dependency check accepts 3.14.5 or newer (`dependencies.py`), and the osquery bindings it uses are pure Python, so a 3.14 interpreter is not refused. But this release is built and tested on 3.15 only: its precompiled bytecode and the vendored thrift extension are built for CPython 3.15, so under 3.14 every module is compiled again on each run and the extension is not loaded. The menu bar's setup bar also counts this step as done only at 3.15 or newer. Running it under 3.14 is not tested. Install 3.15.
 
 ### 4. osquery, installed with AutoPkg
 
@@ -120,7 +140,7 @@ Each prompt shows the reason the app gives, so you can read what it reads before
 
 - **The squares.** Apple's on the left, third-party's on the right. The middle position is empty while the Git square is off, or a triangle while MacAdmins Python or AutoPkg is missing.
 - **The first verdict takes a while.** Registering the agents starts each check once, and a scheduled check first waits a random interval, up to 10 minutes for the Apple square and 30 for the third-party one, so many Macs do not ask the same servers at the same moment. *Run all checks* in the menu starts them at once.
-- **The *Setup* row.** While a tool is missing, a row marked △ names it, says where Downtimer looked, says what adding it unlocks, and has a row that opens its releases page or copies its command. osquery and the extension say to add AutoPkg and the Command Line Tools first while either is missing. Under the *Setup* row, a bar of five segments follows the five tools above, in the same order. *Open Setup…* opens *Settings > Setup*, which lists every tool and, under *Advanced*, the switch that turns on the Git square.
+- **The *Setup* row.** While a tool is missing, a row marked △ names it, says where Downtimer looked, says what adding it unlocks, and has a row that opens its download or copies its command. AutoPkg's and MacAdmins Python's rows also say how their pkg installs. osquery and the extension say to add AutoPkg and the Command Line Tools first while either is missing. Under the *Setup* row, a bar of five segments follows the five tools above, in the same order. *Open Setup…* opens *Settings > Setup*, which lists every tool and, under *Advanced*, the switch that turns on the Git square.
 - **A failing square** has its reasons in the menu, and *Resolutions…* opens the window with the command for each.
 
 ## How updates arrive

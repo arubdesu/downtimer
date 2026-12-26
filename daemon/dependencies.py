@@ -103,22 +103,10 @@ class Dependency(TypedDict):
     notes: str
 
 
-# In setup's order (`SetupProgress.Milestone`): the interpreter the daemon runs under, AutoPkg,
-# git, whose Command Line Tools AutoPkg's `repo-add` needs, then osquery and the macadmins
-# extension, which AutoPkg installs.
+# In setup's order (`SetupProgress.Milestone`): AutoPkg, which runs on its own bundled Python, git,
+# whose Command Line Tools AutoPkg's `repo-add` needs, the interpreter the daemon runs under, then
+# osquery and the macadmins extension, which AutoPkg installs.
 DEPENDENCIES: Tuple[Dependency, ...] = (
-    {
-        "name": "managed_python3",
-        "default_path": "/usr/local/bin/managed_python3",
-        "preferred_path": "",
-        "preference_key": "PythonPath",
-        "minimum_version": "3.14.5",
-        "version_argv": ["-V"],
-        "codesign_requirement": DEVELOPER_ID_REQUIREMENT.format(MAC_ADMINS_TEAM_ID),
-        "provider": "MacAdmins Open Source (macadmins/python)",
-        "required_by": "the daemon itself",
-        "notes": "Independently signed interpreter; the secure default this daemon runs under.",
-    },
     {
         "name": "autopkg",
         "default_path": "/usr/local/bin/autopkg",
@@ -153,6 +141,18 @@ DEPENDENCIES: Tuple[Dependency, ...] = (
             "the tools if absent and costs about as much again as the git it runs. `GitPath` can "
             "name another copy of Apple's git, never a wrapper script."
         ),
+    },
+    {
+        "name": "managed_python3",
+        "default_path": "/usr/local/bin/managed_python3",
+        "preferred_path": "",
+        "preference_key": "PythonPath",
+        "minimum_version": "3.14.5",
+        "version_argv": ["-V"],
+        "codesign_requirement": DEVELOPER_ID_REQUIREMENT.format(MAC_ADMINS_TEAM_ID),
+        "provider": "MacAdmins Open Source (macadmins/python)",
+        "required_by": "the daemon itself",
+        "notes": "Independently signed interpreter; the secure default this daemon runs under.",
     },
     {
         "name": "osqueryi",
@@ -698,7 +698,7 @@ def tool_missing(name: str, config: Dict[str, Any]) -> bool:
 # the interpreter at `SETUP_PYTHON_MINIMUM` or newer (`ToolProbe.fullPowerPythonMinimum`), and
 # the Command Line Tools by their git existing. test_git_light_opt_in compares all three with
 # the Swift.
-SETUP_TOOLS: Tuple[str, ...] = ("managed_python3", "autopkg", "osqueryi", "macadmins_extension")
+SETUP_TOOLS: Tuple[str, ...] = ("autopkg", "managed_python3", "osqueryi", "macadmins_extension")
 SETUP_PYTHON_MINIMUM = (3, 15)
 
 
@@ -708,14 +708,15 @@ def setup_missing(config: Dict[str, Any]) -> List[str]:
     Paths only and nothing executed. The interpreter's version is this process's, because the
     daemon runs under the interpreter `PythonPath` names.
     """
-    # The setup tools with nothing at their resolved path.
-    missing = [name for name in SETUP_TOOLS if tool_missing(name, config)]
-    if "managed_python3" not in missing and sys.version_info[:2] < SETUP_PYTHON_MINIMUM:
-        missing.insert(0, "managed_python3")
-    if not os.path.exists(COMMAND_LINE_TOOLS_GIT):
-        # Third on the bar, after AutoPkg and before the two tools AutoPkg installs.
-        after = [name for name in missing if name in SETUP_TOOLS[:2]]
-        missing.insert(len(after), "Command Line Tools")
+    interpreter_short = sys.version_info[:2] < SETUP_PYTHON_MINIMUM
+    tools_missing = not os.path.exists(COMMAND_LINE_TOOLS_GIT)
+    missing: List[str] = []
+    for name in SETUP_TOOLS:
+        if tool_missing(name, config) or (name == "managed_python3" and interpreter_short):
+            missing.append(name)
+        if name == "autopkg" and tools_missing:
+            # Second on the bar, after AutoPkg and before the interpreter.
+            missing.append("Command Line Tools")
     return missing
 
 

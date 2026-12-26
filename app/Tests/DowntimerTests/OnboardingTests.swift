@@ -58,7 +58,8 @@ final class ToolProbeTests: XCTestCase {
         let result = ToolProbe.probe(gitEnabled: false, environment: host.environment)
         XCTAssertFalse(result.setupIncomplete, result.missing.map(\.line).joined())
         XCTAssertFalse(result.findings.contains { $0.tool.name == "git" })
-        XCTAssertEqual(result.findings.first?.presence, .present(version: "3.15.1"))
+        let python = result.findings.first { $0.tool.name == "managed_python3" }
+        XCTAssertEqual(python?.presence, .present(version: "3.15.1"))
         XCTAssertTrue(host.ran.isEmpty, "nothing executed: \(host.ran)")
     }
 
@@ -190,7 +191,8 @@ final class ToolProbeTests: XCTestCase {
         host.links["/usr/local/bin/managed_python3"] =
             "/Library/ManagedFrameworks/Python/Python3.framework/Versions/3.16/bin/python3"
         let result = ToolProbe.probe(gitEnabled: false, environment: host.environment)
-        XCTAssertEqual(result.findings.first?.presence, .present(version: "3.16"))
+        let python = result.findings.first { $0.tool.name == "managed_python3" }
+        XCTAssertEqual(python?.presence, .present(version: "3.16"))
     }
 
     func testAPathOverrideIsProbedInsteadOfTheDefault() {
@@ -245,7 +247,8 @@ final class ToolProbeTests: XCTestCase {
         host.files.insert("/opt/python/bin/python3")
         host.pythonOutput = "Python 3.15.2"
         let result = ToolProbe.probe(gitEnabled: false, environment: host.environment)
-        XCTAssertEqual(result.findings.first?.presence, .present(version: "3.15.2"))
+        let python = result.findings.first { $0.tool.name == "managed_python3" }
+        XCTAssertEqual(python?.presence, .present(version: "3.15.2"))
         XCTAssertEqual(host.ran, [["/opt/python/bin/python3", "-V"]])
     }
 

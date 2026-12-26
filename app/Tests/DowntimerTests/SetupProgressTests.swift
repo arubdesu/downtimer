@@ -9,7 +9,7 @@ import XCTest
 final class SetupProgressTests: XCTestCase {
     /// The bar's milestones in order, the Command Line Tools as nil because no tool name fills it.
     private let barTools: [String?] = [
-        "managed_python3", "autopkg", nil, "osqueryi", "macadmins_extension",
+        "autopkg", nil, "managed_python3", "osqueryi", "macadmins_extension",
     ]
     private var probedTools: [String] { barTools.compactMap { $0 } }
 
@@ -40,14 +40,14 @@ final class SetupProgressTests: XCTestCase {
     /// Every combination of the five milestones: each segment follows its own tool, the count is
     /// the filled ones, the caption names the first one missing, and only all five complete it.
     func testEveryMilestoneCombination() {
-        let nextWords = ["MacAdmins Python", "AutoPkg", "Command Line Tools", "osquery",
+        let nextWords = ["AutoPkg", "Command Line Tools", "MacAdmins Python", "osquery",
                          "the macadmins extension"]
         for mask in 0..<32 {
             let filled = (0..<5).map { mask & (1 << $0) != 0 }
             // compactMap: the names of the probed tools this combination has.
             let present = Set(barTools.enumerated().compactMap { filled[$0.offset] ? $0.element : nil })
             let state = SetupProgress.state(
-                probe: probe(present: present, commandLineTools: filled[2]),
+                probe: probe(present: present, commandLineTools: filled[1]),
                 gitEnabled: false, gitHasRun: false
             )
             XCTAssertEqual(state.segments, filled.map { $0 ? .filled : .empty }, "mask \(mask)")
@@ -91,7 +91,7 @@ final class SetupProgressTests: XCTestCase {
             probe: probe(present: Set(probedTools), commandLineTools: nil),
             gitEnabled: false, gitHasRun: false
         )
-        XCTAssertEqual(state.segments[2], .unmeasured, "the Command Line Tools are third")
+        XCTAssertEqual(state.segments[1], .unmeasured, "the Command Line Tools are second")
         XCTAssertEqual(state.caption, "4 of 5 · the rest not checked yet")
         XCTAssertFalse(state.isComplete)
     }
