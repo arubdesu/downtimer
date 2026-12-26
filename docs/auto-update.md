@@ -11,7 +11,7 @@ flowchart LR
         release["tools/release.sh"]
         feedtool["tools/release_feed.py"]
         notary_tools["xcrun notarytool<br/>xcrun stapler"]
-        wrangler["$WRANGLER<br/>r2 object put --remote"]
+        wrangler["wrangler, pinned in workers/latest-redirect,<br/>or $WRANGLER<br/>r2 object put --remote"]
         private_key[("Ed25519 private key file<br/>UPDATE_KEY_FILE")]
     end
     apple["Apple's notary service"]

@@ -1,0 +1,15 @@
+# Version updates for the wrangler that tools/release.sh runs, pinned in workers/latest-redirect.
+# Dependabot only opens a pull request: nothing here merges one, runs a workflow or holds a
+# secret. Each pull request is checked out, tested with ./run-tests.sh and merged by hand.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /workers/latest-redirect
+    schedule:
+      interval: weekly
+    # A version is offered only once it has been on npm for 7 days, so a release that is
+    # withdrawn or found compromised in its first week is never proposed.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
+    versioning-strategy: increase

@@ -221,6 +221,12 @@ esac
     "wrangler": """printf "cwd %s\\n" "$(pwd -P)" >>"${FAKE_LOG}"
 case " $* " in *"${FAKE_WRANGLER_FAIL_ON:-no such object}"*) exit 1 ;; esac
 """,
+    # npm, answering `npm view wrangler version` with $FAKE_NPM_LATEST, and failing, as an
+    # unreachable registry does, when it is unset.
+    "npm": """[ "$1 $2 $3" = "view wrangler version" ] || exit 97
+[ -n "${FAKE_NPM_LATEST:-}" ] || { echo "npm error code ETIMEDOUT" >&2; exit 1; }
+echo "${FAKE_NPM_LATEST}"
+""",
     # GitHub, played by the fixture's bare origin ($FAKE_ORIGIN), and only when GH_HOST is
     # github.com, prompts are off and, past `auth`, the token `auth token` handed over is in
     # GH_TOKEN: the active account is logged in unless $FAKE_GH_AUTH_EXIT says otherwise, its
@@ -520,6 +526,11 @@ class ReleaseFixture(unittest.TestCase):
     def tags(self, repository: Optional[str] = None) -> List[str]:
         """The tags in the checkout, or in the repository named, such as the bare origin."""
         return self.git("-C", repository or self.root, "tag", "--list").split()
+
+    def commit_and_push_new(self, path: str) -> None:
+        self.git("add", path)
+        self.git("commit", "--quiet", "-m", "add " + path)
+        self.git("push", "--quiet", "origin", "main")
 
     def commit_and_push(self, message: str) -> None:
         self.git("commit", "--quiet", "--all", "-m", message)
@@ -950,6 +961,74 @@ class BuildRefusals(ReleaseFixture):
         )
         self.assertEqual(status, 5, output)
         self.assertFalse(os.path.exists(os.path.join(self.root, "build-env.txt")))
+
+    def test_an_unset_wrangler_is_the_workers_pinned_copy(self) -> None:
+        # Unset, WRANGLER is the copy npm ci installs in workers/latest-redirect, never a path
+        # outside the checkout: missing, a release stops at 5 and says how to install it.
+        worker = os.path.join(self.root, "workers", "latest-redirect")
+        pinned = os.path.join(worker, "node_modules", ".bin", "wrangler")
+        status, output = self.run_release(**self.signed_settings(), WRANGLER=UNSET)
+        self.assertEqual(status, 5, output)
+        self.assertIn("no wrangler at " + pinned, output)
+        self.assertIn("npm ci in workers/latest-redirect", output)
+        # Installed, and ignored as the real checkout ignores node_modules/, it passes the check,
+        # and the run goes on to the build, which fails here on purpose.
+        write_executable(pinned, "#!/bin/bash\nexit 0\n")
+        with open(os.path.join(self.root, ".git", "info", "exclude"), "a") as handle:
+            handle.write("node_modules/\n")
+        status, output = self.run_release(
+            **self.signed_settings(), WRANGLER=UNSET, FAKE_BUILD_EXIT="12"
+        )
+        self.assertEqual(status, 14, output)
+        self.assertIn("build.sh exited 12", output)
+
+    def test_the_wrangler_pin_is_compared_with_npms_latest_and_never_stops_a_run(self) -> None:
+        # A note, never a stop: a newer wrangler names the command that updates the pin, the same
+        # version says so, and npm unanswered is said and skipped. --local publishes nothing and
+        # asks nothing.
+        worker = os.path.join(self.root, "workers", "latest-redirect")
+        os.makedirs(worker)
+        with open(os.path.join(worker, "package.json"), "w") as handle:
+            handle.write('{\n  "devDependencies": {\n    "wrangler": "4.176.0"\n  }\n}\n')
+        self.commit_and_push_new("workers/latest-redirect/package.json")
+        status, output = self.run_release("--dry-run", FAKE_NPM_LATEST="4.177.0")
+        self.assertEqual(status, 0, output)
+        self.assertIn("wrangler 4.176.0 is pinned and npm's latest is 4.177.0", output)
+        self.assertIn("npm install --save-dev --save-exact wrangler@4.177.0", output)
+        status, output = self.run_release("--dry-run", FAKE_NPM_LATEST="4.176.0")
+        self.assertEqual(status, 0, output)
+        self.assertIn("wrangler 4.176.0 is pinned, npm's latest", output)
+        status, output = self.run_release("--dry-run")
+        self.assertEqual(status, 0, output)
+        self.assertIn("could not ask npm for wrangler's latest version; the pin is 4.176.0", output)
+        asked = len(self.calls("npm"))
+        self.assertEqual(asked, 3)
+        status, output = self.run_release("--local", **self.signed_settings())
+        self.assertEqual(status, 0, output)
+        self.assertEqual(len(self.calls("npm")), asked)
+
+    def test_the_workers_lockfile_names_no_registry(self) -> None:
+        # The repository is public and npm writes the registry it used into each "resolved" URL, so
+        # a lockfile made behind a private npm proxy would publish that host and fail npm ci
+        # everywhere else. The Worker's .npmrc tells npm to leave those URLs out.
+        worker = os.path.join(REPO_ROOT, "workers", "latest-redirect")
+        with open(os.path.join(worker, ".npmrc"), encoding="utf-8") as handle:
+            self.assertIn("omit-lockfile-registry-resolved=true", handle.read().split())
+        with open(os.path.join(worker, "package-lock.json"), encoding="utf-8") as handle:
+            lockfile = json.load(handle)
+        packages = lockfile["packages"]
+        # The pin in package.json, whatever version a change raises it to, is the one installed.
+        with open(os.path.join(worker, "package.json"), encoding="utf-8") as handle:
+            pin = json.load(handle)["devDependencies"]["wrangler"]
+        self.assertRegex(pin, r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertEqual(packages[""]["devDependencies"]["wrangler"], pin)
+        self.assertEqual(packages["node_modules/wrangler"]["version"], pin)
+        # Every package but the Worker's own entry ("") has its checksum and no URL.
+        dependencies = {name: entry for name, entry in packages.items() if name}
+        self.assertTrue(dependencies)
+        for name, entry in dependencies.items():
+            self.assertNotIn("resolved", entry, name)
+            self.assertIn("integrity", entry, name)
 
     def test_a_public_key_that_is_not_the_key_files_is_refused(self) -> None:
         status, output = self.run_release(

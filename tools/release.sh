@@ -57,7 +57,8 @@ Settings, from the environment:
   UPDATE_PUBLIC_KEY  optional; must match UPDATE_KEY_FILE's public half when set
   RELEASE_BUCKET     R2 bucket (default: downtimer-uwotm8s, the nightly channel)
   RELEASE_DOMAIN     the bucket's custom domain (default: upd8s.downtimer.jp.net)
-  WRANGLER           the wrangler executable (unset: a path on the maintainer's Mac)
+  WRANGLER           the wrangler executable (default: workers/latest-redirect's pinned copy,
+                     installed by npm ci there)
   PYTHON             interpreter for release_feed.py (default: /usr/local/bin/managed_python3)
   ALLOW_DIRTY        1 to let --dry-run build a tree with uncommitted changes (marked -mod);
                      refused for a release
@@ -141,10 +142,11 @@ RELEASE_BUCKET="${RELEASE_BUCKET:-downtimer-uwotm8s}"
 RELEASE_DOMAIN="${RELEASE_DOMAIN:-upd8s.downtimer.jp.net}"
 FEED_NAME="index.xml"
 FEED_URL="https://${RELEASE_DOMAIN}/${FEED_NAME}"
-# WRANGLER, the wrangler executable (unset: a path on the maintainer's Mac): nothing is installed,
-# and a wrangler found on PATH could be any version. Run from build/release, inside this repo, which
-# has no wrangler config.
-WRANGLER="${WRANGLER:-${HOME}/Documents/GitHub/7bridge/web/node_modules/.bin/wrangler}"
+# WRANGLER, the wrangler executable. Unset, it is the copy npm ci installs in workers/latest-redirect
+# at the version its package-lock.json pins, since a wrangler found on PATH could be any version.
+# It runs from build/release, and no directory from there up holds a wrangler config: the Worker's
+# wrangler.jsonc is in workers/latest-redirect, beside that path and not above it.
+WRANGLER="${WRANGLER:-${REPO_ROOT}/workers/latest-redirect/node_modules/.bin/wrangler}"
 PYTHON="${PYTHON:-/usr/local/bin/managed_python3}"
 SIGNING_IDENTITY="${SIGNING_IDENTITY:-}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-}"
@@ -351,7 +353,27 @@ fi
 if [ "${PUBLISH}" = 1 ]; then
     # Checked before the build, so a missing wrangler costs nothing and never strands a
     # notarized build with nowhere to go.
-    [ -x "${WRANGLER}" ] || fatal "${EXIT_NO_WRANGLER}" "no wrangler at ${WRANGLER}; set WRANGLER"
+    [ -x "${WRANGLER}" ] || fatal "${EXIT_NO_WRANGLER}" "no wrangler at ${WRANGLER}; run npm ci in workers/latest-redirect, or set WRANGLER"
+fi
+if [ "${LOCAL}" != 1 ]; then
+    # The pin against npm's latest wrangler, as a note that never stops a run: an update is a
+    # change to package.json and the lockfile, made on purpose and tested, never made here.
+    # npm missing or unanswered is said and skipped, and the timeout keeps an unreachable
+    # registry from holding the run.
+    WRANGLER_PIN="$(sed -n 's/^ *"wrangler": "\([^"]*\)".*/\1/p' "${REPO_ROOT}/workers/latest-redirect/package.json" 2>/dev/null | head -1)" || WRANGLER_PIN=""
+    WRANGLER_LATEST=""
+    if [ -n "${WRANGLER_PIN}" ] && command -v npm >/dev/null 2>&1; then
+        WRANGLER_LATEST="$(npm view wrangler version --fetch-timeout=10000 --fetch-retries=0 2>/dev/null | tail -1)" || WRANGLER_LATEST=""
+    fi
+    if [ -z "${WRANGLER_PIN}" ]; then
+        echo "$(stamp) note: no wrangler pin in workers/latest-redirect/package.json" >&2
+    elif [ -z "${WRANGLER_LATEST}" ]; then
+        echo "$(stamp) note: could not ask npm for wrangler's latest version; the pin is ${WRANGLER_PIN}" >&2
+    elif [ "${WRANGLER_LATEST}" != "${WRANGLER_PIN}" ]; then
+        echo "$(stamp) note: wrangler ${WRANGLER_PIN} is pinned and npm's latest is ${WRANGLER_LATEST}; to update, run (cd workers/latest-redirect && npm install --save-dev --save-exact wrangler@${WRANGLER_LATEST}), then the tests, then commit" >&2
+    else
+        echo "$(stamp) wrangler ${WRANGLER_PIN} is pinned, npm's latest"
+    fi
 fi
 
 # The release's name, known before anything is built: the version is build.sh's APP_VERSION line,

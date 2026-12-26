@@ -7,6 +7,8 @@ build-cache/
 # wrangler's cache and temporary files, written wherever it runs: the release and the page deploy
 # run from the checkout's root.
 .wrangler/
+# The Worker's pinned wrangler and its dependencies, installed by `npm ci` in workers/latest-redirect.
+node_modules/
 
 # generic Apple stuffs
 .DS_Store
