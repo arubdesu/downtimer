@@ -10,7 +10,7 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [0.1.0+20261226.1050] - 2026-12-26
 
-- The nightly build `0.1.0 (20261226.1050)`.
+- The nightly build `0.1.0 (20261226.1050)`, the first published under `releases/<version>/<build>/` with a git tag and a GitHub release. It includes the changes listed for the interim build `0.1.0 (20261226.0149)`, which was pulled from the feed.
 - The Git square's check uses about 50 MB of memory in place of up to 2.6 GB. To tell whether a remote has a copy of a commit only the reflog still reaches, it pipes the commits' changes from one git to the next in place of reading them all in, and it keeps the answer in `reflog-patch-matches.json`, so a run where those commits and the remote branches have not changed compares nothing. Measured on a checkout with 2,970 such commits: 2.2 GB and 3.8 s before, 48 MB and 2.7 s the first time, 35 MB and 0.35 s after.
 - Setup is actionable and in the order each step can be done: the Command Line Tools, whose git AutoPkg's recipe repos and the Git light use, AutoPkg, MacAdmins Python, then osquery and the macadmins osquery extension installed with AutoPkg. AutoPkg's and MacAdmins Python's steps can be done from the start, while the Command Line Tools install from Apple's software update feed, so checks start before that slowest step finishes. The status menu's *Setup* submenu lists each missing step by number and name with at most one short line and its actions, and Settings → Setup shows where each tool was looked for, how it installs and each command in full. AutoPkg's and MacAdmins Python's steps open the project's latest releases page and copy a short Terminal command that installs the newest matching pkg in Downloads, which also avoids the Rosetta 2 prompt that opening MacAdmins Python's pkg shows. AutoPkg's command also adds the `recipes` and `smithjw-recipes` recipe repos, which check AutoPkg and MacAdmins Python, and the step is done only once both are added: with AutoPkg installed and a repo missing, it offers only `autopkg repo-add recipes smithjw-recipes`, and Settings → Dependencies shows the same reminder under autopkg and managed_python3. The menu, the setup bar and Settings → Setup check the tools again each time they open, so an installed step leaves at once, and when MacAdmins Python arrives the first check starts on its own. The *Footprint* submenu says when a light's first footprint comes instead of *No footprint recorded yet*.
 - The third-party light no longer offers `autopkg repo-add` for a command-line tool macOS owns, such as `/usr/bin/jq`, whose upstream it never compares, and never lists Downtimer itself as work: its own updater keeps it current, and with that updater turned off (`UpdatesDisabled`) its updates are muted rather than reported.
@@ -22,11 +22,8 @@ Every release of Downtimer that is published to its update feed is listed here, 
 - MacAdmins Python is no longer listed behind its own release. Its `Python.app` says 3.15.1, while its package and the `Mac_Admins_Python` recipe say 3.15.1.80795, the Python release and the MacAdmins build number, so a version read from an app bundle takes its package receipt's version when the receipt repeats every part of it and adds a build. A re-check does the same.
 - Known issue: `0.1.0 (20261224.0757)` on a Mac without MacAdmins Python rolls back every update and refuses it, because its own watcher judges the update and counts probes that cannot run as a failed health check. Install a newer build by hand, from `https://upd8s.downtimer.jp.net/Downtimer.dmg`. Builds from `20261226.0149` on judge an update with no interpreter as healthy.
 
-## [0.1.0+20261226.0149] - 2026-12-26
-
 ### Added
 
-- The nightly build `0.1.0 (20261226.0149)`, the first published under `releases/<version>/<build>/` and the first with a git tag and a GitHub release.
 - A git tag and a GitHub release for each release: from this build on, `tools/release.sh` makes an annotated tag `v<version>-<build>` on GitHub, through `gh api`, on the commit each build is made from, and publishes a GitHub release of it with the disk image and the zip and this changelog's section as its notes, so the releases on GitHub match what the feed offers.
 - Versioned release URLs: from this build on, each build's zip and disk image live under `releases/<version>/<build>/` on the update host, and `releases/latest.json` names the newest. 0.1.0 is published at the bucket's root and stays there. A redirect for `releases/latest/` is built and tested, and is not served yet.
 - `SECURITY.md`, with private reporting through GitHub, and `/.well-known/security.txt` on the site.
@@ -56,5 +53,4 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 [Unreleased]: https://github.com/arubdesu/downtimer/commits/main
 [0.1.0+20261226.1050]: https://upd8s.downtimer.jp.net/releases/0.1.0/20261226.1050/Downtimer-0.1.0-20261226.1050.dmg
-[0.1.0+20261226.0149]: https://upd8s.downtimer.jp.net/releases/0.1.0/20261226.0149/Downtimer-0.1.0-20261226.0149.dmg
 [0.1.0]: https://upd8s.downtimer.jp.net/Downtimer-0.1.0-20261224.0757.dmg
