@@ -309,13 +309,13 @@ class ScopeSweepWaitsForSetup(unittest.TestCase):
         config = self.config(missing=("osqueryi", "autopkg"))
         with self.tools_git(present=False):
             self.assertEqual(
-                dependencies.setup_missing(config), ["osqueryi", "autopkg", "Command Line Tools"]
+                dependencies.setup_missing(config), ["autopkg", "Command Line Tools", "osqueryi"]
             )
             runs, lines = checks_autopkg.scope_check_decision(config)
         self.assertFalse(runs)
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("waiting on setup", lines[0])
-        self.assertIn("osqueryi, autopkg, Command Line Tools are present", lines[0])
+        self.assertIn("autopkg, Command Line Tools, osqueryi are present", lines[0])
         self.assertNotIn(" 0 ", lines[0], "waiting must not read as a count of none")
 
     def test_an_interpreter_below_the_bar_floor_is_not_setup_complete(self) -> None:

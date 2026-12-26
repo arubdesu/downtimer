@@ -2465,11 +2465,19 @@ Installed first, because Foundation starts a child with every signal's default a
 
 **Cost:** the VM is not a clean Mac in four ways. `sudo` needs no password, the image logs in automatically, Remote Login is on, and sleep is off. A test that depends on any of them, such as an administrator prompt's wording or what happens at the login window, is done by hand. `curl` sets no quarantine attribute, so a Safari download in the VM is still the first-download Gatekeeper test. The Gatekeeper click is manual, so `prepare` cannot run unattended. A macOS 13 VM needs an image of its own, and none is set up yet. The script needs `jq` from macOS 15 and Local Network permission for the terminal app, which only the maintainer can grant. The key pair lives in `$TMPDIR`, so a cleared one costs a password login per VM, and `authorized_keys` in a long-lived VM gathers one line per key pair.
 
+## 191. Setup is five steps in the order each one can be done, and each missing step has an action
+
+**Decided 2026-12-26 (operator).** Setup's five steps are, in this order: MacAdmins Python, which every check runs under; AutoPkg; the Command Line Tools, whose git AutoPkg's `repo-add` needs; osquery, installed with AutoPkg; and the macadmins osquery extension, installed with AutoPkg. The setup bar's segments, its *Next:* caption, the status menu's *Setup* submenu, Settings → Setup, `ToolProbe.tools`, `dependencies.DEPENDENCIES`, `dependencies.SETUP_TOOLS` and [getting-started.md](getting-started.md#before-you-install-five-tools-in-order) follow it. Every missing step has one action, in the submenu as an enabled row and in Settings → Setup as a button: MacAdmins Python opens <https://github.com/macadmins/python/releases/latest>, AutoPkg opens <https://github.com/autopkg/autopkg/releases/latest>, the Command Line Tools copy `xcode-select --install`, osquery copies `autopkg repo-add keeleysam-recipes && autopkg run osquery.install`, and the extension copies `autopkg repo-add zentral-recipes && autopkg run macadmins-extension.install`. Both recipes check the vendor's signature before installing: keeleysam's osquery download recipe runs CodeSignatureVerifier on the pkg against *Developer ID Installer: OSQUERY A Series of LF Projects, LLC (3522FA9PXF)*, and zentral's extension download recipe checks `macadmins_extension.ext` against a requirement for Team ID T4SK8ZXCXG. While AutoPkg or the Command Line Tools is missing, osquery's and the extension's rows name the one to add first and offer no command. A copy or an open says so in place: the submenu's row reads *Copied …* or *Opened …* the next time it opens, and the Settings button reads *Copied* or *Opened* while the status line names what was copied. Downtimer runs no install itself. `SetupSteps.pythonInstallCommand` is the one place to add MacAdmins Python's AutoPkg `.install` command once upstream has a recipe. Before a light's first footprint, the *Footprint* submenu says when it comes: never while MacAdmins Python is missing, with *Open Setup…*; by the next scheduled check's latest start when `status.json` has the light's last check and the bundle has its agent plist; otherwise after its first check, with *Run all checks* (⌘R) to record one now.
+
+**Why:** on a clean macOS 27.3 VM on 2026-12-26 the *Setup* submenu was disabled text and Settings → Setup plain *present*/*missing* rows, so a first-time user had nothing to click and had to find each tool alone. The old order put osquery and the extension before AutoPkg, which made a person install by hand two tools AutoPkg installs, with their signatures checked, once it exists. The *Footprint* submenu read *No footprint recorded yet* with no hint of when that changes.
+
+**Cost:** the order differs from the lights' order, so `dependencies.json` and the Dependencies tab list AutoPkg and git before osquery. The two AutoPkg commands trust two community recipe repositories and the recipe names `osquery.install` and `macadmins-extension.install`, which another recipe repository added later could shadow. A releases page is only a page: the person still picks the pkg there. The submenu's confirmation shows only after the menu is opened again, because a menu closes when a row is chosen. The footprint estimate reads the agent's `--splay`, not a `SplaySeconds` preference, and a Mac that slept past it falls back to the general wording.
+
 ## What we chose not to do
 
 An option rejected, a claim that proved false, and a feature held back. Each is here because the reasoning behind it is plausible enough to arrive at again, and rediscovering why it fails costs more than reading it.
 
-## 191. Partial clone (`--filter=blob:none`) — rejected
+## 192. Partial clone (`--filter=blob:none`) — rejected
 
 **The anti-pattern:** adopting a technique because a neighboring tool uses it well, without checking that the question it answers is the question you have.
 
@@ -2481,7 +2489,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none for the recipe repos. If downtimer ever caches reference repositories of its own, revisit — that is exactly the case partial clone is for.
 
-## 192. osquery *can* reach upstream — retracted claim
+## 193. osquery *can* reach upstream — retracted claim
 
 **The anti-pattern:** asserting a dependency's limits from familiarity rather than from its table list, then designing around a wall that was never there. This one was repeated confidently several times before anybody checked, which is why it is kept.
 
@@ -2491,7 +2499,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost / limits:** no auth headers, so `api.github.com` sits at 60 requests/hour unauthenticated — which is what genuinely rules out pre-commit hook currency, rather than any lack of capability. One request per row and no caching, so `GROUP BY` or a `DISTINCT` subquery is load-bearing, not cosmetic.
 
-## 193. Fuzzy duration expectations in the UI — deferred
+## 194. Fuzzy duration expectations in the UI — deferred
 
 **A decision withheld rather than made:** the honest version needs duration data across many runs, and a plausible-sounding threshold ladder invented without it would be worse than showing nothing. Tracked as T27 in `design-blockage-and-todos.md`, unblocked by the churn history as it accumulates.
 
@@ -2510,7 +2518,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Worth knowing before designing it:** the three lights differ by an order of magnitude — 9.8s, 8.0s and 1.5s on the same run — and light 3's cheapest path is the one currently taken. Any estimate that treats "a re-scan" as one duration will be wrong about two of the three.
 
-## 194. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
+## 195. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
 
 **Rejected for now:** teaching `downtimer-provenance` to read Spotlight so light 3 keeps its Spotlight answers without osqueryi.
 
@@ -2520,7 +2528,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none measured. Two levers would change that and are recorded in T1: reading munki's usage database with Python's `sqlite3` would free the disuse check from osquery, and an `NSMetadataQuery` for application bundles in the helper could stand in for the `apps`-table scope sweep.
 
-## 195. One default per setting through `dtconfig.setting` for location settings — rejected
+## 196. One default per setting through `dtconfig.setting` for location settings — rejected
 
 **Rejected:** reading the twelve paths and lists that fall back to empty in code (`StatusPath` in eight modules, `AutopkgRecipeMapPath`, `AutopkgCacheDir`, `AutopkgAppDirs`, `GitRoots`, `AutopkgOverrideDirs`, `AutopkgCliSearchPath`, `SofaFeedURL`, the usage database and three munki paths) through `dtconfig.setting`, so each had one default.
 

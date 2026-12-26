@@ -1,8 +1,13 @@
 import AppKit
 
-/// The status menu's setup bar: five milestones from a raw install, in the order a person meets
-/// them, each segment the same width whatever it unlocks, and the Git light as a notch outside
+/// The status menu's setup bar: five milestones from a raw install, in the order a person can
+/// add them, each segment the same width whatever it unlocks, and the Git light as a notch outside
 /// the bar that never counts toward complete, because a person who never wants it has finished.
+///
+/// The order is decision *Setup is five steps in the order each one can be done, and each
+/// missing step has an action*: MacAdmins Python, which every check runs under; AutoPkg; the
+/// Command Line Tools, whose git AutoPkg's `repo-add` needs; then osquery and the macadmins
+/// extension, which AutoPkg installs. `SetupSteps` holds each step's action.
 ///
 /// `state(probe:gitEnabled:gitHasRun:)` decides everything a reader sees and draws nothing, so a
 /// test asserts the segments and the caption without a menu; `image(for:size:)` draws that state
@@ -10,17 +15,17 @@ import AppKit
 /// `labelColor`, like the triangle, because setup is not a verdict.
 enum SetupProgress {
     enum Milestone: CaseIterable, Equatable {
-        case checksRun, osquery, sofa, autopkg, commandLineTools
+        case checksRun, autopkg, commandLineTools, osquery, sofa
 
         /// The `ToolProbe.tools` name whose presence fills it; nil for the Command Line Tools,
         /// which `ToolProbe.Result.commandLineToolsGit` answers.
         var toolName: String? {
             switch self {
             case .checksRun: return "managed_python3"
-            case .osquery: return "osqueryi"
-            case .sofa: return "macadmins_extension"
             case .autopkg: return "autopkg"
             case .commandLineTools: return nil
+            case .osquery: return "osqueryi"
+            case .sofa: return "macadmins_extension"
             }
         }
     }

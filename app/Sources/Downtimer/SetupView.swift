@@ -21,8 +21,8 @@ struct SetupView: View {
             heading("Setup")
             note(summary)
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(model.probe.findings, id: \.tool.name) { finding in
-                    toolRow(finding)
+                ForEach(model.steps, id: \.milestone) { step in
+                    stepRow(step)
                 }
             }
             if !model.status.isEmpty {
@@ -40,7 +40,7 @@ struct SetupView: View {
     }
 
     private var summary: String {
-        let missing = model.probe.missing.count
+        let missing = model.missingSteps
         guard missing > 0 else {
             return "Every tool the lights you have turned on need is where the daemon looks for "
                 + "it. The daemon's preflight on the Dependencies tab still checks each one's "
@@ -53,15 +53,39 @@ struct SetupView: View {
             """)
     }
 
-    private func toolRow(_ finding: ToolProbe.Finding) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text((finding.isPresent ? "present  " : "missing  ") + finding.line)
+    /// One step: its line, and while it is missing what adding it unlocks and its button, or
+    /// the earlier steps its command waits on. Not private, so a test can measure one row.
+    func stepRow(_ step: SetupSteps.Row) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text((step.isPresent ? "present  " : "missing  ") + step.line)
                 .font(Font(Typography.mono))
                 .fixedSize(horizontal: false, vertical: true)
-            if !finding.isPresent {
-                Text(model.probe.hint(for: finding.tool)).font(Font(Typography.secondary))
+            if !step.isPresent {
+                stepDetails(step).padding(.leading, 28)
+            }
+        }
+    }
+
+    /// What adding the step unlocks, then its button, or the earlier steps it waits on.
+    private func stepDetails(_ step: SetupSteps.Row) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(step.hint).font(Font(Typography.secondary))
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let action = step.action {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Button(model.performed == step.milestone ? action.doneTitle : action.title) {
+                        model.perform(step)
+                    }
+                    .fixedSize()
+                    if case .copyCommand(let command) = action {
+                        Text(command).font(Font(Typography.mono)).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } else {
+                Text(SetupSteps.waitingText(step.waitingOn)).font(Font(Typography.secondary))
                     .foregroundColor(.secondary)
-                    .padding(.leading, 28)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

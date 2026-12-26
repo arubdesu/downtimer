@@ -688,7 +688,7 @@ flowchart LR
 | `self_updaters.py` | 1003 | 1 | **0** |
 | `rosetta.py` | 970 | 0 | **0** |
 | `munki_managed.py` | 948 | 12 | **0** |
-| `dependencies.py` | 910 | 7 | **0** |
+| `dependencies.py` | 914 | 7 | **0** |
 | `app_leftovers.py` | 907 | 0 | **0** |
 | `team_managed.py` | 890 | 0 | **0** |
 | `cache_prune.py` | 884 | 1 | **0** |
