@@ -740,8 +740,10 @@ class OnlyWhatALightReadsIsMeasuredAndOnlyWhenItChanged(unittest.TestCase):
         refusing: List[bool] = []
         meanwhile_ran: List[bool] = []
 
+        # managed_python3 is measured after autopkg in DEPENDENCIES' order, so the other pass
+        # runs once this one has accepted autopkg.
         def measured(name: str, config: Dict[str, Any], path: str = "") -> dependencies.Verdict:
-            if name == "git" and not meanwhile_ran:
+            if name == "managed_python3" and not meanwhile_ran:
                 meanwhile_ran.append(True)
                 refusing.append(True)
                 dependencies.measure_all(self.config, self.support)

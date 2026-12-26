@@ -5,10 +5,11 @@ import AppKit
 /// the bar that never counts toward complete, because a person who never wants it has finished.
 ///
 /// The order is decision *Setup is five steps in the order each one can be done, and each
-/// missing step has an action*: AutoPkg, which runs on its own bundled Python; the Command Line
-/// Tools, whose git AutoPkg's `repo-add` needs; MacAdmins Python, which every check runs under;
-/// then osquery and the macadmins extension, which AutoPkg installs. `SetupSteps` holds each
-/// step's action.
+/// missing step has an action*: the Command Line Tools, whose git AutoPkg's `repo-add` and the
+/// Git light need; AutoPkg, which runs on its own bundled Python, complete once the recipe repos
+/// that check it and MacAdmins Python are added; MacAdmins Python, which every check runs under;
+/// then osquery and the macadmins extension, which AutoPkg installs.
+/// `SetupSteps` holds each step's action.
 ///
 /// `state(probe:gitEnabled:gitHasRun:)` decides everything a reader sees and draws nothing, so a
 /// test asserts the segments and the caption without a menu; `image(for:size:)` draws that state
@@ -16,14 +17,14 @@ import AppKit
 /// `labelColor`, like the triangle, because setup is not a verdict.
 enum SetupProgress {
     enum Milestone: CaseIterable, Equatable {
-        case autopkg, commandLineTools, checksRun, osquery, sofa
+        case commandLineTools, autopkg, checksRun, osquery, sofa
 
         /// The `ToolProbe.tools` name whose presence fills it; nil for the Command Line Tools,
         /// which `ToolProbe.Result.commandLineToolsGit` answers.
         var toolName: String? {
             switch self {
-            case .autopkg: return "autopkg"
             case .commandLineTools: return nil
+            case .autopkg: return "autopkg"
             case .checksRun: return "managed_python3"
             case .osquery: return "osqueryi"
             case .sofa: return "macadmins_extension"
@@ -50,7 +51,9 @@ enum SetupProgress {
         let segments = Milestone.allCases.map { milestone -> SegmentState in
             let present: Bool?
             if let name = milestone.toolName {
-                present = probe.findings.first { $0.tool.name == name }?.isPresent
+                // AutoPkg fills its segment only once its recipe repos are added too.
+                let found = probe.findings.first { $0.tool.name == name }?.isPresent
+                present = found.map { $0 && !(milestone == .autopkg && probe.recipeReposMissing) }
             } else {
                 present = probe.commandLineToolsGit
             }
@@ -89,13 +92,17 @@ enum SetupProgress {
             return localized("Next: osquery, to read when \(apps) apps were last used")
         case .sofa:
             return localized("Next: the macadmins extension, to compare macOS with SOFA")
+        case .autopkg where probe.recipeReposMissing:
+            return localized("Next: AutoPkg's recipe repos, to check AutoPkg and MacAdmins Python")
         case .autopkg:
             guard let apps = probe.count(.apps, for: "autopkg") else {
                 return localized("Next: AutoPkg, to check apps against their recipes")
             }
             return localized("Next: AutoPkg, to check \(apps) more apps")
         case .commandLineTools:
-            return localized("Next: Command Line Tools, so AutoPkg can add recipe repos")
+            return localized("""
+                Next: Command Line Tools, whose git AutoPkg's recipe repos and the Git light need
+                """)
         }
     }
 

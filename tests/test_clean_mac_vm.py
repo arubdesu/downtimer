@@ -96,7 +96,18 @@ FAKES: Dict[str, str] = {
         echo stopped >"${FAKE_VMS}/$3" ;;
     run)
         [ -z "${FAKE_TART_RUN_FAIL:-}" ] || { echo "the VM failed to boot" >&2; exit 1; }
+        # The first FAKE_TART_RUN_VZ_FAILS starts fail as the real one did on 2026-12-26.
+        started=$(($(cat "${FAKE_VMS}.runs" 2>/dev/null || echo 0) + 1))
+        echo "${started}" >"${FAKE_VMS}.runs"
+        if [ "${started}" -le "${FAKE_TART_RUN_VZ_FAILS:-0}" ]; then
+            echo 'Error Domain=VZErrorDomain Code=1 "The virtual machine failed to start."' >&2
+            echo 'UserInfo={NSLocalizedFailure=Internal Virtualization error.}' >&2
+            exit 1
+        fi
         echo running >"${FAKE_VMS}/$2" ;;
+    delete)
+        [ -e "${FAKE_VMS}/$2" ] || exit 1
+        rm "${FAKE_VMS}/$2" ;;
     ip)
         [ -z "${FAKE_TART_NO_IP:-}" ] || exit 1
         [ "$(cat "${FAKE_VMS}/$2")" = running ] || exit 1
@@ -218,6 +229,7 @@ class VMFixture(unittest.TestCase):
             "VM_STATE_DIR": self.state,
             "VM_WAIT_TRIES": "3",
             "VM_POLL_SECONDS": "0",
+            "VM_START_RETRY_SECONDS": "0",
             "FAKE_LOG": self.log,
             "FAKE_VMS": self.vms,
             "FAKE_IP": VM_IP,
@@ -373,6 +385,17 @@ class Prepare(VMFixture):
     def test_a_vm_that_does_not_start_stops_with_exit_7(self) -> None:
         result = self.run_script("prepare", FAKE_TART_RUN_FAIL="1")
         self.assert_fatal(result, 7, "the VM failed to boot")
+        runs = [call for call in self.calls("tart") if call.startswith("tart run ")]
+        self.assertEqual(len(runs), 1, "a failure that is not VZErrorDomain is not retried")
+        self.assertEqual(self.vm_state("golden-gate-prepped"), "stopped")
+
+    def test_prepare_starts_once_more_after_a_virtualization_error(self) -> None:
+        status, output = self.run_script("prepare", stdin="\n", FAKE_TART_RUN_VZ_FAILS="1")
+        self.assertEqual(status, 0, output)
+        self.assertIn("starting it once more", output)
+        runs = [call for call in self.calls("tart") if call.startswith("tart run ")]
+        self.assertEqual(runs, ["tart run golden-gate-prepped"] * 2)
+        self.assertEqual(self.vm_state("golden-gate-prepped"), "stopped")
 
     def test_no_address_stops_with_exit_8(self) -> None:
         self.assert_fatal(self.run_script("prepare", FAKE_TART_NO_IP="1"), 8, "gave no address")
@@ -458,6 +481,26 @@ class NewInstallTimeline(VMFixture):
         self.assertEqual(self.askpass_count(), 1)
         self.assertEqual(self.authorized_lines(), [self.public_key_line()])
         self.assert_every_ssh_call_skips_the_agent()
+
+    def test_a_virtualization_error_on_the_first_start_is_started_once_more(self) -> None:
+        status, output = self.run_script("new", "test-1", FAKE_TART_RUN_VZ_FAILS="1")
+        self.assertEqual(status, 0, output)
+        self.assertIn("ended with a Virtualization framework error", output)
+        runs = [call for call in self.calls("tart") if call.startswith("tart run ")]
+        self.assertEqual(runs, ["tart run test-1", "tart run test-1"])
+        self.assertEqual(self.vm_state("test-1"), "running")
+        self.assertEqual([call for call in self.calls("tart") if " delete " in call], [])
+
+    def test_a_second_failed_start_deletes_the_clone_and_stops_with_exit_7(self) -> None:
+        result = self.run_script("new", "test-1", FAKE_TART_RUN_VZ_FAILS="2")
+        self.assert_fatal(result, 7, "Internal Virtualization error.")
+        runs = [call for call in self.calls("tart") if call.startswith("tart run ")]
+        self.assertEqual(len(runs), 2, result[1])
+        self.assertIn("tart delete test-1", self.calls("tart"))
+        self.assertFalse(os.path.exists(os.path.join(self.vms, "test-1")))
+        self.assertEqual(self.vm_state("golden-gate-prepped"), "stopped", "the base is kept")
+        status, output = self.run_script("new", "test-1")
+        self.assertEqual(status, 0, "the name is free again: " + output)
 
     def test_a_vm_that_takes_the_key_needs_no_password(self) -> None:
         self.run_script("new", "test-1")

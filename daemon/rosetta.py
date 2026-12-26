@@ -472,6 +472,8 @@ def owner_note(state: str, recipe: str, override_path: str) -> str:
         "apple_bundled": "macOS ships it",
         "in_house": "built in-house, with no upstream recipe",
         "toolbox_managed": "JetBrains Toolbox delivers it",
+        "updates_itself": "Downtimer's own updater delivers it",
+        "updates_off": "Downtimer's own updater is turned off",
     }
     if state in owners:
         return owners[state]

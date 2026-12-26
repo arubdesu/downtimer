@@ -17,7 +17,8 @@ import plistlib
 import shutil
 import tempfile
 import unittest
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+from unittest import mock
 
 import app_provenance
 import app_usage
@@ -387,6 +388,74 @@ class WhereTheBundleLands(TempRoot):
         self.assertTrue(
             any(line.startswith("    no executable: " + URL_HANDLER + " (") for line in lines)
         )
+
+
+class DowntimerUpdatesItself(TempRoot):
+    """Downtimer's own bundle is its updater's, wherever it is installed: never `no_recipe`."""
+
+    DOWNTIMER_INFO = {
+        "CFBundleExecutable": "Downtimer",
+        "CFBundleIdentifier": "com.github.arubdesu.downtimer",
+        "CFBundleName": "Downtimer",
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": "0.1.0",
+    }
+
+    def entries(self, roots: List[str], adhoc: List[str]) -> List[checks_autopkg.MapEntry]:
+        return checks_autopkg.refresh_map_entries(
+            checks_autopkg.scan_installed_apps(roots),
+            {},
+            {},
+            {},
+            usage_index(),
+            managed_index(),
+            provenance_index(adhoc),
+            set(),
+            {},
+            "",
+        )
+
+    def preferences(self, values: Dict[str, Any]) -> Any:
+        # The user's real domain is never read: the updater's switch comes from `values`.
+        return mock.patch.object(
+            checks_autopkg.dtcommon, "effective_preferences", return_value=(values, {})
+        )
+
+    def test_its_own_bundle_is_covered_elsewhere_in_either_applications_folder(self) -> None:
+        home_apps = os.path.join(self.root, "home", "Applications")
+        os.makedirs(home_apps)
+        cases: Tuple[Tuple[Dict[str, Any], str], ...] = (
+            ({}, checks_autopkg.STATE_UPDATES_ITSELF),
+            ({"UpdatesDisabled": False}, checks_autopkg.STATE_UPDATES_ITSELF),
+            ({"UpdatesDisabled": True}, checks_autopkg.STATE_UPDATES_OFF),
+        )
+        for root in (self.apps, home_apps):
+            for values, state in cases:
+                with self.subTest(root=root, values=values), self.preferences(values):
+                    bundle = make_bundle(root, "Downtimer", self.DOWNTIMER_INFO, "Downtimer")
+                    # Ad hoc signed, as a development build is, which would otherwise read
+                    # in-house.
+                    (entry,) = self.entries([root], [bundle])
+                    self.assertEqual(entry["state"], state)
+                    self.assertIn(entry["state"], checks_autopkg.COVERED_ELSEWHERE_STATES)
+                    self.assertIn(entry["state"], resolutions.MAP_STATES_UNREPORTED)
+                    shutil.rmtree(bundle)
+
+    def test_neither_state_is_listed_as_work(self) -> None:
+        for state in (checks_autopkg.STATE_UPDATES_ITSELF, checks_autopkg.STATE_UPDATES_OFF):
+            with self.subTest(state=state):
+                recipe_map = {"entries": [{"app": "Downtimer", "state": state}]}
+                block = coverage_report.render_apps(recipe_map)
+                self.assertNotIn("unrecognized state", block)
+                self.assertIn("so 0 are in scope", block)
+
+    def test_another_app_with_no_recipe_is_still_no_recipe(self) -> None:
+        # The control: the same bundle under another identifier reaches `no_recipe`.
+        info = dict(self.DOWNTIMER_INFO, CFBundleIdentifier="com.example.notdowntimer")
+        make_bundle(self.apps, "Downtimer", info, "Downtimer")
+        with self.preferences({"UpdatesDisabled": True}):
+            (entry,) = self.entries([self.apps], [])
+        self.assertEqual(entry["state"], checks_autopkg.STATE_NO_RECIPE)
 
 
 class CoverageReportCountsItOutOfScope(unittest.TestCase):

@@ -40,6 +40,9 @@ Settings, from the environment:
   VM_LOG_HOURS    how far back timeline reads the unified log (default: 6)
   VM_WAIT_TRIES   how many times a wait asks before it stops (default: 90)
   VM_POLL_SECONDS the pause between those asks (default: 2)
+  VM_START_RETRY_SECONDS
+                  the pause before tart run is tried once more after a Virtualization
+                  framework (VZErrorDomain) failure (default: 5)
 USAGE
 }
 
@@ -82,6 +85,7 @@ UPDATE_HOST="${UPDATE_HOST:-upd8s.downtimer.jp.net}"
 VM_LOG_HOURS="${VM_LOG_HOURS:-6}"
 VM_WAIT_TRIES="${VM_WAIT_TRIES:-90}"
 VM_POLL_SECONDS="${VM_POLL_SECONDS:-2}"
+VM_START_RETRY_SECONDS="${VM_START_RETRY_SECONDS:-5}"
 # Said with every failure to reach a VM, since it is the cause the script cannot see or fix.
 LOCAL_NETWORK_HINT="if ssh or nc said \"No route to host\", give the terminal app Local Network permission in System Settings > Privacy & Security > Local Network"
 
@@ -165,18 +169,21 @@ require_absent() {
 # hands the same addresses to the next clone and each clone has its own host key.
 known_hosts_for() { echo "${VM_STATE_DIR}/$1.known_hosts"; }
 
+# The VM this run cloned, the only one start_vm deletes when it cannot start it.
+CLONED_VM=""
 clone_vm() {
     local source="$1" target="$2"
     say "cloning ${source} to ${target}"
     tart clone "${source}" "${target}" || fatal "${EXIT_CLONE}" "tart clone ${source} ${target} failed"
+    CLONED_VM="${target}"
     rm -f "$(known_hosts_for "${target}")"
 }
 
 # tart run stays in the foreground for as long as the VM runs and owns its window, so it runs in
-# the background with its output in the state folder, and outlives this script.
-start_vm() {
-    local name="$1" output="${VM_STATE_DIR}/$1.tart-run.log" runner try
-    say "starting ${name} (its window opens; tart run's output goes to ${output})"
+# the background with its output in the state folder, and outlives this script. Returns 0 once
+# the VM is running, 1 when tart run ended before that, and 2 when the looks ran out.
+launch_vm() {
+    local name="$1" output="$2" runner try
     nohup tart run "${name}" >"${output}" 2>&1 </dev/null &
     runner=$!
     disown "${runner}" 2>/dev/null || true
@@ -185,11 +192,36 @@ start_vm() {
         # Asked again once tart run has ended, since it may have ended after the look above.
         if ! kill -0 "${runner}" 2>/dev/null; then
             [ "$(vm_state "${name}")" = running ] && return 0
-            fatal "${EXIT_START}" "tart run ${name} ended before the VM was running: $(tail -n 3 "${output}" 2>/dev/null | tr '\n' ' ')"
+            return 1
         fi
         sleep "${VM_POLL_SECONDS}"
     done
-    fatal "${EXIT_START}" "${name} was not running after ${VM_WAIT_TRIES} looks; tart run's output is in ${output}"
+    return 2
+}
+
+# A tart run that ends with a VZErrorDomain error ("The virtual machine failed to start. …
+# Internal Virtualization error.") is started once more after VM_START_RETRY_SECONDS, because a
+# second tart run right after it has started the VM each time it happened. When that second start
+# fails too, the clone this run made is deleted, so the same name works on the next run.
+start_vm() {
+    local name="$1" output="${VM_STATE_DIR}/$1.tart-run.log" status=0
+    say "starting ${name} (its window opens; tart run's output goes to ${output})"
+    launch_vm "${name}" "${output}" || status=$?
+    if [ "${status}" -eq 1 ] && grep -q VZErrorDomain "${output}" 2>/dev/null; then
+        say "tart run ${name} ended with a Virtualization framework error; starting it once more in ${VM_START_RETRY_SECONDS}s"
+        sleep "${VM_START_RETRY_SECONDS}"
+        status=0
+        launch_vm "${name}" "${output}" || status=$?
+        if [ "${status}" -ne 0 ] && [ "${name}" = "${CLONED_VM}" ]; then
+            say "deleting ${name}, which this run cloned, so the name can be used again"
+            tart delete "${name}" || say "tart delete ${name} failed; delete it before using the name again"
+        fi
+    fi
+    case "${status}" in
+        0) return 0 ;;
+        1) fatal "${EXIT_START}" "tart run ${name} ended before the VM was running: $(tail -n 3 "${output}" 2>/dev/null | tr '\n' ' ')" ;;
+        *) fatal "${EXIT_START}" "${name} was not running after ${VM_WAIT_TRIES} looks; tart run's output is in ${output}" ;;
+    esac
 }
 
 VM_IP=""

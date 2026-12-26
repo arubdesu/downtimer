@@ -41,9 +41,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// registers. `refreshIcon` registers or unregisters the agent when the setting moves away
     /// from it, whether Settings or `defaults write` moved it.
     private var gitAgentApplied: Bool?
-    /// The app's own probe of the tools the enabled lights need, taken on every refresh: with
-    /// `managed_python3` missing no daemon runs, so nothing else could say setup is incomplete.
+    /// The app's own probe of the tools the enabled lights need, taken on every refresh and
+    /// every time the status menu opens (`applyProbe`): with `managed_python3` missing no daemon
+    /// runs, so nothing else could say setup is incomplete.
     private var toolProbe = ToolProbe.Result.unprobed
+    /// Set once this run started the first check because MacAdmins Python arrived, so it starts
+    /// only once.
+    private var firstCheckStarted = false
     /// The last action chosen from the *Setup* submenu, which its row confirms on the next open.
     private var setupPerformed: SetupSteps.Action?
     private var animationTimer: Timer?
@@ -327,7 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func refreshIcon() {
         gitLightEnabled = AppConfig.gitLightEnabled()
         syncGitAgent()
-        toolProbe = ToolProbe.probe(gitEnabled: gitLightEnabled)
+        applyProbe(ToolProbe.probe(gitEnabled: gitLightEnabled))
         switch StatusStore.load() {
         case .success(let status):
             let stale = StatusStore.isStale(status)
@@ -341,6 +345,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             baseTooltip = "Downtimer: no status yet (\(error.localizedDescription))"
         }
         renderIcon()
+    }
+
+    /// Takes a fresh probe: drops a *Setup* action's confirmation once its step is present, and
+    /// starts every enabled light's check, once, when MacAdmins Python has just arrived, so a
+    /// new Mac shows lights without anybody finding *Run all checks*. The agents' own runs wait
+    /// out their interval after a launch whose checks found no interpreter.
+    private func applyProbe(_ probe: ToolProbe.Result) {
+        let previous = toolProbe
+        toolProbe = probe
+        setupPerformed = SetupSteps.stillPending(setupPerformed, rows: SetupSteps.rows(probe: probe))
+        if Self.interpreterArrived(previous: previous, current: probe), !firstCheckStarted {
+            firstCheckStarted = true
+            logAgentLine("Downtimer: setup: MacAdmins Python arrived; starting the first check")
+            runCheckNow()
+        }
+    }
+
+    /// True when the previous probe found no interpreter and this one finds it: the moment
+    /// checks can first run. An unprobed previous result is not a missing one, so a launch with
+    /// the interpreter in place starts nothing here.
+    static func interpreterArrived(previous: ToolProbe.Result, current: ToolProbe.Result) -> Bool {
+        previous.interpreterMissing && !current.interpreterMissing
+            && current.findings.contains {
+                $0.tool.requiredBy == ToolProbe.pythonRequiredBy && $0.isPresent
+            }
     }
 
     /// Registers the Git agent when the light was turned on, and unregisters it when it was
@@ -855,7 +884,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainMenu.beginWindowedSession()
     }
 
-    /// A *Setup* submenu row's action: opens a pkg's download or copies the command, and
+    /// A *Setup* submenu row's action: opens a releases page or copies the command, and
     /// remembers it so the row reads as done the next time the submenu opens. Runs nothing.
     @objc func performSetupAction(_ sender: NSMenuItem) {
         guard let action = (sender.representedObject as? SetupActionBox)?.action else { return }
@@ -1042,11 +1071,13 @@ extension AppDelegate: NSMenuDelegate {
         }
     }
 
-    /// When each light's first footprint comes: never while MacAdmins Python is missing, by its
-    /// next scheduled check when status.json has its last check and its agent plist is in the
+    /// When each light's first footprint comes: never while MacAdmins Python is missing, when the
+    /// running check finishes while one of that light's is running (`busy`), by its next
+    /// scheduled check when status.json has its last check and its agent plist is in the
     /// bundle, else after its first check.
     static func footprintFirstRecording(
-        probe: ToolProbe.Result, status: Status?, now: Date, bundle: Bundle = .main
+        probe: ToolProbe.Result, status: Status?, now: Date, bundle: Bundle = .main,
+        busy: Set<String> = []
     ) -> (String) -> FootprintMenu.FirstRecording {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
@@ -1058,9 +1089,16 @@ extension AppDelegate: NSMenuDelegate {
                 schedule: FootprintMenu.schedule(
                     plist: FootprintMenu.agentPlist(light: light, bundle: bundle)
                 ),
-                now: now
+                now: now, running: busy.contains(light)
             )
         }
+    }
+
+    /// The menu's first row while there is no status.json: says a check is running when one is.
+    static func noStatusTitle(checking: Bool) -> String {
+        checking
+            ? localized("No status yet — the first check is running")
+            : localized("No status yet — run a check")
     }
 
     /// The lights the *Footprint* submenu lists, in the icon's order: the Git light only when on.
@@ -1094,6 +1132,11 @@ extension AppDelegate: NSMenuDelegate {
         guard menu === statusItem?.menu else { return }
         menu.autoenablesItems = false
         menu.removeAllItems()
+        // Installs happen in Terminal, outside the support folder the watcher covers, so the
+        // probe the last refresh cached can be a minute old: the menu, its Setup submenu and
+        // the setup bar read a fresh one, and the icon's triangle follows it.
+        applyProbe(ToolProbe.probe(gitEnabled: gitLightEnabled))
+        renderIcon()
         findingsMenuLights.removeAll()
         // One read of resolutions.json for the whole menu, where the count and each of the three
         // submenus used to parse it separately. The seen store is re-read rather than trusted
@@ -1108,7 +1151,7 @@ extension AppDelegate: NSMenuDelegate {
             addStatusItems(to: menu, status: status, findings: menuFindings)
         case .failure:
             let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            item.attributedTitle = Typography.menuItem(localized("No status yet — run a check"))
+            item.attributedTitle = Typography.menuItem(Self.noStatusTitle(checking: !busyLights.isEmpty))
             item.isEnabled = false
             menu.addItem(item)
             menu.addItem(Self.buildInfoMenuItem(identity: .main))
@@ -1122,7 +1165,7 @@ extension AppDelegate: NSMenuDelegate {
                 document: FootprintMenu.load(),
                 lights: Self.footprintLights(gitEnabled: gitLightEnabled),
                 first: Self.footprintFirstRecording(
-                    probe: toolProbe, status: try? loaded.get(), now: Date()
+                    probe: toolProbe, status: try? loaded.get(), now: Date(), busy: busyLights
                 ),
                 setupTarget: self
             ))
@@ -1597,18 +1640,23 @@ extension AppDelegate: NSMenuDelegate {
     }
 
     /// The menu's row for the setup triangle, with a submenu naming each missing step in setup's
-    /// order (`SetupSteps.rows`): the probe's line, what adding it would add (counted where the
-    /// last run counted it), a row per sentence of its notes on how its pkg installs, and an
-    /// enabled row per action that opens a pkg's download or copies a command (AutoPkg and
-    /// MacAdmins Python have both). A step whose command needs an earlier missing step has a
-    /// disabled row naming that step instead. `performed`, the last action chosen from this submenu, reads as its
-    /// confirmation the next time the submenu opens. Nil when nothing is missing. Static, with
+    /// order (`SetupSteps.rows`), short enough to scan and never wider than a menu: the step's
+    /// numbered title (`Row.title`, no path), at most one short dimmed line (`Row.menuNote`:
+    /// what it waits on, or that it can be done while the Command Line Tools install), then an
+    /// enabled row per action by its short label (`Action.menuTitle`, never the command). A step
+    /// already present has no rows. A waiting action (`Row.waitingAction`) is left out here and
+    /// shown disabled in Settings → Setup. `performed`, the last action chosen from this
+    /// submenu, reads as its short confirmation the next time the submenu opens, while its step
+    /// is still missing (`SetupSteps.stillPending`). Nil when nothing is missing. Static, with
     /// the target injected, so a test can read the rows without `NSApp`.
     static func setupMenuItem(
-        probe: ToolProbe.Result, target: AnyObject?, performed: SetupSteps.Action? = nil
+        probe: ToolProbe.Result, target: AnyObject?, performed: SetupSteps.Action? = nil,
+        installCommand: String? = SetupSteps.pythonInstallCommand
     ) -> NSMenuItem? {
-        let missing = SetupSteps.rows(probe: probe).filter { !$0.isPresent }
+        let rows = SetupSteps.rows(probe: probe, installCommand: installCommand)
+        let missing = rows.filter { !$0.isPresent }
         guard !missing.isEmpty else { return nil }
+        let performed = SetupSteps.stillPending(performed, rows: rows)
         let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         item.attributedTitle = Typography.menuVerdict(
             marker: StatusIndicatorImage.setupMarker,
@@ -1617,37 +1665,26 @@ extension AppDelegate: NSMenuDelegate {
         )
         let submenu = NSMenu()
         submenu.autoenablesItems = false
-        for step in missing {
+        for (index, step) in missing.enumerated() {
+            if index > 0 { submenu.addItem(.separator()) }
             let row = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            row.attributedTitle = Typography.menuItem(step.line)
+            row.attributedTitle = Typography.menuItem(step.title)
             row.isEnabled = false
             submenu.addItem(row)
-            let hint = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            hint.attributedTitle = Typography.menuItem("  " + step.hint, secondary: true)
-            hint.isEnabled = false
-            submenu.addItem(hint)
-            for note in step.notes {
-                let row = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-                row.attributedTitle = Typography.menuItem("  " + note, secondary: true)
-                row.isEnabled = false
-                submenu.addItem(row)
+            if let note = step.menuNote {
+                let line = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+                line.attributedTitle = Typography.menuItem("  " + note, secondary: true)
+                line.isEnabled = false
+                submenu.addItem(line)
             }
             for action in step.actions {
                 let act = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-                let text = action == performed ? action.confirmation : action.menuTitle
+                let text = action == performed ? action.menuConfirmation : action.menuTitle
                 act.attributedTitle = Typography.menuItem("  " + text)
                 act.action = #selector(performSetupAction(_:))
                 act.target = target
                 act.representedObject = SetupActionBox(action)
                 act.isEnabled = true
-                submenu.addItem(act)
-            }
-            if step.actions.isEmpty {
-                let act = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-                act.attributedTitle = Typography.menuItem(
-                    "  " + SetupSteps.waitingText(step.waitingOn), secondary: true
-                )
-                act.isEnabled = false
                 submenu.addItem(act)
             }
         }

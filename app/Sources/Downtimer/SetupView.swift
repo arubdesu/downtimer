@@ -66,8 +66,8 @@ struct SetupView: View {
         }
     }
 
-    /// What adding the step unlocks, how its pkg installs, then its buttons,
-    /// or the earlier steps it waits on.
+    /// What adding the step unlocks, how its pkg installs, then its buttons, a disabled one for
+    /// a command that waits, and the earlier steps it waits on.
     private func stepDetails(_ step: SetupSteps.Row) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(step.hint).font(Font(Typography.secondary))
@@ -78,23 +78,26 @@ struct SetupView: View {
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !step.actions.isEmpty {
-                ForEach(step.actions, id: \.title) { action in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Button(model.performed == action ? action.doneTitle : action.title) {
-                            model.perform(step, action: action)
-                        }
-                        .fixedSize()
-                        if case .copyCommand(let command) = action {
-                            Text(command).font(Font(Typography.mono)).textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if case .download(let url) = action {
-                            Text(url.lastPathComponent).font(Font(Typography.mono))
-                        }
+            // compactMap: the disabled action, when there is one, after the enabled ones. Two
+            // commands share the title Copy Command, so each action is its own identity.
+            ForEach(step.actions + [step.waitingAction].compactMap { $0 }, id: \.self) { action in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Button(model.performed == action ? action.doneTitle : action.title) {
+                        model.perform(step, action: action)
+                    }
+                    .fixedSize()
+                    .disabled(action == step.waitingAction)
+                    if case .copyCommand(let command) = action {
+                        Text(command).font(Font(Typography.mono)).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if case .openPage(let url) = action {
+                        Text(url.absoluteString).font(Font(Typography.mono))
+                            .textSelection(.enabled)
                     }
                 }
-            } else {
+            }
+            if !step.waitingOn.isEmpty {
                 Text(SetupSteps.waitingText(step.waitingOn)).font(Font(Typography.secondary))
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

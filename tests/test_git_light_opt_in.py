@@ -310,14 +310,14 @@ class ScopeSweepWaitsForSetup(unittest.TestCase):
         with self.tools_git(present=False):
             self.assertEqual(
                 dependencies.setup_missing(config),
-                ["autopkg", "Command Line Tools", "managed_python3", "osqueryi"],
+                ["Command Line Tools", "autopkg", "managed_python3", "osqueryi"],
             )
             runs, lines = checks_autopkg.scope_check_decision(config)
         self.assertFalse(runs)
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("waiting on setup", lines[0])
         self.assertIn(
-            "autopkg, Command Line Tools, managed_python3, osqueryi are present", lines[0]
+            "Command Line Tools, autopkg, managed_python3, osqueryi are present", lines[0]
         )
         self.assertNotIn(" 0 ", lines[0], "waiting must not read as a count of none")
 

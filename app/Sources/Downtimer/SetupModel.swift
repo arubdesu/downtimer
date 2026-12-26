@@ -28,7 +28,7 @@ final class SetupModel: ObservableObject {
             let exists = FileManager.default.fileExists(atPath: path, isDirectory: &directory)
             return exists && directory.boolValue
         }
-        /// A step's *Download* and *Copy Command*; `SetupSteps.perform`'s defaults.
+        /// A step's *Open Releases Page* and *Copy Command*; `SetupSteps.perform`'s defaults.
         var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
         var copyToPasteboard: (String) -> Void = { command in
             NSPasteboard.general.clearContents()
@@ -113,6 +113,8 @@ final class SetupModel: ObservableObject {
         sshMultiplex = resolveSSHMultiplex()
         footprintMenu = FootprintMenu.enabled(defaults: environment.defaults)
         probe = environment.probe(gitEnabled)
+        // A step present since its button was clicked says nothing more.
+        performed = SetupSteps.stillPending(performed, rows: steps)
         essentials.reload(keys: environment.essentialsKeys())
     }
 

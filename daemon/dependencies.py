@@ -43,7 +43,7 @@ GIT_REQUIREMENT = (
     'anchor apple and (identifier "com.apple.git" or '
     'identifier "com.apple.dt.xcode_select.tool-shim-public")'
 )
-# Apple's git from the Command Line Tools: git's preferred path, and the setup bar's fifth
+# Apple's git from the Command Line Tools: git's preferred path, and the setup bar's first
 # milestone (`ToolProbe.commandLineToolsGit`). Root-owned, signed `com.apple.git`, updated in
 # place by `softwareupdate`, and never the xcrun shim, so a call costs half what the shim's does.
 COMMAND_LINE_TOOLS_GIT = "/Library/Developer/CommandLineTools/usr/bin/git"
@@ -103,10 +103,27 @@ class Dependency(TypedDict):
     notes: str
 
 
-# In setup's order (`SetupProgress.Milestone`): AutoPkg, which runs on its own bundled Python, git,
-# whose Command Line Tools AutoPkg's `repo-add` needs, the interpreter the daemon runs under, then
+# In setup's order (`SetupProgress.Milestone`): git, whose Command Line Tools AutoPkg's `repo-add`
+# needs, AutoPkg, which runs on its own bundled Python, the interpreter the daemon runs under, then
 # osquery and the macadmins extension, which AutoPkg installs.
 DEPENDENCIES: Tuple[Dependency, ...] = (
+    {
+        "name": "git",
+        "default_path": "/usr/bin/git",
+        "preferred_path": COMMAND_LINE_TOOLS_GIT,
+        "preference_key": "GitPath",
+        "minimum_version": "2.30.0",
+        "version_argv": ["--version"],
+        "codesign_requirement": GIT_REQUIREMENT,
+        "provider": "Apple Command Line Tools",
+        "required_by": "git",
+        "notes": (
+            "Apple's own git: the Command Line Tools' copy when it exists, which root owns and "
+            "softwareupdate updates in place, else the /usr/bin shim, which prompts to install "
+            "the tools if absent and costs about as much again as the git it runs. `GitPath` can "
+            "name another copy of Apple's git, never a wrapper script."
+        ),
+    },
     {
         "name": "autopkg",
         "default_path": "/usr/local/bin/autopkg",
@@ -123,23 +140,6 @@ DEPENDENCIES: Tuple[Dependency, ...] = (
             "tag is v2.9.0 from February, and we would rather have the intervening fixes than "
             "the word 'stable'. Note the RC reports itself as plain 3.0.0, so this check cannot "
             "tell RC4 from a future final 3.0.0; `autopkg version` is not a build identifier."
-        ),
-    },
-    {
-        "name": "git",
-        "default_path": "/usr/bin/git",
-        "preferred_path": COMMAND_LINE_TOOLS_GIT,
-        "preference_key": "GitPath",
-        "minimum_version": "2.30.0",
-        "version_argv": ["--version"],
-        "codesign_requirement": GIT_REQUIREMENT,
-        "provider": "Apple Command Line Tools",
-        "required_by": "git",
-        "notes": (
-            "Apple's own git: the Command Line Tools' copy when it exists, which root owns and "
-            "softwareupdate updates in place, else the /usr/bin shim, which prompts to install "
-            "the tools if absent and costs about as much again as the git it runs. `GitPath` can "
-            "name another copy of Apple's git, never a wrapper script."
         ),
     },
     {
@@ -710,13 +710,11 @@ def setup_missing(config: Dict[str, Any]) -> List[str]:
     """
     interpreter_short = sys.version_info[:2] < SETUP_PYTHON_MINIMUM
     tools_missing = not os.path.exists(COMMAND_LINE_TOOLS_GIT)
-    missing: List[str] = []
+    # First on the bar, before AutoPkg.
+    missing: List[str] = ["Command Line Tools"] if tools_missing else []
     for name in SETUP_TOOLS:
         if tool_missing(name, config) or (name == "managed_python3" and interpreter_short):
             missing.append(name)
-        if name == "autopkg" and tools_missing:
-            # Second on the bar, after AutoPkg and before the interpreter.
-            missing.append("Command Line Tools")
     return missing
 
 

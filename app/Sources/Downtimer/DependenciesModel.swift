@@ -35,6 +35,10 @@ final class DependenciesModel: ObservableObject {
         var configURL: URL = AppConfig.configURL
         /// Where the mirror's credential is kept; a test hands in a fake, never the keychain.
         var mirrorCredentials: MirrorCredentialStore = KeychainMirrorCredential()
+        /// The recipe repos AutoPkg can search, as Setup reads them.
+        var addedRecipeRepos: () -> Set<String> = {
+            ToolProbe.addedRecipeRepos(ToolProbe.Environment())
+        }
     }
 
     /// Whether the re-run of `dependencies.py` after a write could be started.
@@ -66,6 +70,8 @@ final class DependenciesModel: ObservableObject {
     @Published private(set) var status = ""
     /// Read on reload rather than on every redraw: finding it flushes cfprefsd.
     @Published private(set) var settingsFile: URL?
+    /// Read on reload: the recipe repos AutoPkg can search, for `recipeRepoReminder(for:)`.
+    @Published private(set) var addedRecipeRepos: Set<String> = []
     /// What each field contained before the current edit, so a refused value can be put back rather
     /// than left on screen looking saved.
     private var lastGood: [String: String] = [:]
@@ -166,6 +172,21 @@ final class DependenciesModel: ObservableObject {
         lastGood = paths
         status = ""
         settingsFile = environment.settingsFileURL()
+        addedRecipeRepos = environment.addedRecipeRepos()
+    }
+
+    /// A reminder under autopkg's and managed_python3's rows while AutoPkg is installed and the
+    /// recipe repo whose recipe checks that tool is not added (`ToolProbe.recipeRepoFor`), with
+    /// Setup's command; nil otherwise. Without the repo, the tool is not checked against its
+    /// recipe.
+    func recipeRepoReminder(for tool: DependencyTool) -> String? {
+        guard let repo = ToolProbe.recipeRepoFor[tool.name], !addedRecipeRepos.contains(repo),
+              manifest?.tools.first(where: { $0.name == "autopkg" })?.present == true
+        else { return nil }
+        return localized("""
+            The \(repo) recipe repo is not added, so nothing checks \(tool.name) against its \
+            recipe. Add it in Terminal: \(SetupSteps.recipeReposCommand)
+            """)
     }
 
     /// A window session starts locked, over the latest dependencies.json. The window calls this

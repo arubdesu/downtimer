@@ -111,6 +111,57 @@ final class DependenciesModelTests: XCTestCase {
         }
     }
 
+    /// autopkg's and managed_python3's rows remind while AutoPkg is installed and the repo whose
+    /// recipe checks them is not added, with Setup's command; other rows never do.
+    func testARecipeRepoNotAddedIsAReminderUnderItsTool() throws {
+        func manifest(autopkgPresent: Bool) -> DependencyManifestLoad {
+            let tools = ["autopkg", "managed_python3", "osqueryi"].map { name in
+                """
+                {"name":"\(name)","provider":"vendor","required_by":"thirdparty",\
+                "default_path":"/usr/local/bin/\(name)","resolved_path":"/usr/local/bin/\(name)",\
+                "path_overridden":false,"preference_key":"\(name)Path","minimum_version":"",\
+                "found_version":"","signature_pinned":false,\
+                "present":\(name != "autopkg" || autopkgPresent),"ok":true,"detail":"","notes":""}
+                """
+            }
+            let json = """
+                {"schema":1,"generated_utc":"2026-12-26T00:00:00Z",\
+                "preferences_domain":"com.github.arubdesu.downtimer",\
+                "preferences_backend":"CFPreferences","tools":[\(tools.joined(separator: ","))]}
+                """
+            return .loaded(try! JSONDecoder().decode(DependencyManifest.self, from: Data(json.utf8)))
+        }
+        let model = LayoutFixtures.dependenciesModel(
+            load: { manifest(autopkgPresent: true) }, addedRecipeRepos: { ["recipes"] }
+        )
+        let tools = try XCTUnwrap(model.manifest?.tools)
+        // A map from each tool's name to its reminder, nil for none.
+        let reminders = Dictionary(uniqueKeysWithValues: tools.map {
+            ($0.name, model.recipeRepoReminder(for: $0))
+        })
+        XCTAssertNil(reminders["autopkg"] ?? nil, "recipes is added")
+        XCTAssertNil(reminders["osqueryi"] ?? nil)
+        XCTAssertEqual(reminders["managed_python3"] ?? nil, "The smithjw-recipes recipe repo is "
+            + "not added, so nothing checks managed_python3 against its recipe. Add it in "
+            + "Terminal: autopkg repo-add recipes smithjw-recipes")
+
+        let none = LayoutFixtures.dependenciesModel(
+            load: { manifest(autopkgPresent: true) }, addedRecipeRepos: { [] }
+        )
+        let autopkg = try XCTUnwrap(none.manifest?.tools.first { $0.name == "autopkg" })
+        XCTAssertTrue(none.recipeRepoReminder(for: autopkg)?.contains("recipes recipe") ?? false)
+
+        let noAutopkg = LayoutFixtures.dependenciesModel(
+            load: { manifest(autopkgPresent: false) }, addedRecipeRepos: { [] }
+        )
+        XCTAssertTrue(
+            try XCTUnwrap(noAutopkg.manifest?.tools).allSatisfy {
+                noAutopkg.recipeRepoReminder(for: $0) == nil
+            },
+            "without AutoPkg, Setup's AutoPkg step says it"
+        )
+    }
+
     func testTheShimWalkthroughSaysWhyWhenTheBuildLacksIt() {
         let model = LayoutFixtures.dependenciesModel()
         XCTAssertNil(model.gitShimWalkthrough)

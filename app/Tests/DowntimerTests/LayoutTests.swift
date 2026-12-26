@@ -1618,7 +1618,8 @@ enum LayoutFixtures {
             = { _, _ in nil },
         load: @escaping () -> DependencyManifestLoad = { .loaded(manifest()) },
         verifyMirror: @escaping NodeMirrorModel.Verifier = { _ in nil },
-        walkthroughs: @escaping () -> String? = { nil }
+        walkthroughs: @escaping () -> String? = { nil },
+        addedRecipeRepos: @escaping () -> Set<String> = { Set(ToolProbe.setupRecipeRepos) }
     ) -> DependenciesModel {
         DependenciesModel(environment: DependenciesModel.Environment(
             loadManifest: load, defaults: defaults,
@@ -1626,7 +1627,8 @@ enum LayoutFixtures {
             runPreflight: preflight, choosePath: { _ in nil }, settingsFileURL: { nil },
             verifyMirror: verifyMirror, walkthroughDocument: walkthroughs,
             configURL: URL(fileURLWithPath: "/nonexistent/config.json"),
-            mirrorCredentials: FakeMirrorCredentials()
+            mirrorCredentials: FakeMirrorCredentials(),
+            addedRecipeRepos: addedRecipeRepos
         ))
     }
 

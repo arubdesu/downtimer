@@ -560,6 +560,46 @@ class CliResolutions(unittest.TestCase):
         self.assertEqual(found[0]["tier"], self.resolutions.TIER_ONE_COMMAND)
         self.assertEqual(found[0]["command"], "autopkg repo-add faumac-recipes")
 
+    def test_a_tool_macos_owns_is_never_offered_a_repo(self):
+        # jq's record from a clean VM's first check on 2026-12-26: /usr/bin/jq is Apple's build,
+        # never compared, so a repo for its recipe would enable nothing.
+        jq = {
+            "name": "jq",
+            "path": "/usr/bin/jq",
+            "version": "1.7.1",
+            "upstream_version": "",
+            "signing": "apple-os",
+            "currency": "os-owned",
+            "self_update": "",
+            "recipe_note": "repo not added: homebysix-recipes, rtrouton-recipes",
+        }
+        autopkg = {
+            "name": "autopkg",
+            "path": "/usr/local/bin/autopkg",
+            "version": "3.0.0",
+            "upstream_version": "",
+            "signing": "unsigned",
+            "currency": "",
+            "self_update": "",
+            "recipe_note": (
+                "repo not added: jgstew-recipes, recipes; install recipe's repo not added: recipes"
+            ),
+        }
+        self.write_inventory([jq, autopkg])
+        found = self.resolutions.resolve_cli_tools(self.status)
+        self.assertEqual(len(found), 1)
+        self.assertNotIn("jq", found[0]["title"])
+        # autopkg's note also names its install recipe's repo after a `; `, which is not one of
+        # the `.download` alternatives.
+        self.assertEqual(
+            found[0]["items"][0]["name"], "autopkg 3.0.0 needs one of jgstew-recipes, recipes"
+        )
+        self.assertNotIn("homebysix", found[0]["command"])
+        self.assertEqual([item["name"].split()[0] for item in found[0]["items"]], ["autopkg"])
+        for apple_signed in ({"signing": "apple-os"}, {"currency": "os-owned"}):
+            self.write_inventory([{**jq, "signing": "", "currency": "", **apple_signed}])
+            self.assertEqual(self.resolutions.resolve_cli_tools(self.status), [], apple_signed)
+
     def test_a_clean_inventory_contributes_nothing(self):
         self.write_inventory(
             [

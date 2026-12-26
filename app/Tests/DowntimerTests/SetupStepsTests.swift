@@ -31,7 +31,7 @@ final class SetupStepsTests: XCTestCase {
     func testTheStepsAreInSetupsOrder() {
         XCTAssertEqual(
             SetupProgress.Milestone.allCases,
-            [.autopkg, .commandLineTools, .checksRun, .osquery, .sofa]
+            [.commandLineTools, .autopkg, .checksRun, .osquery, .sofa]
         )
         // compactMap: the tool name of each milestone that has one.
         XCTAssertEqual(
@@ -40,21 +40,34 @@ final class SetupStepsTests: XCTestCase {
         )
         XCTAssertEqual(
             ToolProbe.tools.map(\.name),
-            ["autopkg", "git", "managed_python3", "osqueryi", "macadmins_extension"]
+            ["git", "autopkg", "managed_python3", "osqueryi", "macadmins_extension"]
         )
         let rows = SetupSteps.rows(probe: probe(present: [], commandLineTools: false))
         XCTAssertEqual(rows.map(\.milestone), SetupProgress.Milestone.allCases)
         XCTAssertTrue(rows.allSatisfy { !$0.isPresent })
+        XCTAssertEqual(rows.map(\.title), [
+            "1. Command Line Tools — for AutoPkg's recipe repos and the Git light",
+            "2. AutoPkg — to check apps against their recipes",
+            "3. MacAdmins Python — every check runs on it",
+            "4. osquery — for the Apple light and app usage",
+            "5. macadmins extension — to compare macOS with SOFA",
+        ])
         let state = SetupProgress.state(
             probe: probe(present: [], commandLineTools: false), gitEnabled: false, gitHasRun: false
         )
-        XCTAssertEqual(state.caption, "0 of 5 · Next: AutoPkg, to check apps against their recipes")
-        let next = SetupProgress.state(
+        XCTAssertEqual(state.caption, "0 of 5 · Next: Command Line Tools, whose git AutoPkg's "
+            + "recipe repos and the Git light need")
+        let autopkgFirst = SetupProgress.state(
             probe: probe(present: ["autopkg"], commandLineTools: false),
             gitEnabled: false, gitHasRun: false
         )
+        XCTAssertEqual(autopkgFirst.caption, "1 of 5 · Next: Command Line Tools, whose git "
+            + "AutoPkg's recipe repos and the Git light need")
+        let next = SetupProgress.state(
+            probe: probe(present: [], commandLineTools: true), gitEnabled: false, gitHasRun: false
+        )
         XCTAssertEqual(
-            next.caption, "1 of 5 · Next: Command Line Tools, so AutoPkg can add recipe repos"
+            next.caption, "1 of 5 · Next: AutoPkg, to check apps against their recipes"
         )
         let python = SetupProgress.state(
             probe: probe(present: ["autopkg"], commandLineTools: true),
@@ -71,15 +84,15 @@ final class SetupStepsTests: XCTestCase {
         )
     }
 
-    /// Each step's action once nothing blocks it: two downloads, each with its command, and three
-    /// commands.
+    /// Each step's actions once nothing blocks it: two releases pages, each with its command,
+    /// and three commands.
     func testEachActionOpensItsPageOrCopiesItsCommand() throws {
         let rows = SetupSteps.rows(probe: probe(present: ["autopkg"], commandLineTools: true))
         func action(_ milestone: SetupProgress.Milestone) -> SetupSteps.Action? {
             rows.first { $0.milestone == milestone }?.action
         }
         XCTAssertEqual(rows.first { $0.milestone == .checksRun }?.actions, [
-            .download(SetupSteps.pythonPkgURL), .copyCommand(SetupSteps.pythonCommand),
+            .openPage(SetupSteps.pythonReleasesURL), .copyCommand(SetupSteps.pythonCommand),
         ])
         XCTAssertNil(action(.autopkg), "present: no action")
         XCTAssertNil(action(.commandLineTools), "present: no action")
@@ -90,9 +103,8 @@ final class SetupStepsTests: XCTestCase {
             "autopkg repo-add zentral-recipes && autopkg run macadmins-extension.install"
         ))
         let none = SetupSteps.rows(probe: probe(present: [], commandLineTools: false))
-        let autopkg = none.first { $0.milestone == .autopkg }
-        XCTAssertEqual(autopkg?.actions, [
-            .download(SetupSteps.autopkgPkgURL), .copyCommand(SetupSteps.autopkgCommand),
+        XCTAssertEqual(none.first { $0.milestone == .autopkg }?.actions, [
+            .openPage(SetupSteps.autopkgReleasesURL), .copyCommand(SetupSteps.autopkgCommand),
         ])
         XCTAssertEqual(
             none.first { $0.milestone == .commandLineTools }?.action,
@@ -101,103 +113,94 @@ final class SetupStepsTests: XCTestCase {
         XCTAssertNil(SetupSteps.pythonInstallCommand, "no upstream .install recipe yet")
     }
 
-    /// AutoPkg's download is the pinned asset, and its command downloads nothing: it looks in
-    /// ~/Downloads, says so when the pkg is not there, and checks the pinned SHA-256 before
-    /// `installer` runs.
-    func testTheAutoPkgCommandChecksTheDownloadedPkgBeforeItInstalls() throws {
-        let hash = SetupSteps.autopkgPkgSHA256
-        XCTAssertEqual(hash.count, 64)
-        XCTAssertTrue(hash.allSatisfy { "0123456789abcdef".contains($0) }, hash)
+    /// The pages are the projects' latest releases, not a pinned file, and the commands install
+    /// the newest matching pkg in ~/Downloads, unpinned.
+    func testThePagesAreLatestReleasesAndTheCommandsInstallTheNewestPkg() {
         XCTAssertEqual(
-            SetupSteps.autopkgPkgURL.absoluteString,
-            "https://github.com/autopkg/autopkg/releases/download/v3.0.0/autopkg-3.0.0.pkg"
-        )
-        let command = SetupSteps.autopkgCommand
-        XCTAssertEqual(command, "p=~/Downloads/autopkg-3.0.0.pkg; if [ ! -f \"$p\" ]; then echo "
-            + "\"autopkg-3.0.0.pkg is not in ~/Downloads. If your browser saves downloads "
-            + "somewhere else, replace ~/Downloads in this command with that folder.\"; else echo "
-            + "\"\(hash)  $p\" | shasum -a 256 -c && sudo installer -pkg \"$p\" -target /; fi")
-        XCTAssertFalse(command.contains("curl"), "the browser downloads, never the command")
-        let check = try XCTUnwrap(command.range(of: "shasum -a 256 -c &&"))
-        let install = try XCTUnwrap(command.range(of: "sudo installer"))
-        XCTAssertLessThan(check.lowerBound, install.lowerBound, "checked before installed")
-        XCTAssertEqual(
-            SetupSteps.Action.copyCommand(command).menuTitle,
-            "Copy Command: check and install ~/Downloads/autopkg-3.0.0.pkg"
+            SetupSteps.autopkgReleasesURL.absoluteString,
+            "https://github.com/autopkg/autopkg/releases/latest"
         )
         XCTAssertEqual(
-            SetupSteps.Action.download(SetupSteps.autopkgPkgURL).menuTitle,
-            "Download autopkg-3.0.0.pkg"
+            SetupSteps.pythonReleasesURL.absoluteString,
+            "https://github.com/macadmins/python/releases/latest"
         )
-    }
-
-    /// MacAdmins Python's download is the pinned asset, and its command downloads nothing: it
-    /// looks in ~/Downloads, says so when the pkg is not there, and checks the signer's Team ID
-    /// before `installer` runs.
-    func testThePythonCommandChecksTheSignerBeforeItInstalls() throws {
         XCTAssertEqual(
-            SetupSteps.pythonPkgURL.absoluteString,
-            "https://github.com/macadmins/python/releases/download/v3.15.1.80795/"
-                + "python_recommended_signed-3.15.1.80795.pkg"
+            SetupSteps.autopkgCommand,
+            "sudo installer -pkg \"$(ls -t ~/Downloads/autopkg-*.pkg | head -1)\" -target / "
+                + "&& autopkg repo-add recipes smithjw-recipes"
         )
-        let command = SetupSteps.pythonCommand
-        let name = "python_recommended_signed-3.15.1.80795.pkg"
-        XCTAssertTrue(command.hasPrefix("p=~/Downloads/\(name); "), command)
-        XCTAssertTrue(command.contains("echo \"\(name) is not in ~/Downloads. If your browser "
-            + "saves downloads somewhere else, replace ~/Downloads in this command with that "
-            + "folder.\""), command)
-        XCTAssertTrue(command.contains("pkgutil --check-signature \"$p\" | grep -qF "
-            + "\"Developer ID Installer: Mac Admins Open Source (T4SK8ZXCXG)\""), command)
-        XCTAssertTrue(command.contains("is not signed by Mac Admins Open Source (T4SK8ZXCXG), "
-            + "so it is not installed."), command)
-        XCTAssertFalse(command.contains("curl"), "the browser downloads, never the command")
-        let check = try XCTUnwrap(command.range(of: "pkgutil --check-signature"))
-        let install = try XCTUnwrap(command.range(of: "sudo installer -pkg \"$p\" -target /"))
-        XCTAssertLessThan(check.lowerBound, install.lowerBound, "checked before installed")
+        XCTAssertEqual(SetupSteps.recipeReposCommand, "autopkg repo-add recipes smithjw-recipes")
         XCTAssertEqual(
-            SetupSteps.Action.copyCommand(command).menuTitle,
-            "Copy Command: check and install ~/Downloads/\(name)"
+            SetupSteps.Action.copyCommand(SetupSteps.recipeReposCommand).menuTitle,
+            "Copy Recipe Repos Command"
+        )
+        XCTAssertEqual(SetupSteps.pythonCommand, "sudo installer -pkg \"$(ls -t "
+            + "~/Downloads/python_recommended_signed-*.pkg | head -1)\" -target /")
+        for command in [SetupSteps.autopkgCommand, SetupSteps.pythonCommand] {
+            XCTAssertFalse(command.contains("curl"), "the browser downloads, never the command")
+        }
+        XCTAssertEqual(
+            SetupSteps.Action.openPage(SetupSteps.autopkgReleasesURL).menuTitle,
+            "Open AutoPkg's Releases Page"
+        )
+        XCTAssertEqual(
+            SetupSteps.Action.openPage(SetupSteps.pythonReleasesURL).menuTitle,
+            "Open MacAdmins Python's Releases Page"
+        )
+        XCTAssertEqual(
+            SetupSteps.Action.copyCommand(SetupSteps.autopkgCommand).menuTitle,
+            "Copy Install Command"
+        )
+        XCTAssertEqual(
+            SetupSteps.Action.copyCommand(SetupSteps.extensionCommand).menuTitle,
+            "Copy AutoPkg Install Command"
+        )
+        XCTAssertEqual(
+            SetupSteps.Action.copyCommand(SetupSteps.autopkgCommand).confirmation,
+            "Copied the command that installs the newest autopkg-….pkg in Downloads, then adds "
+                + "its recipe repos. Paste it into Terminal once the download finishes."
         )
     }
 
-    /// AutoPkg's step says its pkg is unsigned and installs from Terminal, and MacAdmins Python's
-    /// that its pkg is signed and that Terminal avoids the Rosetta 2 prompt. The others have none.
-    func testTheStepsSayHowTheirPkgInstalls() {
+    /// The menu's one short line per step, and Settings' longer notes.
+    func testEachStepHasAtMostOneShortMenuLineAndSettingsHasTheNotes() {
         let rows = SetupSteps.rows(probe: probe(present: [], commandLineTools: false))
-        func notes(_ milestone: SetupProgress.Milestone) -> [String] {
-            rows.first { $0.milestone == milestone }?.notes ?? ["no row"]
+        func row(_ milestone: SetupProgress.Milestone) -> SetupSteps.Row? {
+            rows.first { $0.milestone == milestone }
         }
-        XCTAssertEqual(notes(.autopkg), [
-            "AutoPkg's release pkg is unsigned, so it installs from Terminal after a SHA-256 check.",
-            "Download it, then paste the command. It expects the pkg in Downloads and says so if "
-                + "it is not there.",
+        XCTAssertEqual(rows.map(\.menuNote), [
+            "Its installer may open behind other windows",
+            "Installs now, its recipe repos need the Command Line Tools",
+            "Can install while the Command Line Tools do",
+            "Needs the Command Line Tools and AutoPkg first",
+            "Needs the Command Line Tools and AutoPkg first",
         ])
-        XCTAssertEqual(notes(.checksRun), [
-            "Its pkg is signed by Mac Admins Open Source, and the command checks that before it "
-                + "installs.",
-            "Installing from Terminal avoids the Rosetta 2 prompt that opening the pkg shows, "
-                + "which the Python it installs doesn't need.",
-            "Download it, then paste the command. It expects the pkg in Downloads and says so if "
-                + "it is not there.",
+        XCTAssertEqual(row(.commandLineTools)?.hint, "Install the Command Line Tools: their git "
+            + "lets AutoPkg add recipe repos and runs the Git light")
+        XCTAssertEqual(row(.commandLineTools)?.notes, [
+            "The command opens Install Command Line Developer Tools, which can open behind other "
+                + "windows: look for it in the Dock.",
         ])
-        for milestone in [SetupProgress.Milestone.commandLineTools, .osquery, .sofa] {
-            XCTAssertEqual(notes(milestone), [], "\(milestone)")
-        }
+        XCTAssertEqual(row(.autopkg)?.notes.count, 2)
+        XCTAssertTrue(row(.checksRun)?.notes.last?.contains("Rosetta 2") ?? false)
+        XCTAssertEqual(row(.osquery)?.notes, [])
+        let later = SetupSteps.rows(probe: probe(present: [], commandLineTools: true))
+        XCTAssertNil(later.first { $0.milestone == .checksRun }?.menuNote)
+        XCTAssertNil(later.first { $0.milestone == .autopkg }?.menuNote)
         XCTAssertEqual(
-            SetupSteps.notes(for: .checksRun, action: .copyCommand("autopkg run x")), [],
-            "the AutoPkg recipe command, once there is one, needs no notes"
+            later.first { $0.milestone == .osquery }?.menuNote, "Needs AutoPkg first"
         )
     }
 
-    /// osquery and the extension wait on AutoPkg and the Command Line Tools, naming whichever is
-    /// missing, and never hand over a command that cannot run yet.
+    /// osquery and the extension wait on the Command Line Tools and AutoPkg, naming whichever
+    /// is missing, and never hand over a command that cannot run yet. MacAdmins Python and
+    /// AutoPkg never wait.
     func testTheAutoPkgCommandsWaitOnAutoPkgAndTheCommandLineTools() {
         let cases: [(Set<String>, Bool, [SetupProgress.Milestone], String?)] = [
-            ([], false, [.autopkg, .commandLineTools],
-             "Add AutoPkg and the Command Line Tools first: this command runs AutoPkg."),
-            (["autopkg"], false, [.commandLineTools],
-             "Add the Command Line Tools first: this command runs AutoPkg."),
-            ([], true, [.autopkg], "Add AutoPkg first: this command runs AutoPkg."),
+            ([], false, [.commandLineTools, .autopkg],
+             "Needs the Command Line Tools and AutoPkg first"),
+            (["autopkg"], false, [.commandLineTools], "Needs the Command Line Tools first"),
+            ([], true, [.autopkg], "Needs AutoPkg first"),
             (["autopkg"], true, [], nil),
         ]
         for (present, tools, waiting, text) in cases {
@@ -209,12 +212,130 @@ final class SetupStepsTests: XCTestCase {
                 if let text { XCTAssertEqual(SetupSteps.waitingText(waiting), text) }
             }
             let python = rows.first { $0.milestone == .checksRun }
-            XCTAssertNotNil(python?.action, "MacAdmins Python never waits")
+            XCTAssertEqual(python?.actions, [
+                .openPage(SetupSteps.pythonReleasesURL), .copyCommand(SetupSteps.pythonCommand),
+            ], "MacAdmins Python never waits")
+            XCTAssertNil(python?.waitingAction)
+            XCTAssertEqual(python?.waitingOn, [])
+            let autopkg = rows.first { $0.milestone == .autopkg }
+            XCTAssertTrue(
+                autopkg?.isPresent ?? false || autopkg?.actions.count == 2,
+                "AutoPkg never waits on the Command Line Tools"
+            )
         }
+    }
+
+    /// Once `pythonInstallCommand` is set, MacAdmins Python's row keeps its page and command and
+    /// adds the AutoPkg command third: disabled in Settings and left out of the menu until
+    /// AutoPkg and the Command Line Tools are present. Injected, because the constant stays nil
+    /// until autopkg/smithjw-recipes#99 merges.
+    func testAPythonInstallCommandIsAThirdActionOnceAutoPkgCanRunIt() throws {
+        let install = "autopkg repo-add smithjw-recipes && autopkg run Mac_Admins_Python.install"
+        let pkg: [SetupSteps.Action] = [
+            .openPage(SetupSteps.pythonReleasesURL), .copyCommand(SetupSteps.pythonCommand),
+        ]
+        let cases: [(Set<String>, Bool, [SetupProgress.Milestone])] = [
+            ([], false, [.commandLineTools, .autopkg]),
+            (["autopkg"], false, [.commandLineTools]),
+            ([], true, [.autopkg]),
+            (["autopkg"], true, []),
+        ]
+        for (present, tools, waiting) in cases {
+            let python = SetupSteps.rows(
+                probe: probe(present: present, commandLineTools: tools), installCommand: install
+            ).first { $0.milestone == .checksRun }
+            XCTAssertEqual(python?.waitingOn, waiting, "\(present) \(tools)")
+            if waiting.isEmpty {
+                XCTAssertEqual(python?.actions, pkg + [.copyCommand(install)])
+                XCTAssertNil(python?.waitingAction)
+            } else {
+                XCTAssertEqual(python?.actions, pkg, "the page and command never wait")
+                XCTAssertEqual(python?.waitingAction, .copyCommand(install))
+            }
+        }
+        let target = NSObject()
+        let blocked = try XCTUnwrap(AppDelegate.setupMenuItem(
+            probe: probe(present: [], commandLineTools: false), target: target,
+            installCommand: install
+        ))
+        let titles = blocked.submenu?.items.map { $0.attributedTitle?.string ?? $0.title } ?? []
+        XCTAssertFalse(
+            titles.contains("  Copy AutoPkg Install Command"),
+            "a waiting command is left out of the menu: \(titles)"
+        )
+        let ready = try XCTUnwrap(AppDelegate.setupMenuItem(
+            probe: probe(present: ["autopkg"], commandLineTools: true), target: target,
+            installCommand: install
+        ))
+        // compactMap: each enabled action row's action, in menu order.
+        let boxed = (ready.submenu?.items ?? []).filter(\.isEnabled)
+            .compactMap { ($0.representedObject as? SetupActionBox)?.action }
+        XCTAssertEqual(Array(boxed.prefix(3)), pkg + [.copyCommand(install)])
     }
 
     /// The Git light's missing `git` stands in for the Command Line Tools' row, once, and a
     /// `git` missing beside the tools' own git is a path, which the install command cannot fix.
+    /// AutoPkg present and a recipe repo missing: the step is not complete, the row offers only
+    /// `repo-add`, osquery's and the extension's commands do not wait on it, and without the
+    /// Command Line Tools both lines say `repo-add` needs them.
+    func testAutoPkgWithoutItsRecipeReposOffersOnlyRepoAdd() throws {
+        var result = probe(present: everything, commandLineTools: true)
+        result.missingRecipeRepos = ["smithjw-recipes"]
+        XCTAssertTrue(result.recipeReposMissing)
+        XCTAssertTrue(result.setupIncomplete)
+        let state = SetupProgress.state(probe: result, gitEnabled: false, gitHasRun: false)
+        XCTAssertEqual(state.segments, [.filled, .empty, .filled, .filled, .filled])
+        XCTAssertEqual(state.caption, "4 of 5 · Next: AutoPkg's recipe repos, to check AutoPkg "
+            + "and MacAdmins Python")
+        let rows = SetupSteps.rows(probe: result)
+        let autopkg = try XCTUnwrap(rows.first { $0.milestone == .autopkg })
+        XCTAssertFalse(autopkg.isPresent)
+        XCTAssertEqual(autopkg.line, "autopkg — recipe repos not added: smithjw-recipes")
+        XCTAssertEqual(autopkg.actions, [.copyCommand(SetupSteps.recipeReposCommand)])
+        XCTAssertEqual(autopkg.menuNote, "Its recipe repos are not added yet")
+        XCTAssertEqual(rows.filter { !$0.isPresent }.map(\.milestone), [.autopkg])
+
+        let menu = try XCTUnwrap(AppDelegate.setupMenuItem(probe: result, target: nil))
+        // compactMap: each non-separator row's text, in menu order.
+        let titles = try XCTUnwrap(menu.submenu?.items).filter { !$0.isSeparatorItem }
+            .map { $0.attributedTitle?.string ?? $0.title }
+        XCTAssertEqual(titles, [
+            "2. AutoPkg — to check apps against their recipes",
+            "  Its recipe repos are not added yet",
+            "  Copy Recipe Repos Command",
+            "Open Setup…",
+        ])
+
+        var noTools = probe(
+            present: everything.subtracting(["osqueryi"]), commandLineTools: false
+        )
+        noTools.missingRecipeRepos = ToolProbe.setupRecipeRepos
+        let waiting = SetupSteps.rows(probe: noTools)
+        let repos = try XCTUnwrap(waiting.first { $0.milestone == .autopkg })
+        XCTAssertEqual(repos.line, "autopkg — recipe repos not added: recipes, smithjw-recipes")
+        XCTAssertEqual(repos.menuNote, "Its recipe repos need the Command Line Tools first")
+        XCTAssertTrue(repos.notes.contains { $0.contains("install them first") })
+        let osquery = try XCTUnwrap(waiting.first { $0.milestone == .osquery })
+        XCTAssertEqual(osquery.waitingOn, [.commandLineTools], "AutoPkg itself is present")
+    }
+
+    /// Both repos added, or autopkg itself missing: the repos say nothing of their own.
+    func testTheReposCountOnlyOnceAutoPkgIsPresent() {
+        var result = probe(present: everything, commandLineTools: true)
+        XCTAssertFalse(result.setupIncomplete)
+        var noAutopkg = probe(present: everything.subtracting(["autopkg"]), commandLineTools: true)
+        noAutopkg.missingRecipeRepos = ToolProbe.setupRecipeRepos
+        XCTAssertFalse(noAutopkg.recipeReposMissing)
+        let autopkg = SetupSteps.rows(probe: noAutopkg).first { $0.milestone == .autopkg }
+        XCTAssertEqual(
+            autopkg?.actions,
+            [.openPage(SetupSteps.autopkgReleasesURL), .copyCommand(SetupSteps.autopkgCommand)]
+        )
+        result.missingRecipeRepos = []
+        XCTAssertTrue(SetupProgress.state(probe: result, gitEnabled: false, gitHasRun: false)
+            .isComplete)
+    }
+
     func testTheGitFindingIsTheCommandLineToolsRow() {
         let noTools = SetupSteps.rows(probe: probe(
             present: everything, commandLineTools: false,
@@ -231,60 +352,65 @@ final class SetupStepsTests: XCTestCase {
         XCTAssertEqual(wrongPath?.isPresent, false)
         XCTAssertNil(wrongPath?.action)
         XCTAssertTrue(wrongPath?.hint.contains("Dependencies tab") ?? false)
+        XCTAssertEqual(wrongPath?.menuNote, "Its path is set on the Dependencies tab")
         XCTAssertTrue(SetupSteps.rows(probe: .unprobed).isEmpty, "nothing measured, no rows")
     }
 
-    /// The status menu: each missing step is its line, its hint and a clickable action row in
-    /// setup's order, a blocked step's row is disabled and says what comes first, and the last
-    /// action chosen reads as its confirmation.
-    func testTheMenuRowsAreClickableAndConfirmTheLastCopy() throws {
+    /// The status menu: each missing step is its numbered title, at most one short dimmed line,
+    /// and its actions by short labels, with no path or command anywhere, and the last action
+    /// chosen reads as its short confirmation while its step is missing.
+    func testTheMenuIsShortAndScannable() throws {
         let target = NSObject()
         let result = probe(present: [], commandLineTools: false)
         let row = try XCTUnwrap(AppDelegate.setupMenuItem(probe: result, target: target))
         XCTAssertTrue(row.attributedTitle?.string.contains("5 tools to add") ?? false)
         let items = try XCTUnwrap(row.submenu?.items)
         let actions = items.filter { $0.action == #selector(AppDelegate.performSetupAction(_:)) }
-        XCTAssertEqual(actions.count, 5, "AutoPkg's two, Command Line Tools, Python's two")
+        XCTAssertEqual(actions.count, 5, "Command Line Tools, AutoPkg's two, Python's two")
         XCTAssertTrue(actions.allSatisfy { $0.isEnabled && $0.target === target })
         // compactMap: each action row's action, in menu order.
         let boxed = actions.compactMap { ($0.representedObject as? SetupActionBox)?.action }
         XCTAssertEqual(boxed, [
-            .download(SetupSteps.autopkgPkgURL), .copyCommand(SetupSteps.autopkgCommand),
-            .copyCommand("xcode-select --install"), .download(SetupSteps.pythonPkgURL),
-            .copyCommand(SetupSteps.pythonCommand),
+            .copyCommand("xcode-select --install"),
+            .openPage(SetupSteps.autopkgReleasesURL), .copyCommand(SetupSteps.autopkgCommand),
+            .openPage(SetupSteps.pythonReleasesURL), .copyCommand(SetupSteps.pythonCommand),
         ])
-        let titles = items.map { $0.attributedTitle?.string ?? $0.title }
-        XCTAssertTrue(titles.contains("  Copy Command: xcode-select --install"), "\(titles)")
-        XCTAssertTrue(
-            titles.contains("  Download python_recommended_signed-3.15.1.80795.pkg"),
-            "\(titles)"
-        )
-        XCTAssertEqual(
-            titles.filter { $0.contains("first: this command runs AutoPkg") }.count, 2, "\(titles)"
-        )
-        XCTAssertTrue(titles.contains(
-            "  AutoPkg's release pkg is unsigned, so it installs from Terminal after a SHA-256 check."
-        ), "\(titles)")
-        XCTAssertTrue(titles.contains("  Download autopkg-3.0.0.pkg"), "\(titles)")
-        XCTAssertTrue(titles.contains(
-            "  Copy Command: check and install ~/Downloads/autopkg-3.0.0.pkg"
-        ), "\(titles)")
-        XCTAssertFalse(titles.contains { $0.contains("curl") }, "\(titles)")
-        XCTAssertFalse(titles.contains { $0.contains("Open Anyway") }, "\(titles)")
-        XCTAssertFalse(titles.contains { $0.contains("may ask to install Rosetta") }, "\(titles)")
-        XCTAssertEqual(titles.last, "Open Setup…")
-        let lines = titles.filter { $0.contains(" — ") && !$0.hasPrefix("  ") }
-        XCTAssertEqual(lines.map { String($0.prefix(8)) }, [
-            "autopkg ", "Command ", "managed_", "osqueryi", "macadmin",
+        // compactMap: each non-separator row's text, in menu order.
+        let titles = items.filter { !$0.isSeparatorItem }
+            .map { $0.attributedTitle?.string ?? $0.title }
+        XCTAssertEqual(titles, [
+            "1. Command Line Tools — for AutoPkg's recipe repos and the Git light",
+            "  Its installer may open behind other windows",
+            "  Copy Install Command",
+            "2. AutoPkg — to check apps against their recipes",
+            "  Installs now, its recipe repos need the Command Line Tools",
+            "  Open AutoPkg's Releases Page",
+            "  Copy Install Command",
+            "3. MacAdmins Python — every check runs on it",
+            "  Can install while the Command Line Tools do",
+            "  Open MacAdmins Python's Releases Page",
+            "  Copy Install Command",
+            "4. osquery — for the Apple light and app usage",
+            "  Needs the Command Line Tools and AutoPkg first",
+            "5. macadmins extension — to compare macOS with SOFA",
+            "  Needs the Command Line Tools and AutoPkg first",
+            "Open Setup…",
         ])
+        XCTAssertTrue(titles.allSatisfy { $0.count <= 70 }, "no row is wider than a menu")
+        XCTAssertFalse(titles.contains { $0.contains("/") }, "no path or command: \(titles)")
 
         let copied = try XCTUnwrap(AppDelegate.setupMenuItem(
             probe: result, target: target, performed: .copyCommand("xcode-select --install")
         ))
         let after = copied.submenu?.items.map { $0.attributedTitle?.string ?? $0.title } ?? []
-        XCTAssertTrue(after.contains(
-            "  Copied xcode-select --install. Paste it into Terminal to run it."
-        ), "\(after)")
+        XCTAssertTrue(after.contains("  Copied: paste it into Terminal"), "\(after)")
+        let installed = try XCTUnwrap(AppDelegate.setupMenuItem(
+            probe: probe(present: [], commandLineTools: true), target: target,
+            performed: .copyCommand("xcode-select --install")
+        ))
+        let gone = installed.submenu?.items.map { $0.attributedTitle?.string ?? $0.title } ?? []
+        XCTAssertFalse(gone.contains { $0.hasPrefix("1. Command Line Tools") }, "\(gone)")
+        XCTAssertFalse(gone.contains("  Copied: paste it into Terminal"), "\(gone)")
     }
 
     /// Settings → Setup: a button copies or opens, never runs, and says what it did in place.
@@ -307,25 +433,39 @@ final class SetupStepsTests: XCTestCase {
         XCTAssertEqual(model.performed, .copyCommand("xcode-select --install"))
         let autopkg = try XCTUnwrap(model.steps.first { $0.milestone == .autopkg })
         model.perform(autopkg)
-        XCTAssertEqual(opened, [SetupSteps.autopkgPkgURL], "the first action is the download")
-        XCTAssertEqual(
-            model.status, "Opened the download of autopkg-3.0.0.pkg in your browser."
-        )
+        XCTAssertEqual(opened, [SetupSteps.autopkgReleasesURL], "the first action is the page")
+        XCTAssertEqual(model.status, "Opened AutoPkg's releases page in your browser. Download "
+            + "the newest .pkg there.")
         model.perform(autopkg, action: .copyCommand(SetupSteps.autopkgCommand))
-        XCTAssertEqual(copied.last, SetupSteps.autopkgCommand, "the whole command, not its summary")
-        XCTAssertEqual(model.performed, .copyCommand(SetupSteps.autopkgCommand))
-        XCTAssertEqual(model.status, "Copied the command that checks and installs "
-            + "autopkg-3.0.0.pkg. Paste it into Terminal once the download finishes.")
+        XCTAssertEqual(copied.last, SetupSteps.autopkgCommand)
         model.perform(autopkg, action: .copyCommand("echo another step"))
         XCTAssertEqual(copied.count, 2, "only the row's own actions run")
         let python = try XCTUnwrap(model.steps.first { $0.milestone == .checksRun })
         model.perform(python)
-        XCTAssertEqual(opened, [SetupSteps.autopkgPkgURL, SetupSteps.pythonPkgURL])
-        XCTAssertEqual(model.status, "Opened the download of "
-            + "python_recommended_signed-3.15.1.80795.pkg in your browser.")
+        XCTAssertEqual(opened, [SetupSteps.autopkgReleasesURL, SetupSteps.pythonReleasesURL])
         let osquery = try XCTUnwrap(model.steps.first { $0.milestone == .osquery })
         model.perform(osquery)
         XCTAssertEqual(copied.count, 2, "a waiting step copies nothing")
+    }
+
+    /// Settings → Setup probes again on reload, and a step present since its button was clicked
+    /// drops its *Copied*.
+    func testSettingsReloadDropsTheConfirmationOfAStepNowPresent() throws {
+        var tools = false
+        let model = SetupModel(environment: SetupModel.Environment(
+            defaults: LayoutPreferences(),
+            configURL: URL(fileURLWithPath: "/nonexistent/downtimer-config.json"),
+            probe: { _ in self.probe(present: [], commandLineTools: tools) },
+            essentialsKeys: { nil },
+            openURL: { _ in }, copyToPasteboard: { _ in }, changed: { _ in }
+        ))
+        model.reload()
+        model.perform(try XCTUnwrap(model.steps.first { $0.milestone == .commandLineTools }))
+        XCTAssertNotNil(model.performed)
+        tools = true
+        model.reload()
+        XCTAssertNil(model.performed)
+        XCTAssertEqual(model.steps.first { $0.milestone == .commandLineTools }?.isPresent, true)
     }
 
     // MARK: - Footprint before its first record

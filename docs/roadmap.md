@@ -27,7 +27,7 @@ One blocker is left. Left undone, it leaves a new user with an install path, an 
 Install the published `Downtimer.dmg` on clean macOS VMs that never had a development build, one on macOS 13 and one on the newest macOS, following [getting-started.md](getting-started.md) from the start. Every computer that has run a development build has stale Login Items and TCC records that hide first-install failures, so this is the only test of:
 
 - Gatekeeper's answer to the disk image and the app
-- the consent prompts, and whether `/usr/bin/git --version` from the Apple agent raises the Command Line Tools dialog. Watch for that before the guide's step 5 installs the Command Line Tools, because once they are installed the dialog cannot appear: install Downtimer after the first four tools, let an Apple check run (*Run all checks*), and only then run `xcode-select --install`
+- the consent prompts, and whether `/usr/bin/git --version` from the Apple agent raises the Command Line Tools dialog. Watch for that before the guide's step 1 installs the Command Line Tools, because once they are installed the dialog cannot appear: on that VM, install AutoPkg, MacAdmins Python and Downtimer first, let an Apple check run (*Run all checks*), and only then run `xcode-select --install`
 - agent registration on a first install
 - an update and *Restart to Update*
 - a forced rollback

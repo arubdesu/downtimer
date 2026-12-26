@@ -350,7 +350,8 @@ MAP_STATES_CHECKED_ELSEWHERE = ("ready", "toolbox_managed")
 # Accounted for and deliberately no row at all, not even a confirmed one: a browser's web-app
 # shim updates with its browser, so there is no resolution to hand over (rule 1). Light 3 counts
 # it on its details line.
-MAP_STATES_UNREPORTED = ("browser_web_app",)
+# Downtimer's own bundle is the same: its updater keeps it current, so it is never a recipe row.
+MAP_STATES_UNREPORTED = ("browser_web_app", "updates_itself", "updates_off")
 # Currency values a tool can have. `""` is "never compared" and belongs with the quiet set.
 CURRENCY_REPORTED = (cli_tools.CURRENCY_BEHIND, cli_tools.CURRENCY_OTHER_LINE)
 CURRENCY_QUIET = (
@@ -4504,8 +4505,14 @@ def resolve_behind_without_recipe(manual: List[Dict[str, Any]]) -> List[Resoluti
 def resolve_unadded_recipe_repos(tools: List[Dict[str, Any]]) -> List[Resolution]:
     """Tools that cannot be compared because their `.download` recipe's repo is not added."""
     found: List[Resolution] = []
+    # A copy macOS owns, such as /usr/bin/jq, is never compared (cli_tools leaves its upstream
+    # unasked), so adding a repo for its recipe would enable nothing.
     blocked = [
-        tool for tool in tools if str(tool.get("recipe_note", "")).startswith("repo not added")
+        tool
+        for tool in tools
+        if str(tool.get("recipe_note", "")).startswith("repo not added")
+        and tool.get("currency") != cli_tools.CURRENCY_OS_OWNED
+        and tool.get("signing") != cli_tools.SIGNING_APPLE_OS
     ]
     if blocked:
         # `autopkg repo-add` is the row's command and it changes nothing in the inventory, so
@@ -4516,8 +4523,7 @@ def resolve_unadded_recipe_repos(tools: List[Dict[str, Any]]) -> List[Resolution
             tool
             for tool in blocked
             if not any(
-                repo.lower() in added
-                for repo in str(tool["recipe_note"]).replace("repo not added: ", "").split(", ")
+                repo.lower() in added for repo in repo_alternatives(str(tool["recipe_note"]))
             )
         ]
     if blocked:
@@ -4800,9 +4806,14 @@ def resolve_unmanaged_cli_tools(
 
 
 def repo_alternatives(note: str) -> List[str]:
-    """The repos a `repo not added: a, b` note names, any one of which would do, in its order."""
+    """The repos a `repo not added: a, b` note names, any one of which would do, in its order.
+
+    Only the note's first clause: cli_tools joins an `install recipe's repo not added: c` clause
+    after a `; `, and that clause is about installing, not about the `.download` this row adds.
+    """
+    first_clause = note.split(";", 1)[0]
     # A list comprehension over the comma-separated names, dropping blanks.
-    names = note.replace("repo not added: ", "").split(",")
+    names = first_clause.replace("repo not added: ", "").split(",")
     return [repo.strip() for repo in names if repo.strip()]
 
 

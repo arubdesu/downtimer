@@ -64,6 +64,8 @@ OWNER_WORDS = {
     "mac_app_store": "the App Store keeps it",
     "toolbox_managed": "JetBrains Toolbox keeps it",
     "in_house": "built in-house, no upstream",
+    "updates_itself": "Downtimer's own updater keeps it",
+    "updates_off": "Downtimer's own updater is turned off for it",
 }
 
 

@@ -47,15 +47,15 @@ enum ToolProbe {
     // order.
     static let tools: [Tool] = [
         Tool(
-            name: "autopkg", defaultPath: "/usr/local/bin/autopkg",
-            preferenceKey: "AutopkgPath", requiredBy: "thirdparty",
-            unlocks: "Add AutoPkg to check more apps against their recipes"
-        ),
-        Tool(
             name: "git", defaultPath: "/usr/bin/git",
             preferenceKey: "GitPath", requiredBy: "git",
             preferredPath: ToolProbe.commandLineToolsGit,
             unlocks: "Install the Command Line Tools to run the Git light"
+        ),
+        Tool(
+            name: "autopkg", defaultPath: "/usr/local/bin/autopkg",
+            preferenceKey: "AutopkgPath", requiredBy: "thirdparty",
+            unlocks: "Add AutoPkg to check more apps against their recipes"
         ),
         Tool(
             name: "managed_python3", defaultPath: "/usr/local/bin/managed_python3",
@@ -80,7 +80,7 @@ enum ToolProbe {
     /// whether the app calls setup complete.
     static let fullPowerPythonMinimum = "3.15"
 
-    /// Apple's git from the Command Line Tools: the Setup bar's second milestone, and git's
+    /// Apple's git from the Command Line Tools: the Setup bar's first milestone, and git's
     /// preferred path (`dependencies.COMMAND_LINE_TOOLS_GIT`). Checked by the file existing and
     /// never run: AutoPkg's `repo-add` falls back to the `/usr/bin/git` stub without it, and the
     /// stub raises the install dialog.
@@ -114,6 +114,15 @@ enum ToolProbe {
     /// `/usr/bin` stubs that raise the Command Line Tools install dialog when run without them.
     /// Nothing here executes one before `commandLineTools` has confirmed the tools exist.
     static let shims: Set<String> = ["/usr/bin/git", "/usr/bin/python3"]
+
+    /// The recipe repos Setup adds with AutoPkg, each the one whose recipes check a tool Setup
+    /// installs: `recipes` has AutoPkg's own, `smithjw-recipes` MacAdmins Python's. The AutoPkg
+    /// step is complete only once both are added.
+    static let setupRecipeRepos = ["recipes", "smithjw-recipes"]
+    /// The tool each of `setupRecipeRepos` checks, for Settings → Dependencies' reminder.
+    static let recipeRepoFor = ["autopkg": "recipes", "managed_python3": "smithjw-recipes"]
+    static let autopkgDomain = "com.github.autopkg"
+    static let recipeRepoPrefix = "com.github.autopkg."
     static let xcodeSelect = "/usr/bin/xcode-select"
 
     enum Presence: Equatable {
@@ -148,7 +157,16 @@ enum ToolProbe {
         var commandLineToolsGit: Bool?
         /// The last run's measured counts, read when the probe was taken.
         var wouldAdd: WouldAdd = [:]
+        /// `setupRecipeRepos` AutoPkg cannot search yet, in that order; empty before the first
+        /// probe.
+        var missingRecipeRepos: [String] = []
         var missing: [Finding] { findings.filter { !$0.isPresent } }
+        /// True when autopkg is present and a recipe repo Setup adds is not: its step is not
+        /// complete, and its row offers only `autopkg repo-add`.
+        var recipeReposMissing: Bool {
+            let autopkg = findings.first { $0.tool.name == "autopkg" }
+            return (autopkg?.isPresent ?? false) && !missingRecipeRepos.isEmpty
+        }
         /// True when `managed_python3` is not where the daemon looks, so no check runs at all.
         /// An interpreter below `fullPowerPythonMinimum` is missing to setup and still runs the
         /// checks, so it is not this.
@@ -159,7 +177,7 @@ enum ToolProbe {
             return reason.hasPrefix("not found")
         }
         /// True while anything the enabled lights need is absent: the menu's *Setup* row.
-        var setupIncomplete: Bool { !missing.isEmpty }
+        var setupIncomplete: Bool { !missing.isEmpty || recipeReposMissing }
 
         /// The minimum a person is encouraged to finish: the interpreter every check runs under,
         /// and AutoPkg, which the third-party light's recipe checks need. osquery and the
@@ -244,6 +262,9 @@ enum ToolProbe {
         var wouldAdd: () -> WouldAdd = {
             ToolProbe.wouldAdd(from: try? StatusStore.load().get())
         }
+        /// A key of AutoPkg's preference domain, user layer: `RECIPE_REPOS` or
+        /// `RECIPE_SEARCH_DIRS`, as `resolution_model.read_autopkg_preferences` reads them.
+        var autopkgPreference: (String) -> Any? = ToolProbe.readAutopkgPreference
     }
 
     /// Probes every tool the enabled lights need: all but `git` always, and `git` when the Git
@@ -266,10 +287,38 @@ enum ToolProbe {
                 presence: presence(of: tool, at: path, environment, commandLineTools)
             )
         }
+        let added = addedRecipeRepos(environment)
         return Result(
             findings: findings,
             commandLineToolsGit: environment.fileExists(commandLineToolsGit),
-            wouldAdd: environment.wouldAdd()
+            wouldAdd: environment.wouldAdd(),
+            missingRecipeRepos: setupRecipeRepos.filter { !added.contains($0) }
+        )
+    }
+
+    /// `resolutions.added_recipe_repos`: the lower-cased name, `com.github.autopkg.` stripped,
+    /// of every `RECIPE_REPOS` key and `RECIPE_SEARCH_DIRS` entry that has the prefix and exists
+    /// on disk, because a preference naming a directory that is gone is no repo to search.
+    static func addedRecipeRepos(_ environment: Environment) -> Set<String> {
+        let repos = (environment.autopkgPreference("RECIPE_REPOS") as? [String: Any]) ?? [:]
+        let dirs = (environment.autopkgPreference("RECIPE_SEARCH_DIRS") as? [String]) ?? []
+        var added: Set<String> = []
+        for candidate in Array(repos.keys) + dirs {
+            let path = (candidate as NSString).expandingTildeInPath
+            let base = (path as NSString).lastPathComponent
+            guard base.hasPrefix(recipeRepoPrefix), environment.fileExists(path) else { continue }
+            added.insert(String(base.dropFirst(recipeRepoPrefix.count)).lowercased())
+        }
+        return added
+    }
+
+    /// The user layer of AutoPkg's domain, synchronized first so a `repo-add` another process
+    /// just wrote is read rather than this process's cached copy.
+    static func readAutopkgPreference(_ key: String) -> Any? {
+        let domain = autopkgDomain as CFString
+        CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        return CFPreferencesCopyValue(
+            key as CFString, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost
         )
     }
 
