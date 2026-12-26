@@ -56,7 +56,19 @@ def main(argv: List[str]) -> int:
         help="the checkout to fingerprint (default: the one containing this tool)",
     )
     parser.add_argument("--manifest", help="also write the per-file digests to this JSON file")
+    parser.add_argument(
+        "--list",
+        action="store_true",
+        help="print every file the build reads, one per line, whatever .gitignore says, and stop",
+    )
     args = parser.parse_args(argv)
+    if args.list:
+        # .gitignore is not applied: build.sh's globs copy an ignored file all the same, and
+        # tools/release.sh refuses any of these the commit does not have.
+        for relative in bundled_files(args.root, linked_folders=True):
+            if not any(part in ALWAYS_IGNORED for part in relative.split("/")):
+                print(relative)
+        return 0
     digests = file_digests(args.root)
     fingerprint = combined_fingerprint(digests)
     if args.manifest:
@@ -90,8 +102,10 @@ def gitignore_patterns(root: str) -> List[str]:
     return [line.strip() for line in lines if line.strip() and line.strip()[0] not in "#!"]
 
 
-def bundled_files(root: str) -> List[str]:
-    """Every file matching BUNDLED_PATTERNS, as sorted POSIX relative paths."""
+def bundled_files(root: str, linked_folders: bool = False) -> List[str]:
+    """Every file matching BUNDLED_PATTERNS, as sorted POSIX relative paths. os.walk never enters
+    a symlinked folder, whose files build.sh copies all the same, so `linked_folders` adds each
+    such folder itself, for --list, where tools/release.sh refuses it."""
     found = set()
     for pattern in BUNDLED_PATTERNS:
         if pattern.endswith("/**"):
@@ -99,6 +113,9 @@ def bundled_files(root: str) -> List[str]:
             for directory, subdirectories, names in os.walk(top):
                 # Pruned in place so os.walk never descends into a cache directory.
                 subdirectories[:] = [name for name in subdirectories if name not in ALWAYS_IGNORED]
+                for name in subdirectories:
+                    if linked_folders and os.path.islink(os.path.join(directory, name)):
+                        found.add(os.path.relpath(os.path.join(directory, name), root))
                 for name in names:
                     found.add(os.path.relpath(os.path.join(directory, name), root))
             continue

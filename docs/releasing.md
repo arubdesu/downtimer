@@ -8,7 +8,7 @@ Run every command from the root of the downtimer checkout. That folder has no wr
 export WRANGLER="/absolute/path/to/wrangler"
 ```
 
-`tools/release.sh` reads `WRANGLER` from its environment, which is why it is exported. Set it: unset, the script falls back to a path on the maintainer's own Mac, which does not exist on yours, and a signed run stops with exit 5.
+`tools/release.sh` reads `WRANGLER` from its environment, which is why it is exported. Set it: unset, the script falls back to a path on the maintainer's own Mac, which does not exist on yours, and a release stops with exit 5.
 
 ## Publish a nightly build
 
@@ -20,8 +20,8 @@ STAMP="$(date -u +%Y%m%d.%H%M)"
 
 The version comes from `APP_VERSION` in [build.sh](../build.sh) (`CFBundleShortVersionString`), not from the changelog. For a new version, change it and `version` in [packaging/build-info.plist](../packaging/build-info.plist) to the same value, because `tools/docs_audit.py` fails the tests when they differ. A nightly that keeps the version changes neither.
 
-Move the entries under *Unreleased* in [CHANGELOG.md](../CHANGELOG.md) to a new section in the form 0.1.0's has: a heading `## [<version>] - <today's date>`, where `<version>` is `APP_VERSION`, a first bullet naming the build, such as `0.1.1 (20270102.0900)`, and a link definition for `[<version>]` at the end of the file. A nightly that keeps a version an earlier section already has uses `<version>+<build>` as its label instead, such as `## [0.1.0+20270102.0900] - 2027-01-02` and `[0.1.0+20270102.0900]: <its disk image URL>`, because a Markdown file holds one link definition for each label and a second `[0.1.0]` would point at the first build. The link names the build's disk image. A build released with `--no-dmg` has none, so its link names its zip, which the feed names. Commit it, so every release has its changes listed. Make sure `main` has no uncommitted changes. `tools/release.sh` refuses a dirty tree, because `build.sh` marks such a build `-mod`. Release from one checkout on one Mac at a time: the run's lock is per checkout, and two runs at once each upload a feed written from the live one they read, so the later upload drops the earlier build's item.
-2. Confirm that the notary profile and the Cloudflare login still work:
+Move the entries under *Unreleased* in [CHANGELOG.md](../CHANGELOG.md) to a new section in the form 0.1.0's has: a heading `## [<version>] - <today's date>`, where `<version>` is `APP_VERSION`, a first bullet naming the build, such as `0.1.1 (20270102.0900)`, and a link definition for `[<version>]` at the end of the file. A nightly that keeps a version an earlier section already has uses `<version>+<build>` as its label instead, such as `## [0.1.0+20270102.0900] - 2027-01-02` and `[0.1.0+20270102.0900]: <its disk image URL>`, because a Markdown file holds one link definition for each label and a second `[0.1.0]` would point at the first build. The link names the build's disk image. A build released with `--no-dmg` has none, so its link names its zip, which the feed names. The section's text, as the commit has it, becomes the notes of the build's GitHub release, and `tools/release.sh` refuses, before it builds anything, a build that no section headed for its version or build names in a bullet `- … <version> (<build>) …`; a mention outside a bullet does not count, and a `[<version>+<build>]` section that names no build in a bullet is refused rather than replaced by an older `[<version>]` section. Commit it, so every release has its changes listed, and push it to `main` on GitHub: the script tags the commit you release and asks GitHub, through `gh`, whether `main` contains it, refusing it otherwise. It never runs `git fetch`, which can prompt for credentials, and never `git push`: the tag is made on GitHub through `gh api`. Make sure `main` has no uncommitted or untracked changes, no path marked assume-unchanged or skip-worktree, and no ignored file where the build copies from, such as an ignored `daemon/*.py`. `tools/release.sh` refuses a dirty tree, either mark, any file the build reads that the commit lacks, and `ALLOW_DIRTY=1` outside `--dry-run`, because `build.sh` marks such a build `-mod`, and the tag would name a commit that does not contain it. Release from one checkout on one Mac at a time: the run's lock is per checkout, and two runs at once each upload a feed written from the live one they read, so the later upload drops the earlier build's item.
+2. Confirm that the notary profile, the Cloudflare login and the GitHub login still work. `tools/release.sh` checks the last one itself before it builds, and stops when `gh` is missing, its token has expired or expires within two hours (checked again after the tag's and the release's Return, where under five minutes stops that step), a classic token has neither the `repo` nor the `public_repo` scope, or its account cannot push to `arubdesu/downtimer`. A fine-grained token needs the repository's *Contents: write* permission, which the script cannot read before it makes the tag. It never refreshes the token, because a refresh rotates it; if this check says the token expired, run `gh auth login`:
 
 ```
 xcrun notarytool history --keychain-profile downtimer | head -5
@@ -31,15 +31,25 @@ xcrun notarytool history --keychain-profile downtimer | head -5
 "$WRANGLER" whoami
 ```
 
-3. Run the release. It builds, notarizes and staples the app, makes the zip and the disk image, notarizes the disk image, writes `index.xml` and the pointer `latest.json`. Then it prints each upload and waits for Return before it runs it: the zip and the disk image under `releases/<version>/<build>/`, the same disk image as `Downtimer.dmg`, `releases/latest.json`, then `index.xml`.
-
 ```
-BUILD_VERSION="$STAMP" SIGNING_IDENTITY="Developer ID Application: Allister Banks (4H5SXJ6NRT)" NOTARY_PROFILE=downtimer UPDATE_KEY_FILE=~/Documents/downtimer-release/ed25519-seed tools/release.sh 2>&1 | tee /tmp/downtimer-release.log
+gh auth status --active --no-refresh --hostname github.com
 ```
 
-Add `--no-dmg` to skip the disk image and its second notarization round. The splash page then keeps the previous `Downtimer.dmg`, and the pointer names no disk image.
+3. Run the release. Before it builds anything, it stops if `STAMP` is not `YYYYMMDD.HHMM`, if `gh` is missing, logged out or without push access, if GitHub's `main` does not contain the commit, if the tag `v<version>-<build>` exists on GitHub, if `upd8s.downtimer.jp.net` answers anything but 404 for this build's zip, or its live feed has an item of this build number already, or the feed cannot be checked, or if no bullet in the commit's `CHANGELOG.md` names the build. Every `gh` call goes to github.com, whatever `GH_HOST` your shell has. A dry run, with `--dry-run` added, prints each of these that would stop a release and carries on. Then it builds, notarizes and staples the app, makes the zip and the disk image, notarizes the disk image, writes `index.xml` and the pointer `latest.json`. Then it prints each upload and waits for Return before it runs it: the zip and the disk image under `releases/<version>/<build>/`, the same disk image as `Downtimer.dmg`, `releases/latest.json`, then `index.xml`. After the feed it waits at two more prompts. The first, *Return to make the tag*, asks GitHub again whether `main` contains the commit and no tag has the name, then makes the annotated tag `v<version>-<build>`, such as `v0.1.0-20270102.0900`, on the commit it built, through `gh api` (a tag object, then its ref), names the recovery file, reads the tag back and judges it, and only then prints the `gh release create` command. The second, *Return to create the GitHub release*, reads the tag again and runs `gh release create v<version>-<build>` for `arubdesu/downtimer` with the disk image and the zip attached, the changelog section as its notes, and `--prerelease` while the version is below 1.0 or has a SemVer prerelease suffix, such as `1.0.0-rc.1`. After the first upload's Return, and again after the feed's, it asks GitHub again about `main` and the tag; after the first it writes `build/release/recovery.txt`, the commands that finish the release from there, and every later stop names that file and the built commit. A stop at any prompt from the first upload's on, or after it, is recovered as [If the run stops after its first upload](#if-the-run-stops-after-its-first-upload) says, and until that file is removed, every run of the script, a dry run and `--local` included, refuses to start, since each would empty `build/release`.
 
-4. Check what was published. The feed names the new build first, at its `releases/` URL, the pointer names the same build, and Gatekeeper accepts the disk image:
+   At every prompt, only Return on an empty line goes ahead. Anything typed first, such as `no`, end of input (Ctrl-D) or Ctrl-C stops the run with that step's own exit code and does nothing for that step. Every stop prints `FATAL (exit <code>): …`, with the code in the text, because through `| tee` the shell's `$?` is `tee`'s; `setopt pipefail` in zsh, or `set -o pipefail` in bash, before the command makes `$?` the script's too, and zsh's `$pipestatus[1]` holds it either way. `tee -i` keeps the log going through a Ctrl-C, so its last lines, the `FATAL` line and the commands the recovery needs, are in the log:
+
+```
+setopt pipefail
+```
+
+```
+BUILD_VERSION="$STAMP" SIGNING_IDENTITY="Developer ID Application: Allister Banks (4H5SXJ6NRT)" NOTARY_PROFILE=downtimer UPDATE_KEY_FILE=~/Documents/downtimer-release/ed25519-seed tools/release.sh 2>&1 | tee -i /tmp/downtimer-release.log
+```
+
+Add `--no-dmg` to skip the disk image and its second notarization round. The splash page then keeps the previous `Downtimer.dmg`, the pointer names no disk image, and the GitHub release has the zip alone.
+
+4. Check what was published. The feed names the new build first, at its `releases/` URL, the pointer names the same build, the GitHub release exists with its archives attached, and Gatekeeper accepts the disk image:
 
 ```
 curl -s https://upd8s.downtimer.jp.net/index.xml | head -20
@@ -48,6 +58,12 @@ curl -s https://upd8s.downtimer.jp.net/index.xml | head -20
 ```
 curl -s https://upd8s.downtimer.jp.net/releases/latest.json
 ```
+
+```
+gh release view "v0.1.0-$STAMP" --repo github.com/arubdesu/downtimer
+```
+
+Use the version the release names in place of `0.1.0`. 0.1.0, build `20261224.0757`, was published to R2 before the repository's history was squashed, so no commit on `main` is the one it was built from, and it has no tag or GitHub release.
 
 ```
 spctl --assess --type open --context context:primary-signature -vv build/release/Downtimer-*.dmg
@@ -68,6 +84,65 @@ spctl --assess --type execute -vv "$UNPACKED/Downtimer.app"
 ```
 
 It must print `accepted` and `source=Notarized Developer ID`. The files stay in `build/release/`, named by version and build. A copy of the app that is running finds the new build within 24 hours and offers *Restart to Update*.
+
+### If the run stops after its first upload
+
+Once the first upload's Return is pressed, `build/release/recovery.txt` holds every command that finishes this release, for the commit that was built, whatever `HEAD` is by now, one command per line:
+
+1. an `echo` that prints the version, the build, the built commit and the tag;
+2. the five uploads (three under `--no-dmg`) in order, each in a `( cd build/release && … )` of its own, every one but the last ending with `&&`, so a failed upload stops the ones after it. The last ends with `&& UPLOAD_FAILED= || UPLOAD_FAILED=1`: in a shell where any upload failed, the tag object line and the tag check below start with `[ -z "${UPLOAD_FAILED-}" ] &&` and do nothing, so no tag or release is made for archives that are not all there. Pasting the uploads again clears it once they all succeed, and a new shell has none;
+3. the tag's read, which prints `tag <sha>`, `commit <sha>` for a lightweight tag, or `Not Found (HTTP 404)`;
+4. the two lines that make the tag, the first ending with `&&`, so no ref is made when the tag object is not;
+5. `gh release view … --json isDraft,assets`, which prints `release not found`, or the release's `isDraft` and the archives attached so far;
+6. the tag check, ending with `&&`, and `gh release create`. The check reads the tag and requires an annotated tag object naming the built commit; otherwise it prints `STOP: the tag … is not an annotated tag naming …` and `gh release create` does not run. `--verify-tag` alone asks only that a tag of that name exists;
+7. the draft line: the tag check again, then, only when `gh release view` says `isDraft` is `true`, `gh release upload … --clobber` with the archives, replacing any half-uploaded, and `gh release edit … --draft=false`. `gh release create` makes a draft, uploads the archives, then publishes it, so a stop in between leaves a draft. On a published release, or none, the line does nothing.
+
+Each names `--hostname github.com` or `--repo github.com/arubdesu/downtimer`, because `GH_HOST` set by the script does not reach your shell. The file has no `#` comment lines and no unpaired quotes, so it pastes into zsh as it is, where `interactivecomments` is off and a `#` line is run as a command. The `FATAL` line names the exit, the built commit and the file:
+
+```
+cat build/release/recovery.txt
+```
+
+Finish the release from the files in `build/release`, the ones the feed was signed for, by pasting the lines this table names from that file, in the file's order. Paste a line that ends with `&&` together with the line after it; alone, it leaves zsh waiting at `cmdand>`.
+
+| Exit | What is published | Lines to run |
+| --- | --- | --- |
+| 36, with no recovery file (a declined first upload, or `nothing uploaded, since GitHub's main no longer shows …` or `… has a tag … now`) | nothing; the file is written only after these | none: fix what the `FATAL` line names and run step 3 again, as for any exit below 36 |
+| 36, with the recovery file: the `FATAL` line says the zip's upload failed or was interrupted (a declined zip upload writes no file, and is the row above) | the zip may be on R2 | all of them |
+| 37, 38, 39, 40, declined (`no confirmation for …`), or stopped by its token check, or 40 from the checks after the feed's Return (`… no longer shows …` or `… has a tag … now`), once `main` contains the commit again and no tag of the name is on GitHub | the uploads the `FATAL` line lists as on R2 already; the object it names was not written, so the one before stays live: 38 leaves the previous `Downtimer.dmg`, 39 the previous `releases/latest.json`, 40 the previous `index.xml` | the uploads from the one that stopped to `index.xml`, then the tag's and the release's lines |
+| 37, 38, 39, 40, failed or interrupted (`the upload of … failed`, `interrupted while …`) | the uploads listed before it, and the object it names may be written or not | first look at that object with `curl -q -sI https://upd8s.downtimer.jp.net/<object>` (add `?check=<anything>` to skip a cached copy); either way, run the uploads from the one that stopped to `index.xml`, then the tag's and the release's lines: each upload replaces what is there |
+| 41 | every upload; the tag, when its ref's call failed after GitHub made it, or Ctrl-C stopped it | the tag's read; when it answers `Not Found (HTTP 404)`, the two lines that make it; then the release's three |
+| 42 | every upload and the tag | never a bare `gh release create`, since `--verify-tag` asks only that a tag of the name exists; the tag's read; when the tag is not `tag <sha>` naming the built commit, remove it as below and run the two lines that make it; then the release's three |
+| 43, before the release | every upload and the tag; the release, or a draft of it, when Ctrl-C stopped `gh release create` | `gh release view`; when it answers `release not found`, the tag check and `gh release create`; when it shows `"isDraft": true`, the draft line, or delete the draft with `gh release delete <tag> --repo github.com/arubdesu/downtimer --yes` (the tag stays) and run the tag check and `gh release create` |
+| 43, `no release made, since the tag … is gone from GitHub` | every upload | the two lines that make the tag, then the tag check and `gh release create` |
+| 43, `no release made, since the tag … is a … naming …, not an annotated tag naming …` | every upload, and a tag that is not this release's | the ref's `DELETE` the `FATAL` line names, then the two lines that make the tag, then the tag check and `gh release create` |
+| 43, `no release made, since the tag … could not be read` | every upload, and the tag or not | the tag's read first, once GitHub answers, then the row above that fits what it prints, or the tag check and `gh release create` when it prints `tag <sha>` naming the built commit |
+| 43, `the release … is a draft` | every upload, the tag, and a draft release | the draft line |
+| 43, `the release … is published without …` | every upload, the tag, and a published release missing the archives it names | the `(cd build/release && gh release upload … --clobber)` command the `FATAL` line names |
+| 43, `… GitHub could not be asked whether it is published and its tag unchanged` | every upload, the tag and the release | `gh release view` and the tag's read, once GitHub answers; then the row above or below that fits what they print, or nothing when the release is published and the tag is `tag <sha>` naming the built commit |
+| 43, `the release … was made, and the tag on GitHub is no longer …` | every upload, the release, and a tag that is not the one made | the two deletions the `FATAL` line names, then the two lines that make the tag, then the tag check and `gh release create` |
+
+The tag's read prints `tag <sha>`; the commit that tag object names must be the one in the file's first line. The tag check runs the same comparison:
+
+```
+gh api --hostname github.com repos/arubdesu/downtimer/git/tags/<sha> --jq .object.sha
+```
+
+Remove a tag that names another commit, or a lightweight tag (`commit <sha>`), before making it again:
+
+```
+gh api --hostname github.com -X DELETE repos/arubdesu/downtimer/git/refs/tags/<tag>
+```
+
+Then remove the file, so the script runs again:
+
+```
+rm build/release/recovery.txt
+```
+
+Running the release again instead, rather than finishing this one, needs a new `STAMP`: this build's zip may be on R2, and step 3's archive check stops a run with the same one with exit 10. A new `STAMP` also needs its own bullet in `CHANGELOG.md`, committed and pushed to `main`, as step 1 says. After a stop at 38, 39 or 40, `Downtimer.dmg` and, after 39 or 40, `releases/latest.json` already name the stopped build, so the splash page's download and the latest redirect point at it until the new run's uploads replace them; the feed never named it. Remove `build/release/recovery.txt` before that run.
+
+A stop before the first upload's Return, any exit below 36, a declined first upload, or a 36 from the checks right after its Return, publishes nothing and writes no recovery file: fix what the `FATAL` line names and run step 3 again. Exit 9 on that run, `the tag … is on GitHub already and names this commit`, means an earlier run made the tag, which says nothing about its uploads, and `build/release` may hold another run's files since. When its message names `build/release/recovery.txt`, finish from that file as above. Otherwise its message lists a `curl -q -sI` line for each object that run would have published: run them, check that the feed lists the build, upload what is missing with the commands in [*Publish a nightly build*](#publish-a-nightly-build)'s steps from a build of that commit, and only then make the release by hand with `gh release create` from `build/release`.
 
 ## Change the splash page
 

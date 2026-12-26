@@ -10,6 +10,14 @@ Reorder the `## N. Title` blocks however you like, then:
 
     python3 tools/renumber_decisions.py --check    # report drift, write nothing
     python3 tools/renumber_decisions.py            # renumber and rewrite citations
+
+A link to a decision's heading, `[N](decisions.md#N-slug)` from another file or `(#N-slug)` inside
+`decisions.md`, carries the number twice, once in its text and once in GitHub's anchor, and a
+renumbering that misses it leaves a link that opens the top of the page. Each such link is
+matched to its heading by the slug's title words, so `--check` fails on a link whose number is
+not that heading's, and a run repairs it, the link text's `[N]` included. A link whose slug names
+no heading is never guessed at: `--check` and a run both list it and exit 1, and it is fixed by
+hand.
 """
 
 import argparse
@@ -38,6 +46,13 @@ CITING_GLOBS = (
 )
 HEADING = re.compile(r"(?m)^## (\d+)\. ")
 CITATION = re.compile(r"\b([Dd]ecisions?|ADR) (\d+)\b")
+# A link to a decision's heading: an optional `[N]` text, then the anchor in another file's link
+# to decisions.md, or in a bare `#` link inside decisions.md (repair_anchors tells them apart).
+ANCHOR = re.compile(
+    r"(?:\[(?P<text>\d+)\])?"
+    r"\((?P<file>[^()#\s]*decisions\.md)?#(?P<number>\d+)-(?P<slug>[\w-]+)\)"
+)
+TITLED = re.compile(r"(?m)^## (\d+)\. (.+)$")
 # Two-phase marker so a 1->9 rewrite cannot then be caught by the 9->N rule.
 SENTINEL = "\x00"
 
@@ -53,8 +68,20 @@ def main(argv: List[str]) -> int:
         print("no numbered decisions found in {}".format(DECISIONS))
         return 1
     if not out_of_order:
-        print("decision numbering is sequential; {} citations checked".format(count_citations()))
-        return 0
+        broken = broken_anchors()
+        if not broken:
+            print(
+                "decision numbering is sequential; {} citations checked".format(count_citations())
+            )
+            return 0
+        if arguments.check:
+            for problem in broken:
+                print("  " + problem)
+            print(
+                "{} link(s) to a decision name the wrong number or no heading".format(len(broken))
+            )
+            return 1
+        return repair_and_report(broken)
     if arguments.check:
         print(
             "decisions are out of reading order: {} would be renumbered".format(len(out_of_order))
@@ -64,7 +91,86 @@ def main(argv: List[str]) -> int:
         return 1
     rewritten = apply_mapping(mapping)
     print("renumbered {} decision(s) across {} file(s)".format(len(out_of_order), rewritten))
-    return 0
+    broken = broken_anchors()
+    return repair_and_report(broken) if broken else 0
+
+
+def repair_and_report(broken: List[str]) -> int:
+    """Repairs every link it can; 1 when a link whose slug names no heading is left."""
+    rewritten = repair_all()
+    unresolved = broken_anchors()
+    print(
+        "repaired {} link(s) to a decision in {} file(s)".format(
+            len(broken) - len(unresolved), rewritten
+        )
+    )
+    if not unresolved:
+        return 0
+    for problem in unresolved:
+        print("  " + problem)
+    print("{} link(s) name no decision heading; fix them by hand".format(len(unresolved)))
+    return 1
+
+
+def heading_numbers(text: str) -> Dict[str, int]:
+    """Each heading's slug without its number, as GitHub makes it, to the heading's number."""
+    return {slug(title): int(number) for number, title in TITLED.findall(text)}
+
+
+def slug(title: str) -> str:
+    """GitHub's anchor for a heading: lowercase, anything but letters, digits, spaces, `-` and
+    `_` dropped, then each space a `-`."""
+    kept = re.sub(r"[^\w\- ]", "", title.lower())
+    return kept.replace(" ", "-")
+
+
+def repair_anchors(text: str, numbers: Dict[str, int], own: bool) -> Tuple[str, List[str]]:
+    """(text with every decision link's number set to its heading's, what was wrong).
+
+    `own` is True for decisions.md, whose links have no file. A link whose slug names no heading
+    is reported and left alone, since guessing which heading it meant is how a wrong link becomes
+    a plausible one."""
+    problems: List[str] = []
+
+    def fix(match: "re.Match[str]") -> str:
+        if (match.group("file") is None) != own:
+            return match.group(0)
+        old = int(match.group("number"))
+        new = numbers.get(match.group("slug"))
+        text_number = match.group("text")
+        if new is None:
+            problems.append("#{}-{} names no decision heading".format(old, match.group("slug")))
+            return match.group(0)
+        if old == new and (text_number is None or int(text_number) == new):
+            return match.group(0)
+        problems.append("#{}-{} is decision {}".format(old, match.group("slug")[:48], new))
+        label = "" if text_number is None else "[{}]".format(new)
+        return "{}({}#{}-{})".format(label, match.group("file") or "", new, match.group("slug"))
+
+    return ANCHOR.sub(fix, text), problems
+
+
+def broken_anchors() -> List[str]:
+    numbers = heading_numbers(DECISIONS.read_text())
+    found: List[str] = []
+    for path in citing_files():
+        _, problems = repair_anchors(path.read_text(), numbers, path == DECISIONS)
+        relative = path.relative_to(REPO_ROOT)
+        found.extend("{}: {}".format(relative, problem) for problem in problems)
+    return found
+
+
+def repair_all() -> int:
+    """Rewrites every file whose decision links name the wrong number; returns how many."""
+    numbers = heading_numbers(DECISIONS.read_text())
+    rewritten = 0
+    for path in citing_files():
+        before = path.read_text()
+        after, _ = repair_anchors(before, numbers, path == DECISIONS)
+        if after != before:
+            path.write_text(after)
+            rewritten += 1
+    return rewritten
 
 
 def read_mapping(text: str) -> Tuple[Dict[int, int], Dict[int, int]]:

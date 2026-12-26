@@ -68,43 +68,69 @@ sequenceDiagram
     participant F as tools/release_feed.py
     participant W as wrangler
     participant R2 as R2 downtimer-uwotm8s
+    participant G as gh
+    participant GH as GitHub arubdesu/downtimer
     Op->>R: tools/release.sh [--dry-run] [--no-dmg]
-    Note over R: refusals before anything is built:<br/>outside the checkout 1, wrangler config 2,<br/>dirty tree 3, setting missing 4, no wrangler 5,<br/>build/release.lock held 6, key 7
-    R->>B: SIGNING_IDENTITY, UPDATE_PUBLIC_KEY,<br/>UPDATE_FEED_URL, INSTALL_DIR=""
-    B-->>R: build/Downtimer.app (build.sh failed 8)
-    Note over R: read back version, build, feed URL, key (9)
-    R->>R: ditto -c -k --keepParent (10)
+    Note over R: refusals before anything is built:<br/>outside the checkout 1, wrangler config 2,<br/>dirty tree, ALLOW_DIRTY, an assume-unchanged path<br/>or an ignored file the build reads, in a release 3,<br/>setting missing 4, no wrangler 5,<br/>version not a folder or tag name, or build not YYYYMMDD.HHMM 6,<br/>then for a release, through gh with GH_HOST=github.com, never git fetch:<br/>gh missing, logged out, a token expiring within two hours,<br/>no token without a refresh,<br/>a classic token without repo, no push access or failing 7,<br/>GitHub's main lacks HEAD 8, tag on GitHub 9,<br/>the build's zip, or an item of its build in the live feed, already on the update host 10,<br/>no bullet for the build in the commit's CHANGELOG.md 11<br/>(7 to 11 reported and passed in a dry run, skipped by --local),<br/>build/release.lock held or build/release/recovery.txt there 12, key 13
+    R->>B: SIGNING_IDENTITY, UPDATE_PUBLIC_KEY, BUILD_VERSION,<br/>UPDATE_FEED_URL, INSTALL_DIR=""
+    B-->>R: build/Downtimer.app (build.sh failed 14)
+    R->>R: ditto build/Downtimer.app to build/release, the one copy shipped
+    Note over R: read back version, build, exact commit id, feed URL, key,<br/>then HEAD and the tree unchanged, every file read in the commit (15)
+    R->>R: ditto -c -k --keepParent (16)
     alt not --dry-run
-        R->>N: notarytool submit --wait (11), status Accepted (12)
-        R->>N: stapler staple (13), stapler validate (14)
-        R->>R: spctl --assess --type execute (15)
+        R->>N: notarytool submit --wait (17), status Accepted (18)
+        R->>N: stapler staple (19), stapler validate (20)
+        R->>R: spctl --assess --type execute (21)
     end
-    R->>R: ditto -c -k --keepParent, Downtimer-version-build.zip (16)
+    R->>R: ditto -c -k --keepParent, Downtimer-version-build.zip (22)
     opt unless --no-dmg
-        R->>H: hdiutil create -fs APFS -format ULFO (17)
-        R->>H: hdiutil verify (18)
+        R->>H: hdiutil create -fs APFS -format ULFO (23)
+        R->>H: hdiutil verify (24)
         alt --dry-run
-            R->>H: codesign --sign - (19)
+            R->>H: codesign --sign - (25)
         else signed
-            R->>H: codesign --sign identity --timestamp (19)
-            R->>N: notarytool submit --wait (20), status Accepted (21)
-            R->>N: stapler staple (22), stapler validate (23)
-            R->>R: spctl --assess --type open (24)
+            R->>H: codesign --sign identity --timestamp (25)
+            R->>N: notarytool submit --wait (26), status Accepted (27)
+            R->>N: stapler staple (28), stapler validate (29)
+            R->>R: spctl --assess --type open (30)
         end
     end
-    R->>R2: curl https://upd8s.downtimer.jp.net/index.xml?release=stamp (25 if curl fails)
-    R2-->>R: 200 kept, 404 empty (26 if its body cannot be removed), anything else, 403 included, stop (27)
-    R->>F: --key --archive zip --url https://domain/releases/version/build/zip --feed index.xml (28, a live feed that is not an appcast included)
-    R->>R: printf build/release/latest.json, dmg null under --no-dmg (29)
+    opt --local
+        R->>Op: the zip and dmg paths, then exit 0: no feed, upload, tag or release
+    end
+    R->>R2: curl https://upd8s.downtimer.jp.net/index.xml?release=stamp (31 if curl fails)
+    R2-->>R: 200 kept, 404 empty (32 if its body cannot be removed), anything else, 403 included, stop (33)
+    R->>F: --key --archive zip --url https://domain/releases/version/build/zip --feed index.xml (34, a live feed that is not an appcast included)
+    R->>R: printf build/release/latest.json, dmg null under --no-dmg (35)
     loop releases/version/build/ zip and dmg, the dmg again as Downtimer.dmg, releases/latest.json, then index.xml
         R->>Op: print the wrangler command in full
         Op->>R: Return
+        opt the first upload
+            R->>GH: again: the token's expiry, compare main...commit, tag absent (36)
+            R->>R: write build/release/recovery.txt, named by every later FATAL
+        end
         R->>W: r2 object put bucket/key --remote
-        W->>R2: upload (30, 31, 32, 33, 34 on failure)
+        W->>R2: upload, a failure stopping the run: zip 36, dmg 37, Downtimer.dmg 38, latest.json 39, index.xml or, after its Return, the token expiring, main moving or a tag appearing 40
+    end
+    opt not --dry-run
+        R->>Op: print both gh api tag commands in full
+        Op->>R: Return alone
+        R->>G: again: the token's expiry, compare main...commit, tag absent (41)
+        G->>GH: POST git/tags, the annotated tag object on the built commit (41)
+        G->>GH: POST git/refs, refs/tags/tag naming it (41)
+        R->>Op: name build/release/recovery.txt for a stop from here
+        R->>GH: gh api git/ref/tags/tag, then git/tags/sha, three tries: an annotated tag on the commit built (42)
+        R->>Op: print gh release create, only now the tag is judged
+        Op->>R: Return alone
+        R->>GH: again: the token's expiry, an annotated tag naming the commit built, the archives are there (43)
+        R->>G: gh release create tag dmg zip --verify-tag --target commit --notes-file, --prerelease below 1.0 or with a -suffix such as -rc.1 (43)
+        G->>GH: the release, its notes from CHANGELOG.md, the archives attached
+        R->>GH: three tries: the release published, not a draft, every archive attached, and the tag once more (43)
+        R->>R: remove build/release/recovery.txt
     end
 ```
 
-The numbers in parentheses are the script's exit codes, each stopping the run at that step. Nothing is built until the script knows it runs inside the checkout, with no wrangler config in or above the working directory, from a clean tree (or `ALLOW_DIRTY=1`), with its settings and wrangler present, no other release holding `build/release.lock`, and the key readable. The build is never installed. The app is zipped for submission, notarized, stapled and assessed, then zipped again so the stapled ticket is inside the archive the updater downloads. Unless `--no-dmg`, the stapled app and a link to `/Applications` become a compressed APFS disk image, which is verified, signed, notarized, stapled and assessed on its own. A dry run signs the image ad hoc and skips every notarization step. The live feed is fetched with a cache-busting query so earlier entries are kept; only a 404 starts an empty feed, since a 403 is a refusal and a feed written from nothing would drop every earlier entry, and `release_feed.py` signs the zip into it with the zip's versioned URL, leaving every earlier item's URL as it was. The pointer `latest.json` names this release's zip and disk image, or `null` for the disk image under `--no-dmg`. Each upload is printed and waits for Return. Archives go up first, under `releases/<version>/<build>/`, so nothing names an archive that is not there; the pointer goes before the feed. With a disk image, the same file is uploaded a second time as `Downtimer.dmg` with `max-age=300`, the stable name the splash page at `https://downtimer.jp.net` links, so a release never redeploys the page. A dry run prints the five commands, or three with `--no-dmg`, and runs none.
+The numbers in parentheses are the script's exit codes, each stopping the run at that step. Nothing is built until the script knows it runs inside the checkout, with no wrangler config in or above the working directory, from a clean tree (a dirty one only for a dry run with `ALLOW_DIRTY=1`, or `--local`), with its settings and wrangler present, no other release holding `build/release.lock`, and the key readable. The build is never installed. The app is zipped for submission, notarized, stapled and assessed, then zipped again so the stapled ticket is inside the archive the updater downloads. Unless `--no-dmg`, the stapled app and a link to `/Applications` become a compressed APFS disk image, which is verified, signed, notarized, stapled and assessed on its own. A dry run signs the image ad hoc and skips every notarization step. The live feed is fetched with a cache-busting query so earlier entries are kept; only a 404 starts an empty feed, since a 403 is a refusal and a feed written from nothing would drop every earlier entry, and `release_feed.py` signs the zip into it with the zip's versioned URL, leaving every earlier item's URL as it was. The pointer `latest.json` names this release's zip and disk image, or `null` for the disk image under `--no-dmg`. Each upload is printed and waits for Return. Archives go up first, under `releases/<version>/<build>/`, so nothing names an archive that is not there; the pointer goes before the feed. With a disk image, the same file is uploaded a second time as `Downtimer.dmg` with `max-age=300`, the stable name the splash page at `https://downtimer.jp.net` links, so a release never redeploys the page. A dry run prints the five commands, or three with `--no-dmg`, and runs none. Last, after its own Return each (only an empty line goes ahead, at every prompt), the annotated tag `v<version>-<build>` on the commit that was built is made on GitHub through its API with `gh api`, never `git push`, and `gh release create` makes its GitHub release from that tag, with the disk image and the zip attached and the notes of the commit's `CHANGELOG.md` section that names the build, a prerelease below 1.0. After each Return the checks are asked again, since a prompt can wait any length of time: before the tag, that `main` contains the commit and no tag has the name; before the release, that the tag still names the commit. Once the tag is made, the run names the recovery file, reads the tag back and judges it, and only then prints the `gh release create` command, since `--verify-tag` asks only that a tag of the name exists. After the first upload's Return, `main` and the tag are asked again, and `build/release/recovery.txt` is written with every command that finishes the release by hand for the commit that was built; every later stop names it, no run starts while it is there, and a finished release removes it. Before anything is built, a release refuses, through `gh` and never `git fetch`, a `gh` that is missing, logged out or without push access, a commit GitHub's `main` does not contain, a tag of the release's name on GitHub, a build whose zip the update host already has, and a build no bullet in the commit's `CHANGELOG.md` names; a dry run reports each and carries on, and prints the tag and the release commands without running them. `--local` stops after the disk image, with a signed build and its archives and nothing published.
 
 ## The latest redirect
 

@@ -80,7 +80,7 @@ INSTALL_DIR="${INSTALL_DIR-${HOME}/Applications}"
 # different CFBundleVersion. `-mod` matters more than the SHA, since it says the build is not
 # reproducible from that commit at all.
 if COMMIT_ID="$(git -C "${REPO_ROOT}" rev-parse --short=8 HEAD 2>/dev/null)"; then
-    [ -n "$(git -C "${REPO_ROOT}" status --porcelain 2>/dev/null)" ] && COMMIT_ID="${COMMIT_ID}-mod"
+    [ -n "$(git -C "${REPO_ROOT}" --work-tree="${REPO_ROOT}" status --porcelain 2>/dev/null)" ] && COMMIT_ID="${COMMIT_ID}-mod"
 else
     # A tarball export or a missing git: say so rather than implying a commit nobody can look up.
     COMMIT_ID="nogit"

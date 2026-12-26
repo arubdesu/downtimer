@@ -6,6 +6,7 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ### Added
 
+- A git tag and a GitHub release for each release: from the next one, `tools/release.sh` makes an annotated tag `v<version>-<build>` on GitHub, through `gh api`, on the commit each build is made from, and publishes a GitHub release of it with the disk image and the zip and this changelog's section as its notes, so the releases on GitHub match what the feed offers.
 - Versioned release URLs: from the next release, each build's zip and disk image live under `releases/<version>/<build>/` on the update host, and `releases/latest.json` names the newest. 0.1.0 is published at the bucket's root and stays there. A redirect for `releases/latest/` is built and tested, and is not served yet.
 - `SECURITY.md`, with private reporting through GitHub, and `/.well-known/security.txt` on the site.
 - *What Downtimer reads, stores and sends* in the getting-started guide, summarized on the splash page: each host the app asks, what each request contains, what stays on the Mac, and the size of the private AutoPkg cache with how to clear it.
@@ -24,7 +25,7 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ### Added
 
-- The first public nightly build, `0.1.0 (20261224.0757)`, as a notarized disk image and zip on `https://upd8s.downtimer.jp.net`.
+- The first public nightly build, `0.1.0 (20261224.0757)`, as a notarized disk image and zip on `https://upd8s.downtimer.jp.net`. It was published before the repository's history was squashed, so no commit on `main` is the one it was built from, and it has no git tag or GitHub release.
 - Three lights in the menu bar, for Apple's software, git repositories (off until turned on) and third-party software, each failing only for something with a known resolution.
 - The Resolutions window, which hands over the command that closes each gap and never runs it, with re-check, snoozes and the Side Quests window.
 - Settings, the Setup tab for the five tools the checks use, and the Help book.

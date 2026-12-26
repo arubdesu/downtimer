@@ -96,6 +96,37 @@ class SourceFingerprint(unittest.TestCase):
         )
         self.assertEqual(self.fingerprint(), before)
 
+    def test_list_prints_every_file_the_build_reads_gitignored_ones_included(self) -> None:
+        # tools/release.sh holds this list to the commit: build.sh's globs copy an ignored file.
+        write_tree(
+            self.root,
+            {
+                ".gitignore": "daemon/scratch.py\n",
+                "daemon/scratch.py": "copied all the same",
+                "daemon/__pycache__/dtcommon.cpython-314.pyc": "bytecode",
+                "app/Sources/Downtimer/.DS_Store": "finder",
+                "README.md": "not read by the build",
+            },
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status = source_fingerprint.main(["--root", self.root, "--list"])
+        self.assertEqual(status, 0)
+        self.assertEqual(output.getvalue().splitlines(), sorted([*TREE_FILES, "daemon/scratch.py"]))
+
+    def test_list_names_a_symlinked_folder_the_walk_does_not_enter(self) -> None:
+        outside = tempfile.mkdtemp(prefix="linked-folder.")
+        self.addCleanup(shutil.rmtree, outside)
+        write_tree(outside, {"Linked.swift": "reached through the link"})
+        os.symlink(outside, os.path.join(self.root, "app", "Sources", "Linked"))
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status = source_fingerprint.main(["--root", self.root, "--list"])
+        self.assertEqual(status, 0)
+        self.assertIn("app/Sources/Linked", output.getvalue().splitlines())
+        # The fingerprint reads files only, and the folder is not one.
+        self.assertNotIn("app/Sources/Linked", source_fingerprint.file_digests(self.root))
+
     def test_independent_of_the_order_paths_are_found(self) -> None:
         digests = source_fingerprint.file_digests(self.root)
         reversed_digests = dict(reversed(list(digests.items())))
