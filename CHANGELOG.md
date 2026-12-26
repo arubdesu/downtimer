@@ -4,6 +4,8 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [Unreleased]
 
+- The menu bar menu's header names the build by its date, in your time zone and with month, day and hour only, beside the last check's age: *Checked 3m ago · build Dec 26, 10 AM*. The separate *Built 3h ago* row with the source fingerprint under it is gone from the menu, and the fingerprint stays in the About window.
+- *Check for Updates* in the Resolutions window: hold Option while the window is in front, and the button appears in the top right of the title bar, where *Restart to Update* appears. It shows a spinner while it reads the update feed, then *Up to date* or the reason it could not check, or becomes *Restart to Update* when a newer build is downloaded. A click while the daily check runs waits for that check instead of starting a second.
 - `tools/clean_mac_vm.sh`, the maintainer's clean-Mac test VMs on Tart: a prepped base made once from the vanilla macOS image, a clone per test, a build installed in it, and the updater's log lines, files and restart time read back out of it.
 - Known issue: `0.1.0 (20261224.0757)` on a Mac without MacAdmins Python rolls back every update and refuses it, because its own watcher judges the update and counts probes that cannot run as a failed health check. Install a newer build by hand, from `https://upd8s.downtimer.jp.net/Downtimer.dmg`. Builds from `20261226.0149` on judge an update with no interpreter as healthy.
 

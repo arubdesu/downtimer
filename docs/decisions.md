@@ -2465,11 +2465,19 @@ Installed first, because Foundation starts a child with every signal's default a
 
 **Cost:** the VM is not a clean Mac in four ways. `sudo` needs no password, the image logs in automatically, Remote Login is on, and sleep is off. A test that depends on any of them, such as an administrator prompt's wording or what happens at the login window, is done by hand. `curl` sets no quarantine attribute, so a Safari download in the VM is still the first-download Gatekeeper test. The Gatekeeper click is manual, so `prepare` cannot run unattended. A macOS 13 VM needs an image of its own, and none is set up yet. The script needs `jq` from macOS 15 and Local Network permission for the terminal app, which only the maintainer can grant. The key pair lives in `$TMPDIR`, so a cleared one costs a password login per VM, and `authorized_keys` in a long-lived VM gathers one line per key pair.
 
+## 191. The menu names the build by its local date, and Option in the Resolutions window checks for updates now
+
+**Decided 2026-12-26 (operator).** The menu bar menu's header is the check's age and the build's date on one line, *Checked 3m ago · build Dec 26, 10 AM*. The date is `CFBundleVersion` (`YYYYMMDD.HHMM`, stamped in UTC by `build.sh` and `tools/release.sh`) converted to the Mac's time zone and drawn through `DateFormatter.setLocalizedDateFormatFromTemplate("MMMdj")`: month, day and hour in the locale's own order and clock, with no year and no minutes. The *Built 3h ago · <fingerprint>* row is gone from the menu, and the fingerprint stays in the About window. In the Resolutions window, holding Option while the window is key shows *Check for Updates* in the trailing title-bar slot, where *Restart to Update* appears. A click runs `UpdateOffer.check()`, the scheduled look's own function, with a spinner in the slot until it answers, then *Up to date* or the reason for a few seconds, or *Restart to Update* when the look staged a build. `check()` runs one look at a time, so a click during a scheduled look waits for it instead of starting a second.
+
+**Why:** the operator reads the menu to match the running copy to a release, and releases are named by their build date, not by an age or a digest. The date is converted from UTC because a build stamped 01:49 UTC is the previous evening in the Americas, and a date that disagreed with the person's own calendar would read as a different build. The year and minutes add nothing to telling nightlies apart. A daily look means a person who has just heard of a release waits up to a day, or relaunches, to get it, and a check on demand fixes that without adding a menu item. Option is how this window already reveals its expert controls (the Expert switch, *Hide Optional*), and the slot is where the answer to the check lands anyway. Two looks at once would race for `update.lock` and download the same archive twice.
+
+**Cost:** the menu no longer shows the source fingerprint, so telling two rebuilds of one minute apart, or an uncommitted rebuild, needs the About window. The date's wording depends on the ICU version (*Dec 26, 10 AM* or *Dec 26 at 10 AM*), so the tests compare it with the formatter's own output rather than a fixed string. The button is hidden behind a modifier, which a person has to learn from the guide or the README. A failure reason longer than 48 characters is cut in the slot and read in full only in its help or the About window's *Updates* row. Nothing here is tested on a real Mac's title bar: the tests use a fake title bar and measure the SwiftUI content.
+
 ## What we chose not to do
 
 An option rejected, a claim that proved false, and a feature held back. Each is here because the reasoning behind it is plausible enough to arrive at again, and rediscovering why it fails costs more than reading it.
 
-## 191. Partial clone (`--filter=blob:none`) — rejected
+## 192. Partial clone (`--filter=blob:none`) — rejected
 
 **The anti-pattern:** adopting a technique because a neighboring tool uses it well, without checking that the question it answers is the question you have.
 
@@ -2481,7 +2489,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none for the recipe repos. If downtimer ever caches reference repositories of its own, revisit — that is exactly the case partial clone is for.
 
-## 192. osquery *can* reach upstream — retracted claim
+## 193. osquery *can* reach upstream — retracted claim
 
 **The anti-pattern:** asserting a dependency's limits from familiarity rather than from its table list, then designing around a wall that was never there. This one was repeated confidently several times before anybody checked, which is why it is kept.
 
@@ -2491,7 +2499,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost / limits:** no auth headers, so `api.github.com` sits at 60 requests/hour unauthenticated — which is what genuinely rules out pre-commit hook currency, rather than any lack of capability. One request per row and no caching, so `GROUP BY` or a `DISTINCT` subquery is load-bearing, not cosmetic.
 
-## 193. Fuzzy duration expectations in the UI — deferred
+## 194. Fuzzy duration expectations in the UI — deferred
 
 **A decision withheld rather than made:** the honest version needs duration data across many runs, and a plausible-sounding threshold ladder invented without it would be worse than showing nothing. Tracked as T27 in `design-blockage-and-todos.md`, unblocked by the churn history as it accumulates.
 
@@ -2510,7 +2518,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Worth knowing before designing it:** the three lights differ by an order of magnitude — 9.8s, 8.0s and 1.5s on the same run — and light 3's cheapest path is the one currently taken. Any estimate that treats "a re-scan" as one duration will be wrong about two of the three.
 
-## 194. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
+## 195. Spotlight through the provenance helper, for light 3 without osquery — measured, not built
 
 **Rejected for now:** teaching `downtimer-provenance` to read Spotlight so light 3 keeps its Spotlight answers without osqueryi.
 
@@ -2520,7 +2528,7 @@ An option rejected, a claim that proved false, and a feature held back. Each is 
 
 **Cost of rejecting:** none measured. Two levers would change that and are recorded in T1: reading munki's usage database with Python's `sqlite3` would free the disuse check from osquery, and an `NSMetadataQuery` for application bundles in the helper could stand in for the `apps`-table scope sweep.
 
-## 195. One default per setting through `dtconfig.setting` for location settings — rejected
+## 196. One default per setting through `dtconfig.setting` for location settings — rejected
 
 **Rejected:** reading the twelve paths and lists that fall back to empty in code (`StatusPath` in eight modules, `AutopkgRecipeMapPath`, `AutopkgCacheDir`, `AutopkgAppDirs`, `GitRoots`, `AutopkgOverrideDirs`, `AutopkgCliSearchPath`, `SofaFeedURL`, the usage database and three munki paths) through `dtconfig.setting`, so each had one default.
 

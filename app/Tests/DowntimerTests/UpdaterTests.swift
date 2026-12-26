@@ -519,6 +519,38 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(build(at: layout.stagedApp), "20261212.1200")
     }
 
+    /// A look asked for while one runs, as *Check for Updates* during the daily look, starts no
+    /// second: it waits for the running one and returns with that look's answer.
+    @MainActor
+    func testALookAskedForWhileOneRunsJoinsItRatherThanStartingASecond() async throws {
+        let harness = try OfferHarness(test: self, preferences: [
+            UpdatePreferences.feedURLKey: "https://updates.example.com/index.xml",
+        ])
+        let offer = try XCTUnwrap(harness.offer)
+        let gate = FetchGate()
+        harness.transport.beforeFetch = { await gate.wait() }
+        XCTAssertFalse(offer.isChecking)
+        let first = Task { @MainActor in await offer.check() }
+        while !offer.isChecking { await Task.yield() }
+        var secondReturned = false
+        let second = Task { @MainActor in
+            await offer.check()
+            secondReturned = true
+        }
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertFalse(secondReturned, "the second look returned before the running one ended")
+        XCTAssertTrue(offer.isChecking)
+        await gate.open()
+        await first.value
+        await second.value
+        XCTAssertTrue(secondReturned)
+        XCTAssertEqual(harness.transport.fetches, 1, "one look, not two")
+        XCTAssertEqual(harness.transport.downloads, 1)
+        XCTAssertFalse(offer.isChecking)
+        XCTAssertEqual(offer.note, "build 20261212.1200 is staged")
+        XCTAssertTrue(offer.isStaged)
+    }
+
     /// An install that starts while a download is awaited: staging reads the journal again under
     /// the directory lock before it replaces `staged/`, and refuses.
     @MainActor
@@ -3355,9 +3387,13 @@ final class FakeTransport: UpdateTransport, @unchecked Sendable {
         self.archive = archive
     }
 
+    /// Awaited after a fetch is counted, so a test can hold a look open while it asks again.
+    var beforeFetch: (@Sendable () async -> Void)?
+
     func fetch(_ url: URL, maximumBytes: Int) async throws -> Data {
         fetches += 1
         fetchedURLs.append(url)
+        await beforeFetch?()
         guard feed.count <= maximumBytes else { throw TransportError(description: "past the limit") }
         return feed
     }
@@ -3370,6 +3406,23 @@ final class FakeTransport: UpdateTransport, @unchecked Sendable {
         guard archive.count <= maximumBytes else { throw TransportError(description: "past the limit") }
         try duringDownload?()
         try archive.write(to: destination)
+    }
+}
+
+/// Holds a fake fetch until a test opens it.
+actor FetchGate {
+    private var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiting.forEach { $0.resume() }
+        waiting = []
     }
 }
 

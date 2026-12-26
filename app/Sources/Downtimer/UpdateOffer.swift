@@ -65,6 +65,11 @@ final class UpdateOffer: ObservableObject {
     /// The last thing the updater did or declined, for the log and for the About window's
     /// *Updates* row.
     @Published private(set) var note = ""
+    /// True while a look at the feed runs, the scheduled one or one asked for from the title bar.
+    /// The Resolutions window's slot draws its spinner from it.
+    @Published private(set) var isChecking = false
+    /// Callers that asked for a look while one ran, resumed when it ends.
+    private var checkWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// A daily look: a release is rare, and a staged build waits for a click anyway.
     static let checkInterval: TimeInterval = 24 * 60 * 60
@@ -310,7 +315,24 @@ final class UpdateOffer: ObservableObject {
         }
     }
 
+    /// One look at the feed at a time. A call made while a look runs, scheduled or asked for,
+    /// starts no second one: it waits for that look to end and returns after it, so `note` and
+    /// `isStaged` are then that look's answer. Two looks at once would race for `update.lock` and
+    /// download the same archive twice.
     func check() async {
+        guard !isChecking else {
+            await withCheckedContinuation { checkWaiters.append($0) }
+            return
+        }
+        isChecking = true
+        await look()
+        isChecking = false
+        let waiting = checkWaiters
+        checkWaiters = []
+        waiting.forEach { $0.resume() }
+    }
+
+    private func look() async {
         // Nothing is staged, withdrawn or deleted while an interrupted install is unfinished:
         // `staged/` may hold the installed version, the only copy a rollback has.
         guard recoverInterruptedInstall() else {

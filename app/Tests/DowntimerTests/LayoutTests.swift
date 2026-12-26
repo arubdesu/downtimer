@@ -469,6 +469,22 @@ final class LayoutTests: XCTestCase {
         // One line: narrowed, it must not wrap to a second and grow taller.
         let squeezed = pill.sizeThatFits(in: CGSize(width: 40, height: CGFloat.infinity))
         XCTAssertEqual(squeezed.height, staged.height, accuracy: 0.5, "the pill wrapped")
+        // Every state of the slot, the spinner and the longest result included, fits the title
+        // bar on one line and is no wider than half the window's minimum.
+        let longest = UpdateCheckResult(note: "failed: " + String(repeating: "x", count: 200))
+        let states: [UpdateSlotState] = [
+            .restart, .handover, .checkButton, .checking, .result(longest),
+            .result(UpdateCheckResult(note: "current: nothing newer")),
+        ]
+        for state in states {
+            let size = NSHostingController(rootView: UpdateSlotContent(state: state))
+                .sizeThatFits(in: unbounded)
+            XCTAssertGreaterThan(size.width, 40, "\(state) is drawn")
+            XCTAssertLessThanOrEqual(size.height, 28, "\(state): \(size.height)pt")
+            XCTAssertLessThanOrEqual(
+                size.width, ResolutionWindowMetrics.minimumContentWidth / 2, "\(state): \(size.width)pt"
+            )
+        }
     }
 
     /// The Setup tab's body in every state it is drawn in: as wide as its tab at the window's

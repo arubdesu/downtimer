@@ -252,20 +252,153 @@ final class ResolutionDisplay: ObservableObject {
     }
 }
 
-/// Whether an update is downloaded and staged, which is the only time the title bar offers a
-/// restart, and whether the one-time hand-over of a root-owned copy is on offer. The app delegate
-/// copies both from the updater's `UpdateOffer`, so the title bar needs nothing the updater's
-/// environment does and a fixture can set them directly.
+/// What the trailing title-bar slot draws, in order of rank: a staged build's restart, the
+/// one-time hand-over, a look at the feed in progress, what a look asked for here found, and the
+/// *Check for Updates* button Option reveals.
+enum UpdateSlotState: Equatable {
+    case restart
+    case handover
+    case checking
+    case result(UpdateCheckResult)
+    case checkButton
+
+    var title: String {
+        switch self {
+        case .restart: return RestartToUpdatePill.title
+        case .handover: return RestartToUpdatePill.handoverTitle
+        case .checking: return RestartToUpdatePill.checkingTitle
+        case .result(let result): return result.title
+        case .checkButton: return RestartToUpdatePill.checkTitle
+        }
+    }
+}
+
+/// What a look asked for from the title bar found, from the line the updater recorded
+/// (`UpdateOffer.note`): a short title for the slot and the whole line for its help.
+struct UpdateCheckResult: Equatable {
+    let title: String
+    let note: String
+
+    /// The most characters a result's title has: the title bar is too narrow for a whole failure
+    /// line, so a longer one is cut with an ellipsis, and the help has all of it.
+    static let titleLimit = 48
+
+    /// The outcome and its reason, cut to `titleLimit`. A staged build is not a result: the slot
+    /// turns into *Restart to Update* instead.
+    init(note: String) {
+        self.note = note
+        let reason = { (prefix: String) in String(note.dropFirst(prefix.count)) }
+        let title: String
+        if note.hasPrefix("current: ") {
+            title = localized("Up to date")
+        } else if note.hasPrefix("failed: ") {
+            title = localized("Check failed: \(reason("failed: "))")
+        } else if note.hasPrefix("refused: ") {
+            title = localized("Update refused: \(reason("refused: "))")
+        } else if note.hasPrefix("updater idle: ") {
+            title = localized("Updates off: \(reason("updater idle: "))")
+        } else if note.hasPrefix("build "), note.hasSuffix(" is staged") {
+            // Staged but not offered: a health check is in flight, or the build was withdrawn.
+            title = localized("Downloaded, not offered yet")
+        } else {
+            title = note.isEmpty ? localized("Checked") : note
+        }
+        self.title = title.count > Self.titleLimit
+            ? String(title.prefix(Self.titleLimit - 1)) + "…" : title
+    }
+}
+
+/// Whether an update is downloaded and staged, which is when the title bar offers a restart, and
+/// whether the one-time hand-over of a root-owned copy is on offer. The app delegate copies both
+/// from the updater's `UpdateOffer`, so the title bar needs nothing the updater's environment
+/// does and a fixture can set them directly.
+///
+/// It also runs the title bar's *Check for Updates*: `optionHeld` is the window's Option key,
+/// `checking` the updater's `isChecking`, and `checkNow` asks for a look and keeps its answer on
+/// screen for `resultDuration`. `slot` is recomputed whenever any of them changes, so a watcher
+/// of `$slot` gets the new state with the change.
 @MainActor
 final class StagedUpdate: ObservableObject {
-    @Published var isStaged = false
-    @Published var handoverOffered = false
+    @Published var isStaged = false { didSet { recompute() } }
+    @Published var handoverOffered = false { didSet { recompute() } }
+    /// Option held while the Resolutions window is key, which reveals *Check for Updates*.
+    @Published var optionHeld = false { didSet { recompute() } }
+    /// A look at the feed runs, scheduled or asked for.
+    @Published var checking = false { didSet { recompute() } }
+    /// A look asked for here has not answered yet: the spinner stays when Option is released.
+    @Published private(set) var asked = false { didSet { recompute() } }
+    /// What the last look asked for here found, until `resultDuration` passes.
+    @Published private(set) var result: UpdateCheckResult? { didSet { recompute() } }
+    @Published private(set) var slot: UpdateSlotState?
 
-    /// What the trailing slot draws: the restart outranks the hand-over, which cannot be on offer
-    /// with a build staged anyway, since a root-owned copy stages nothing.
-    var slotTitle: String? {
-        if isStaged { return RestartToUpdatePill.title }
-        return handoverOffered ? RestartToUpdatePill.handoverTitle : nil
+    /// Long enough to read a short line, short enough that the slot is empty again soon after.
+    static let resultDuration: TimeInterval = 5
+    /// Bumped by every result, so an older result's timer does not clear a newer one.
+    private var resultGeneration = 0
+
+    /// What the trailing slot draws, nil for nothing at all.
+    nonisolated static func slot(
+        staged: Bool, handover: Bool, optionHeld: Bool, checking: Bool, asked: Bool,
+        result: UpdateCheckResult?
+    ) -> UpdateSlotState? {
+        // The restart outranks the hand-over, which cannot be on offer with a build staged
+        // anyway, since a root-owned copy stages nothing.
+        if staged { return .restart }
+        if handover { return .handover }
+        // A scheduled look draws the spinner only while Option is held, so the slot does not
+        // appear on its own once a day.
+        if asked || (checking && optionHeld) { return .checking }
+        if let result { return .result(result) }
+        return optionHeld ? .checkButton : nil
+    }
+
+    var slotTitle: String? { slot?.title }
+
+    private func recompute() {
+        let next = Self.slot(
+            staged: isStaged, handover: handoverOffered, optionHeld: optionHeld,
+            checking: checking, asked: asked, result: result
+        )
+        if next != slot { slot = next }
+    }
+
+    /// The *Check for Updates* click: `look` is the updater's `check()`, which joins a look that
+    /// is running rather than start a second, and `note` reads its answer afterwards. Nothing
+    /// happens while a look asked for here is unanswered. Returns the task, which ends once the
+    /// answer is on screen, for a test to await; the answer is cleared `resultDuration` later.
+    @discardableResult
+    func checkNow(
+        look: @escaping @MainActor () async -> Void, note: @escaping @MainActor () -> String
+    ) -> Task<Void, Never>? {
+        guard !asked else { return nil }
+        result = nil
+        asked = true
+        return Task { @MainActor in
+            await look()
+            let generation = finish(note: note())
+            // Held for the few seconds: the model lives as long as the window controller.
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(Self.resultDuration * 1_000_000_000))
+                self.expire(generation: generation)
+            }
+        }
+    }
+
+    /// The look answered: a staged build shows its restart, anything else shows the result.
+    /// Returns the result's generation, for `expire`.
+    @discardableResult
+    func finish(note: String) -> Int {
+        resultGeneration += 1
+        // The result before `asked`, so the slot goes from the spinner to the answer directly.
+        result = isStaged ? nil : UpdateCheckResult(note: note)
+        asked = false
+        return resultGeneration
+    }
+
+    /// Clears the result `generation` put up, unless a newer one replaced it.
+    func expire(generation: Int) {
+        guard generation == resultGeneration else { return }
+        result = nil
     }
 }
 
@@ -349,39 +482,95 @@ struct ResolutionLeadingControls: View {
     }
 }
 
-/// The trailing slot: nothing at all until an update is staged, then a quiet button. The same
-/// button, titled *Allow Updates…*, carries the one-time offer to hand a root-owned copy over.
+/// The trailing slot: nothing at all until there is something to offer, then a quiet button.
+/// *Restart to Update* while a build is staged, *Allow Updates…* for the one-time hand-over of a
+/// root-owned copy, and *Check for Updates* while Option is held, which turns into a spinner
+/// while the look runs and then its answer for a few seconds.
 struct RestartToUpdatePill: View {
     @ObservedObject var offer: StagedUpdate
     let action: () -> Void
     var handover: () -> Void = {}
+    var check: () -> Void = {}
 
     static let title = "Restart to Update"
     static let handoverTitle = "Allow Updates…"
+    static let checkTitle = localized("Check for Updates")
+    static let checkingTitle = localized("Checking for Updates…")
 
     var body: some View {
-        if let title = offer.slotTitle {
-            Button(action: offer.isStaged ? action : handover) {
-                Text(title)
-                    .font(Font(NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule().fill(Color(nsColor: .quaternaryLabelColor))
-                    )
-            }
-            .buttonStyle(.plain)
-            .foregroundColor(Color(nsColor: .labelColor))
-            .help(offer.isStaged
-                ? localized("Quit and relaunch Downtimer on the update it has already downloaded")
-                : localized(
-                    "This copy belongs to root, so Downtimer cannot update it. Give it to you, once, with an administrator's password"
-                ))
-            .padding(.horizontal, 8)
-            .fixedSize()
+        if let state = offer.slot {
+            UpdateSlotContent(state: state, restart: action, handover: handover, check: check)
         }
+    }
+}
+
+/// One state of the trailing slot, drawn from the state alone, so `UpdateSlot` can measure the
+/// state it is about to show before the published value is set.
+struct UpdateSlotContent: View {
+    let state: UpdateSlotState
+    var restart: () -> Void = {}
+    var handover: () -> Void = {}
+    var check: () -> Void = {}
+
+    private var font: Font { Font(NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)) }
+
+    var body: some View {
+        Group {
+            switch state {
+            case .restart, .handover, .checkButton:
+                Button(action: buttonAction) { capsule(Text(state.title)) }
+                    .buttonStyle(.plain)
+                    .foregroundColor(Color(nsColor: .labelColor))
+                    .help(help)
+            case .checking:
+                capsule(HStack(spacing: 4) {
+                    ProgressView().controlSize(.mini)
+                    Text(state.title)
+                })
+                .foregroundColor(Color(nsColor: .secondaryLabelColor))
+                .help(help)
+                .accessibilityElement(children: .combine)
+            case .result(let result):
+                capsule(Text(result.title))
+                    .foregroundColor(Color(nsColor: .secondaryLabelColor))
+                    .help(result.note)
+                    .accessibilityLabel(result.note)
+            }
+        }
+        .padding(.horizontal, 8)
+        .fixedSize()
+    }
+
+    private var buttonAction: () -> Void {
+        switch state {
+        case .restart: return restart
+        case .handover: return handover
+        default: return check
+        }
+    }
+
+    private var help: String {
+        switch state {
+        case .restart:
+            return localized("Quit and relaunch Downtimer on the update it has already downloaded")
+        case .handover:
+            return localized(
+                "This copy belongs to root, so Downtimer cannot update it. Give it to you, once, with an administrator's password"
+            )
+        case .checkButton:
+            return localized("Look at the update feed now, rather than at the next daily look")
+        default:
+            return localized("Looking at the update feed")
+        }
+    }
+
+    private func capsule<Content: View>(_ content: Content) -> some View {
+        content
+            .font(font)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(Color(nsColor: .quaternaryLabelColor)))
     }
 }
 
@@ -416,8 +605,8 @@ enum ResolutionTitlebar {
     }
 }
 
-/// Keeps the trailing accessory in the title bar exactly while an update is staged or the
-/// hand-over is offered, sized to whichever title it draws.
+/// Keeps the trailing accessory in the title bar exactly while the slot has something to draw
+/// (`StagedUpdate.slot`), sized to that state.
 ///
 /// Added and removed rather than hidden: an accessory that is present takes title-bar space even
 /// when its content draws nothing, and the slot must not exist until there is something to offer.
@@ -427,54 +616,47 @@ final class UpdateSlot {
     private let offer: StagedUpdate
     private let action: () -> Void
     private let handover: () -> Void
+    private let check: () -> Void
     private var installed: NSTitlebarAccessoryViewController?
-    private var installedTitle: String?
+    private var installedState: UpdateSlotState?
     private var watching: AnyCancellable?
 
     init(
         offer: StagedUpdate, host: TitlebarAccessoryHost, action: @escaping () -> Void,
-        handover: @escaping () -> Void = {}
+        handover: @escaping () -> Void = {}, check: @escaping () -> Void = {}
     ) {
         self.offer = offer
         self.host = host
         self.action = action
         self.handover = handover
-        // Both publish on willSet with the new value, and once now with the current one.
-        watching = offer.$isStaged.combineLatest(offer.$handoverOffered).sink { [weak self] pair in
-            MainActor.assumeIsolated { self?.apply(staged: pair.0, handover: pair.1) }
+        self.check = check
+        // Publishes on willSet with the new value, and once now with the current one.
+        watching = offer.$slot.sink { [weak self] state in
+            MainActor.assumeIsolated { self?.apply(state) }
         }
     }
 
-    private func apply(staged: Bool, handover offered: Bool) {
-        guard let host else { return }
-        let state = Self.state(staged: staged, handover: offered)
-        let title = state.slotTitle
-        guard title != installedTitle else { return }
+    private func apply(_ state: UpdateSlotState?) {
+        guard let host, state != installedState else { return }
         if let controller = installed,
             let index = host.titlebarAccessoryViewControllers.firstIndex(where: { $0 === controller }) {
             host.removeTitlebarAccessoryViewController(at: index)
         }
         installed = nil
-        installedTitle = title
-        guard title != nil else { return }
+        installedState = state
+        guard let state else { return }
         let pill = NSHostingView(
-            rootView: RestartToUpdatePill(offer: offer, action: action, handover: handover)
+            rootView: RestartToUpdatePill(
+                offer: offer, action: action, handover: handover, check: check
+            )
         )
-        // Measured on a copy in the new state: the published values are not yet set on willSet.
-        let measured = NSHostingView(rootView: RestartToUpdatePill(offer: state, action: {}))
-            .fittingSize
+        // Measured from the state itself: the published value is not yet set on willSet.
+        let measured = NSHostingView(rootView: UpdateSlotContent(state: state)).fittingSize
         pill.frame = NSRect(origin: .zero, size: measured)
         let controller = NSTitlebarAccessoryViewController()
         controller.view = pill
         controller.layoutAttribute = .trailing
         host.addTitlebarAccessoryViewController(controller)
         installed = controller
-    }
-
-    private static func state(staged: Bool, handover: Bool) -> StagedUpdate {
-        let offer = StagedUpdate()
-        offer.isStaged = staged
-        offer.handoverOffered = handover
-        return offer
     }
 }

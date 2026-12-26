@@ -412,4 +412,110 @@ final class TitlebarTests: XCTestCase {
         XCTAssertTrue(titlebar.titlebarAccessoryViewControllers.isEmpty, "withdrawn")
         withExtendedLifetime(slot) {}
     }
+
+    // MARK: - Check for Updates
+
+    /// The slot's rank: a staged restart, then the hand-over, then a look in progress, then a
+    /// look's answer, then the Option-revealed button, then nothing.
+    func testTheSlotRanksRestartHandoverCheckingResultThenTheButton() {
+        let answer = UpdateCheckResult(note: "current: build 20261212.1200 is the newest")
+        func slot(
+            staged: Bool = false, handover: Bool = false, option: Bool = false,
+            checking: Bool = false, asked: Bool = false, result: UpdateCheckResult? = nil
+        ) -> UpdateSlotState? {
+            StagedUpdate.slot(
+                staged: staged, handover: handover, optionHeld: option, checking: checking,
+                asked: asked, result: result
+            )
+        }
+        XCTAssertNil(slot(), "nothing to offer, Option up")
+        XCTAssertEqual(slot(option: true), .checkButton)
+        XCTAssertNil(slot(checking: true), "the daily look does not put up a spinner on its own")
+        XCTAssertEqual(slot(option: true, checking: true), .checking, "no button during a look")
+        XCTAssertEqual(slot(asked: true), .checking, "Option released mid-look")
+        XCTAssertEqual(slot(result: answer), .result(answer))
+        XCTAssertEqual(slot(option: true, result: answer), .result(answer))
+        XCTAssertEqual(slot(handover: true, option: true, asked: true), .handover)
+        XCTAssertEqual(slot(staged: true, handover: true, option: true, asked: true), .restart)
+    }
+
+    /// Option reveals the button and releasing it takes the slot away again, added and removed
+    /// like the restart.
+    func testOptionRevealsCheckForUpdatesAndReleasingItHidesIt() {
+        let titlebar = FakeTitlebar()
+        let offer = StagedUpdate()
+        var checks = 0
+        let slot = UpdateSlot(offer: offer, host: titlebar, action: {}, check: { checks += 1 })
+        XCTAssertTrue(titlebar.titlebarAccessoryViewControllers.isEmpty)
+        offer.optionHeld = true
+        XCTAssertEqual(offer.slotTitle, RestartToUpdatePill.checkTitle)
+        XCTAssertEqual(titlebar.titlebarAccessoryViewControllers.count, 1)
+        XCTAssertGreaterThan(titlebar.titlebarAccessoryViewControllers.first?.view.frame.width ?? 0, 40)
+        offer.optionHeld = false
+        XCTAssertTrue(titlebar.titlebarAccessoryViewControllers.isEmpty, "Option released")
+        XCTAssertEqual(checks, 0, "nothing is checked without a click")
+        withExtendedLifetime(slot) {}
+    }
+
+    /// A click: the spinner while the look runs, kept when Option is released, a second click
+    /// ignored, then the answer, which clears itself and leaves the button while Option is held.
+    func testACheckShowsTheSpinnerThenItsAnswerThenClears() async {
+        let offer = StagedUpdate()
+        let gate = FetchGate()
+        var looks = 0
+        offer.optionHeld = true
+        let task = offer.checkNow(look: {
+            looks += 1
+            await gate.wait()
+        }, note: { "current: build 20261201.0000 is the newest" })
+        XCTAssertNotNil(task)
+        XCTAssertEqual(offer.slot, .checking)
+        offer.optionHeld = false
+        XCTAssertEqual(offer.slot, .checking, "the spinner stays without Option")
+        XCTAssertNil(offer.checkNow(look: { looks += 1 }, note: { "" }), "one look asked at a time")
+        await gate.open()
+        await task?.value
+        XCTAssertEqual(looks, 1)
+        XCTAssertEqual(offer.slotTitle, "Up to date")
+        offer.optionHeld = true
+        XCTAssertEqual(offer.slotTitle, "Up to date", "the answer outranks the button")
+        offer.expire(generation: 0)
+        XCTAssertEqual(offer.slotTitle, "Up to date", "an older result's timer clears nothing")
+        offer.expire(generation: offer.finish(note: "failed: the feed answered 503"))
+        XCTAssertEqual(offer.slot, .checkButton)
+    }
+
+    /// A look that stages a build shows *Restart to Update*, not a result.
+    func testACheckThatStagesABuildTurnsIntoTheRestart() async {
+        let offer = StagedUpdate()
+        let task = offer.checkNow(
+            look: { offer.isStaged = true }, note: { "build 20261212.1200 is staged" }
+        )
+        await task?.value
+        XCTAssertEqual(offer.slot, .restart)
+        XCTAssertNil(offer.result)
+    }
+
+    /// The updater's line as a short title, the whole line kept for the help.
+    func testACheckResultNamesTheOutcomeAndCutsALongReason() {
+        XCTAssertEqual(UpdateCheckResult(note: "current: nothing newer").title, "Up to date")
+        XCTAssertEqual(
+            UpdateCheckResult(note: "updater idle: no UpdateFeedURL is set").title,
+            "Updates off: no UpdateFeedURL is set"
+        )
+        XCTAssertEqual(
+            UpdateCheckResult(note: "refused: the feed is older").title,
+            "Update refused: the feed is older"
+        )
+        XCTAssertEqual(
+            UpdateCheckResult(note: "build 20261212.1200 is staged").title,
+            "Downloaded, not offered yet"
+        )
+        let long = "failed: " + String(repeating: "the feed did not answer ", count: 5)
+        let result = UpdateCheckResult(note: long)
+        XCTAssertEqual(result.title.count, UpdateCheckResult.titleLimit)
+        XCTAssertTrue(result.title.hasPrefix("Check failed: the feed"), result.title)
+        XCTAssertTrue(result.title.hasSuffix("…"))
+        XCTAssertEqual(result.note, long)
+    }
 }
