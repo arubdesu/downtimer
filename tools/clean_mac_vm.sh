@@ -1,10 +1,10 @@
 #!/bin/bash
-# The maintainer's clean-Mac test VMs, on Tart: a prepped base made once from the pristine vanilla
-# image, a clone of it per test, a release installed in a clone, and the updater's timeline read
-# back out of it. Everything inside a VM runs over SSH, because the vanilla image has no Tart Guest
-# Agent. README.md, "Clean-Mac test VMs", has the control flow and the exit codes.
+# The maintainer's clean-Mac test VMs, on Tart: a base made once per macOS release from Apple's
+# IPSW, a clone of it per test, a release installed in a clone, and the updater's timeline read
+# back out of it. Everything inside a VM runs over SSH, because a VM made from an IPSW has no Tart
+# Guest Agent. README.md, "Clean-Mac test VMs", has the control flow and the exit codes.
 #
-#   tools/clean_mac_vm.sh prepare
+#   tools/clean_mac_vm.sh base [path/to/UniversalMac_<version>_<build>_Restore.ipsw]
 #   tools/clean_mac_vm.sh new downtimer-test-1
 #   tools/clean_mac_vm.sh install downtimer-test-1 [https://…/Downtimer-<version>-<build>.zip]
 #   tools/clean_mac_vm.sh timeline downtimer-test-1
@@ -12,13 +12,19 @@ set -euo pipefail
 
 usage() {
     cat <<'USAGE'
-usage: tools/clean_mac_vm.sh prepare | new <name> | install <name> [zip URL] | timeline <name> | --help
+usage: tools/clean_mac_vm.sh base [IPSW] | new <name> | install <name> [zip URL] | timeline <name> | --help
 
-  prepare    clone the pristine base VM to the prepped base, start it, install your SSH key,
-             point its DNS at this Mac's resolvers, turn Gatekeeper's assessments on, wait for
-             the one manual click (Allow applications from: App Store & Known Developers),
-             check that Gatekeeper accepts the newest published build, and shut it down
-  new        clone the prepped base to <name>, start it, wait for SSH, print the ssh command
+  base       make the base VM macos-<version>-<build> from an IPSW (default: the newest
+             UniversalMac_<version>_<build>_Restore.ipsw in VM_IPSW_DIR) with tart create
+             --from-ipsw, after checking free space; start it, with the admin account, automatic
+             login and Remote Login provisioned on a macOS 27 or later guest (an older guest
+             prints the Setup Assistant checklist and waits for Return); install your SSH key,
+             passwordless sudo, sleep and screen saver off, English (US), a U.S. keyboard and this
+             Mac's time zone, point its DNS at this Mac's resolvers, check that Gatekeeper is on
+             and accepts the newest published build, and shut it down. Run again on an existing
+             base, it skips the creation and repeats the setup.
+  new        clone the newest base (or VM_BASE) to <name>, start it, wait for SSH, print the ssh
+             command
   install    download a build's zip in <name>, unpack it into /Applications, print Gatekeeper's
              verdict and open it; the zip is the one releases/latest.json names unless a URL
              is given, such as the first nightly's:
@@ -27,12 +33,17 @@ usage: tools/clean_mac_vm.sh prepare | new <name> | install <name> [zip URL] | t
              the installed build from <name>, and how long the last restart to an update took
 
 Settings, from the environment:
-  VM_BASE         the pristine VM prepare clones (default: golden-gate-clean)
-  VM_PREPPED      the prepped base prepare makes and new clones (default: golden-gate-prepped)
+  VM_IPSW_DIR     where base looks for IPSWs (default: AutoPkg's cache folder of
+                  com.github.autopkg.arubdesu-recipes.appleipsw.download, its downloads folder)
+  VM_DISK_GB      the base's disk size in GB, tart create --disk-size (default: 50, Tart's own)
+  VM_MIN_FREE_GB  the free space, in GB, base needs before tart create (default: VM_DISK_GB)
+  VM_BASE         the base new clones (default: the newest macos-<version>-<build> in tart list)
   VM_USER         the VM's login (default: admin)
-  VM_PASSWORD     its password, used once by prepare to install the key (default: admin)
+  VM_PASSWORD     its password, 14 characters or more, used by base and to install the key
+                  (default: downtimer-test-vm)
   VM_DNS          DNS servers for the VM, space-separated (default: this Mac's resolver #1
                   from scutil --dns)
+  VM_TIME_ZONE    the base's time zone (default: this Mac's, from /etc/localtime)
   VM_STATE_DIR    where the script's own key pair (vm_ed25519), each VM's known_hosts file and
                   the run's scratch folder go (default: $TMPDIR/downtimer-clean-mac-vm); no ssh
                   call offers your own keys or asks your agent, and ~/.ssh is never written
@@ -52,31 +63,38 @@ USAGE
 EXIT_TOOLS=1
 EXIT_STATE_DIR=2
 EXIT_KEYGEN=3
-EXIT_NO_VM=4
-EXIT_VM_EXISTS=5
-EXIT_CLONE=6
-EXIT_START=7
-EXIT_NO_IP=8
-EXIT_NO_SSH_PORT=9
-EXIT_KEY_INSTALL=10
-EXIT_KEY_LOGIN=11
-EXIT_DNS_SET=12
-EXIT_GATEKEEPER_ENABLE=13
-EXIT_DNS_CHECK=14
-EXIT_NOT_CONFIRMED=15
-EXIT_LATEST=16
-EXIT_DOWNLOAD=17
-EXIT_NOT_ACCEPTED=18
-EXIT_NOT_STOPPED=19
-EXIT_NOT_RUNNING=20
-EXIT_OPEN=21
-EXIT_LOG=22
+EXIT_NO_IPSW=4
+EXIT_LOW_SPACE=5
+EXIT_CREATE=6
+EXIT_NO_VM=7
+EXIT_VM_EXISTS=8
+EXIT_CLONE=9
+EXIT_START=10
+EXIT_NOT_CONFIRMED=11
+EXIT_NO_IP=12
+EXIT_NO_SSH_PORT=13
+EXIT_KEY_INSTALL=14
+EXIT_KEY_LOGIN=15
+EXIT_SUDO=16
+EXIT_SETTINGS=17
+EXIT_DNS_SET=18
+EXIT_GATEKEEPER_OFF=19
+EXIT_DNS_CHECK=20
+EXIT_LATEST=21
+EXIT_DOWNLOAD=22
+EXIT_NOT_ACCEPTED=23
+EXIT_NOT_STOPPED=24
+EXIT_NOT_RUNNING=25
+EXIT_OPEN=26
+EXIT_LOG=27
 EXIT_USAGE=64
 
-VM_BASE="${VM_BASE:-golden-gate-clean}"
-VM_PREPPED="${VM_PREPPED:-golden-gate-prepped}"
+VM_IPSW_DIR="${VM_IPSW_DIR:-${HOME}/Library/AutoPkg/Cache/com.github.autopkg.arubdesu-recipes.appleipsw.download/downloads}"
+VM_DISK_GB="${VM_DISK_GB:-50}"
+VM_MIN_FREE_GB="${VM_MIN_FREE_GB:-${VM_DISK_GB}}"
+VM_BASE="${VM_BASE:-}"
 VM_USER="${VM_USER:-admin}"
-VM_PASSWORD="${VM_PASSWORD:-admin}"
+VM_PASSWORD="${VM_PASSWORD:-downtimer-test-vm}"
 VM_STATE_DIR="${VM_STATE_DIR:-${TMPDIR:-/tmp}/downtimer-clean-mac-vm}"
 # The script's own key pair for test VMs, never the maintainer's, so no agent is asked.
 SSH_PRIVATE_KEY="${VM_STATE_DIR}/vm_ed25519"
@@ -86,6 +104,10 @@ VM_LOG_HOURS="${VM_LOG_HOURS:-6}"
 VM_WAIT_TRIES="${VM_WAIT_TRIES:-90}"
 VM_POLL_SECONDS="${VM_POLL_SECONDS:-2}"
 VM_START_RETRY_SECONDS="${VM_START_RETRY_SECONDS:-5}"
+# Apple's IPSW names: UniversalMac_<version>_<build>_Restore.ipsw.
+IPSW_PATTERN='^UniversalMac_([0-9]+(\.[0-9]+)*)_([0-9]+[A-Z][0-9]+[a-z]?)_Restore\.ipsw$'
+# The bases base makes, which new picks the newest of.
+BASE_PATTERN='^macos-[0-9]+(\.[0-9]+)*-[0-9]+[A-Z][0-9]+[a-z]?$'
 # Said with every failure to reach a VM, since it is the cause the script cannot see or fix.
 LOCAL_NETWORK_HINT="if ssh or nc said \"No route to host\", give the terminal app Local Network permission in System Settings > Privacy & Security > Local Network"
 
@@ -95,31 +117,42 @@ fatal() {
     echo "FATAL (exit $1): $2" >&2
     exit "$1"
 }
+usage_error() {
+    [ -z "${1:-}" ] || echo "$1" >&2
+    [ -n "${1:-}" ] || usage >&2
+    exit "${EXIT_USAGE}"
+}
 
 SUBCOMMAND="${1:-}"
 VM_NAME=""
 ZIP_URL=""
+IPSW_PATH=""
 case "${SUBCOMMAND}" in
     -h | --help) usage; exit 0 ;;
-    prepare) [ "$#" -eq 1 ] || { usage >&2; exit "${EXIT_USAGE}"; } ;;
-    new | timeline) [ "$#" -eq 2 ] || { usage >&2; exit "${EXIT_USAGE}"; }; VM_NAME="$2" ;;
+    base) [ "$#" -le 2 ] || usage_error; IPSW_PATH="${2:-}" ;;
+    new | timeline) [ "$#" -eq 2 ] || usage_error; VM_NAME="$2" ;;
     install)
-        [ "$#" -eq 2 ] || [ "$#" -eq 3 ] || { usage >&2; exit "${EXIT_USAGE}"; }
+        [ "$#" -eq 2 ] || [ "$#" -eq 3 ] || usage_error
         VM_NAME="$2"
         ZIP_URL="${3:-}"
         ;;
-    *) usage >&2; exit "${EXIT_USAGE}" ;;
+    *) usage_error ;;
 esac
 # A VM name becomes a file name here and an argument to tart, so it is one plain word.
 if [ -n "${VM_NAME}" ] && ! [[ "${VM_NAME}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
-    echo "a VM name is letters, digits, '.', '_' and '-': ${VM_NAME}" >&2
-    exit "${EXIT_USAGE}"
+    usage_error "a VM name is letters, digits, '.', '_' and '-': ${VM_NAME}"
 fi
 # A zip URL is pasted into a remote command, so it is https and nothing a shell reads specially.
 if [ -n "${ZIP_URL}" ] && ! [[ "${ZIP_URL}" =~ ^https://[A-Za-z0-9./_%+=-]+\.zip$ ]]; then
-    echo "a zip URL is https:// and ends in .zip, with no query: ${ZIP_URL}" >&2
-    exit "${EXIT_USAGE}"
+    usage_error "a zip URL is https:// and ends in .zip, with no query: ${ZIP_URL}"
 fi
+# The login goes into ssh's user@host, the sudoers line and tart's comma-separated provisioning.
+[[ "${VM_USER}" =~ ^[a-z_][a-z0-9_-]*$ ]] || usage_error "VM_USER is lowercase letters, digits, '_' and '-': ${VM_USER}"
+[[ "${VM_PASSWORD}" != *,* ]] || usage_error "VM_PASSWORD has no comma, since tart's --provisioning-opts splits on commas"
+# Virtualization's guest provisioning refuses a shorter password (VZErrorDomain Code=40003).
+[ "${#VM_PASSWORD}" -ge 14 ] || usage_error "VM_PASSWORD is 14 characters or more, which guest provisioning requires"
+[[ "${VM_DISK_GB}" =~ ^[1-9][0-9]*$ ]] && [[ "${VM_MIN_FREE_GB}" =~ ^[0-9]+$ ]] \
+    || usage_error "VM_DISK_GB and VM_MIN_FREE_GB are whole numbers of GB"
 
 # --- Shared steps, in the order of their exit codes. ---
 
@@ -141,7 +174,7 @@ make_state() {
 }
 
 # Made on first use, and again when either half is gone, such as after $TMPDIR was cleared; a VM
-# prepped with an earlier key gets this one through the password (ensure_login).
+# made with an earlier key gets this one through the password (ensure_login).
 make_key() {
     [ -s "${SSH_PRIVATE_KEY}" ] && [ -s "${SSH_PUBLIC_KEY}" ] && return 0
     rm -f "${SSH_PRIVATE_KEY}" "${SSH_PUBLIC_KEY}"
@@ -150,14 +183,75 @@ make_key() {
         || fatal "${EXIT_KEYGEN}" "ssh-keygen could not make ${SSH_PRIVATE_KEY}"
 }
 
+# The IPSW base uses: the path given, or the newest by version, then build, in VM_IPSW_DIR. Its
+# name gives the base's, and a size that differs from AutoPkg's .info.json beside it is a download
+# that did not finish.
+IPSW_VERSION=""
+BASE_NAME=""
+find_ipsw() {
+    local file newest name expected actual
+    if [ -z "${IPSW_PATH}" ]; then
+        newest="$(
+            for file in "${VM_IPSW_DIR}"/UniversalMac_*_Restore.ipsw; do
+                name="${file##*/}"
+                [ -f "${file}" ] && [[ "${name}" =~ ${IPSW_PATTERN} ]] || continue
+                printf '%s %s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}" "${file}"
+            done | sort -t ' ' -k1,1V -k2,2V | tail -n 1
+        )"
+        [ -n "${newest}" ] \
+            || fatal "${EXIT_NO_IPSW}" "no UniversalMac_<version>_<build>_Restore.ipsw in ${VM_IPSW_DIR}; autopkg run com.github.autopkg.arubdesu-recipes.appleipsw.download fetches the newest, or name one: base <path>"
+        # Version and build hold no space, so the path is everything after the second one.
+        IPSW_PATH="${newest#* * }"
+    fi
+    [ -f "${IPSW_PATH}" ] || fatal "${EXIT_NO_IPSW}" "${IPSW_PATH} is not a file"
+    name="${IPSW_PATH##*/}"
+    [[ "${name}" =~ ${IPSW_PATTERN} ]] \
+        || fatal "${EXIT_NO_IPSW}" "${name} is not named UniversalMac_<version>_<build>_Restore.ipsw, which gives the base its name"
+    IPSW_VERSION="${BASH_REMATCH[1]}"
+    BASE_NAME="macos-${IPSW_VERSION}-${BASH_REMATCH[3]}"
+    if [ -f "${IPSW_PATH}.info.json" ]; then
+        expected="$(jq -r '.file_size // empty' "${IPSW_PATH}.info.json" 2>/dev/null)" || expected=""
+        actual="$(stat -f %z "${IPSW_PATH}")"
+        [ -z "${expected}" ] || [ "${expected}" = "${actual}" ] \
+            || fatal "${EXIT_NO_IPSW}" "${name} is ${actual} bytes and its .info.json says ${expected}, so its download did not finish"
+    fi
+    say "IPSW ${IPSW_PATH} (macOS ${IPSW_VERSION}), base ${BASE_NAME}"
+}
+
 # The VM's state from `tart list --format json`: running, stopped, suspended, or nothing when
 # there is no VM of that name.
 vm_state() {
     tart list --format json | jq -r --arg name "$1" '.[] | select(.Name == $name) | .State'
 }
 
+# Tart reads a local IPSW in place and makes the VM in its own tmp folder on the same volume,
+# then moves it, so the need is the disk alone: a sparse file of VM_DISK_GB that fills as macOS
+# installs and runs. df's available space leaves out what APFS could purge, so Finder may show more.
+check_space() {
+    local folder="${TART_HOME:-${HOME}/.tart}" available_kb need_kb
+    [ -d "${folder}" ] || folder="${HOME}"
+    available_kb="$(df -Pk "${folder}" | awk 'NR == 2 { print $4 }')"
+    need_kb=$((VM_MIN_FREE_GB * 1000 * 1000 * 1000 / 1024))
+    [ -n "${available_kb}" ] && [ "${available_kb}" -ge "${need_kb}" ] \
+        || fatal "${EXIT_LOW_SPACE}" "$((${available_kb:-0} * 1024 / 1000 / 1000 / 1000)) GB is free on ${folder}'s volume and base needs ${VM_MIN_FREE_GB} GB (VM_MIN_FREE_GB) for a ${VM_DISK_GB} GB disk (VM_DISK_GB); free space, or lower either"
+    say "$((available_kb * 1024 / 1000 / 1000 / 1000)) GB free, ${VM_MIN_FREE_GB} GB needed"
+}
+
+create_base() {
+    say "creating ${BASE_NAME} from ${IPSW_PATH##*/} with a ${VM_DISK_GB} GB disk; macOS installs now"
+    tart create "${BASE_NAME}" --from-ipsw "${IPSW_PATH}" --disk-size "${VM_DISK_GB}" \
+        || fatal "${EXIT_CREATE}" "tart create ${BASE_NAME} --from-ipsw ${IPSW_PATH} failed"
+}
+
 require_vm() {
     [ -n "$(vm_state "$1")" ] || fatal "${EXIT_NO_VM}" "tart list has no VM named $1"
+}
+
+# The newest base by version, then build, among the VMs tart list names macos-<version>-<build>.
+newest_base() {
+    tart list --format json | jq -r '.[].Name' | grep -E "${BASE_PATTERN}" \
+        | awk -F- '{ print $2 " " $3 " " $0 }' | sort -t ' ' -k1,1V -k2,2V | tail -n 1 \
+        | cut -d ' ' -f 3 || true
 }
 
 require_absent() {
@@ -165,11 +259,12 @@ require_absent() {
         || fatal "${EXIT_VM_EXISTS}" "a VM named $1 already exists; tart delete $1 first, or pick another name"
 }
 
-# Each VM has its own known_hosts file, removed when a VM of that name is cloned, because Tart
-# hands the same addresses to the next clone and each clone has its own host key.
+# Each VM has its own known_hosts file, removed when a VM of that name is made, because Tart
+# hands the same addresses to the next VM and each VM has its own host key.
 known_hosts_for() { echo "${VM_STATE_DIR}/$1.known_hosts"; }
 
-# The VM this run cloned, the only one start_vm deletes when it cannot start it.
+# The VM this run cloned, the only one start_vm deletes when it cannot start it. A base this run
+# created is never deleted, since its install is the long step.
 CLONED_VM=""
 clone_vm() {
     local source="$1" target="$2"
@@ -181,10 +276,14 @@ clone_vm() {
 
 # tart run stays in the foreground for as long as the VM runs and owns its window, so it runs in
 # the background with its output in the state folder, and outlives this script. Returns 0 once
-# the VM is running, 1 when tart run ended before that, and 2 when the looks ran out.
+# the VM is running, 1 when tart run ended before that, and 2 when the looks ran out. Arguments
+# after the name, such as --provisioning-opts, go to tart run. --no-audio, because Tart's audio
+# pass-through includes the microphone, and macOS asks to allow microphone access each time a VM
+# with it starts. No test here plays or records sound.
 launch_vm() {
     local name="$1" output="$2" runner try
-    nohup tart run "${name}" >"${output}" 2>&1 </dev/null &
+    shift 2
+    nohup tart run --no-audio "${name}" "$@" >"${output}" 2>&1 </dev/null &
     runner=$!
     disown "${runner}" 2>/dev/null || true
     for ((try = 1; try <= VM_WAIT_TRIES; try++)); do
@@ -199,19 +298,20 @@ launch_vm() {
     return 2
 }
 
-# A tart run that ends with a VZErrorDomain error ("The virtual machine failed to start. …
+# A tart run that ends with VZErrorDomain Code=1 ("The virtual machine failed to start. …
 # Internal Virtualization error.") is started once more after VM_START_RETRY_SECONDS, because a
 # second tart run right after it has started the VM each time it happened. When that second start
 # fails too, the clone this run made is deleted, so the same name works on the next run.
 start_vm() {
     local name="$1" output="${VM_STATE_DIR}/$1.tart-run.log" status=0
+    shift
     say "starting ${name} (its window opens; tart run's output goes to ${output})"
-    launch_vm "${name}" "${output}" || status=$?
-    if [ "${status}" -eq 1 ] && grep -q VZErrorDomain "${output}" 2>/dev/null; then
+    launch_vm "${name}" "${output}" "$@" || status=$?
+    if [ "${status}" -eq 1 ] && grep -q "VZErrorDomain Code=1 " "${output}" 2>/dev/null; then
         say "tart run ${name} ended with a Virtualization framework error; starting it once more in ${VM_START_RETRY_SECONDS}s"
         sleep "${VM_START_RETRY_SECONDS}"
         status=0
-        launch_vm "${name}" "${output}" || status=$?
+        launch_vm "${name}" "${output}" "$@" || status=$?
         if [ "${status}" -ne 0 ] && [ "${name}" = "${CLONED_VM}" ]; then
             say "deleting ${name}, which this run cloned, so the name can be used again"
             tart delete "${name}" || say "tart delete ${name} failed; delete it before using the name again"
@@ -222,6 +322,32 @@ start_vm() {
         1) fatal "${EXIT_START}" "tart run ${name} ended before the VM was running: $(tail -n 3 "${output}" 2>/dev/null | tr '\n' ' ')" ;;
         *) fatal "${EXIT_START}" "${name} was not running after ${VM_WAIT_TRIES} looks; tart run's output is in ${output}" ;;
     esac
+}
+
+# A guest older than macOS 27 cannot be provisioned, so Setup Assistant is done by hand. Return
+# alone goes on. Anything typed first, or the end of input, stops the run.
+confirm_setup() {
+    local name="$1" answer=""
+    cat >&2 <<STEP
+
+Setup Assistant, by hand in ${name}'s window (tart provisions only a macOS 27 or later guest):
+  1. Language, Country or Region, and the screens before the account: any choice.
+  2. Migration Assistant: Not Now.
+  3. Sign In with Your Apple Account: Set Up Later, then Skip.
+  4. Terms and Conditions: Agree, then Agree.
+  5. Create a Mac Account: Full Name ${VM_USER}, Account Name ${VM_USER}, Password ${VM_PASSWORD}.
+  6. Every later screen: Continue, Not Now or Set Up Later, and leave FileVault off.
+  7. At the desktop, System Settings > General > Sharing: turn Remote Login on.
+  8. System Settings > Users & Groups > Automatically log in as: ${VM_USER}, then the password.
+
+STEP
+    printf '%s' "Return once all of it is done, anything else to stop: " >&2
+    if ! IFS= read -r answer; then
+        echo >&2
+        fatal "${EXIT_NOT_CONFIRMED}" "no confirmation of Setup Assistant's steps; ${name} is still running"
+    fi
+    [ -z "${answer}" ] \
+        || fatal "${EXIT_NOT_CONFIRMED}" "answered '${answer}'; only Return goes on, and ${name} is still running"
 }
 
 VM_IP=""
@@ -288,7 +414,7 @@ install_key() {
     [ "${status}" -eq 0 ] || fatal_ssh "${EXIT_KEY_INSTALL}" "${status}" "the key could not be installed with ${VM_USER}'s password"
 }
 
-# The key first; when it is refused, as on a VM prepped with an earlier key pair or never given
+# The key first; when it is refused, as on a VM made with an earlier key pair or never given
 # one, the key goes in with the password and the key is tried once more.
 ensure_login() {
     local status=0
@@ -299,7 +425,52 @@ ensure_login() {
     [ "${status}" -eq 0 ] || fatal_ssh "${EXIT_KEY_LOGIN}" "${status}" "ssh with ${SSH_PRIVATE_KEY} to ${VM_USER}@${VM_IP} failed after the key was installed"
 }
 
-# --- prepare, after the key. ---
+# --- base, after the key. ---
+
+# sudo without a password for VM_USER, through visudo so a bad line is refused. The password goes
+# on ssh's input, which sudo -S reads, and never on a command line. Skipped when sudo -n works.
+allow_sudo() {
+    local inner remote status=0
+    inner="mkdir -p /etc/sudoers.d && printf '%s ALL=(ALL) NOPASSWD: ALL\\n' ${VM_USER} | EDITOR=tee /usr/sbin/visudo /etc/sudoers.d/${VM_USER}-nopasswd >/dev/null"
+    printf -v remote 'sudo -n true 2>/dev/null || sudo -S -p "" /bin/sh -c %q' "${inner}"
+    say "passwordless sudo for ${VM_USER}"
+    ssh -o BatchMode=yes "${SSH_OPTIONS[@]}" "${VM_USER}@${VM_IP}" "${remote}" \
+        <<<"${VM_PASSWORD}" 2>"${SCRATCH}/ssh.err" || status=$?
+    [ "${status}" -eq 0 ] || fatal_ssh "${EXIT_SUDO}" "${status}" "passwordless sudo could not be set up with ${VM_USER}'s password"
+}
+
+# What Setup Assistant would have chosen and a test VM needs: no sleep, no screen saver,
+# English (US) with a U.S. keyboard, and this Mac's time zone. Each is its own line, since the
+# VM's login shell is zsh, which does not split a variable into words. Spotlight stays on, since
+# Downtimer's checks use mdfind.
+apply_settings() {
+    local zone remote status=0 keyboard
+    zone="${VM_TIME_ZONE:-$(readlink /etc/localtime 2>/dev/null || true)}"
+    zone="${zone#*/zoneinfo/}"
+    [[ "${zone}" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] || zone=UTC
+    keyboard='<dict><key>InputSourceKind</key><string>Keyboard Layout</string><key>KeyboardLayout ID</key><integer>0</integer><key>KeyboardLayout Name</key><string>U.S.</string></dict>'
+    printf -v remote '%s\n' \
+        'set -e' \
+        'sudo -n pmset -a sleep 0 displaysleep 0 disksleep 0' \
+        'sudo -n defaults write /Library/Preferences/com.apple.screensaver loginWindowIdleTime 0' \
+        'defaults -currentHost write com.apple.screensaver idleTime 0' \
+        'sudo -n defaults write /Library/Preferences/.GlobalPreferences AppleLanguages -array en-US' \
+        'sudo -n defaults write /Library/Preferences/.GlobalPreferences AppleLocale -string en_US' \
+        'sudo -n defaults write /Library/Preferences/.GlobalPreferences Country -string US' \
+        'defaults write NSGlobalDomain AppleLanguages -array en-US' \
+        'defaults write NSGlobalDomain AppleLocale -string en_US' \
+        "keyboard='${keyboard}'" \
+        'sudo -n defaults write /Library/Preferences/com.apple.HIToolbox AppleEnabledInputSources -array "${keyboard}"' \
+        'sudo -n defaults write /Library/Preferences/com.apple.HIToolbox AppleSelectedInputSources -array "${keyboard}"' \
+        'sudo -n defaults write /Library/Preferences/com.apple.HIToolbox AppleCurrentKeyboardLayoutInputSourceID -string com.apple.keylayout.US' \
+        'defaults write com.apple.HIToolbox AppleEnabledInputSources -array "${keyboard}"' \
+        'defaults write com.apple.HIToolbox AppleSelectedInputSources -array "${keyboard}"' \
+        'defaults write com.apple.HIToolbox AppleCurrentKeyboardLayoutInputSourceID -string com.apple.keylayout.US' \
+        "sudo -n ln -sf /var/db/timezone/zoneinfo/${zone} /etc/localtime"
+    say "sleep and screen saver off, English (US), U.S. keyboard, time zone ${zone}"
+    vm_ssh "${remote}" || status=$?
+    [ "${status}" -eq 0 ] || fatal_ssh "${EXIT_SETTINGS}" "${status}" "the sleep, screen saver, language, keyboard or time zone setting failed in the VM"
+}
 
 # The servers in resolver #1 of this Mac's DNS configuration, read now and never stored, without
 # loopback or link-local ones the VM cannot reach.
@@ -329,35 +500,21 @@ set_dns() {
     [ "${status}" -eq 0 ] || fatal_ssh "${EXIT_DNS_SET}" "${status}" "networksetup -setdnsservers failed in the VM"
 }
 
-enable_gatekeeper() {
-    local status=0
-    vm_ssh 'sudo -n spctl --global-enable' || status=$?
-    [ "${status}" -eq 0 ] || fatal_ssh "${EXIT_GATEKEEPER_ENABLE}" "${status}" "sudo spctl --global-enable failed in the VM"
+# A macOS installed from an IPSW keeps Gatekeeper's default, App Store & Known Developers, so
+# this only reads it. From macOS 15 spctl cannot turn it back on, so a base that has it off is
+# set in System Settings by hand.
+check_gatekeeper() {
+    local status=0 verdict
+    verdict="$(vm_ssh 'spctl --status 2>&1')" || status=$?
+    [ "${status}" -eq 0 ] && [ "${verdict}" = "assessments enabled" ] \
+        || fatal "${EXIT_GATEKEEPER_OFF}" "spctl --status in the VM says '${verdict}' (exit ${status}), not 'assessments enabled'; set System Settings > Privacy & Security > Allow applications from > App Store & Known Developers in its window and run base again"
+    say "Gatekeeper: assessments enabled"
 }
 
 check_dns() {
     local status=0
     vm_ssh "curl -sSI https://${UPDATE_HOST}/index.xml >/dev/null" || status=$?
     [ "${status}" -eq 0 ] || fatal_ssh "${EXIT_DNS_CHECK}" "${status}" "the VM could not fetch https://${UPDATE_HOST}/index.xml, so its DNS or network does not work"
-}
-
-# Return alone goes on. Anything typed first, or the end of input, stops the run.
-confirm_gatekeeper() {
-    local answer=""
-    cat >&2 <<STEP
-
-One step by hand, in ${VM_PREPPED}'s window (macOS 15 and later refuse it from the command line):
-  System Settings > Privacy & Security > Security > Allow applications from >
-  App Store & Known Developers, then the admin password (${VM_PASSWORD}).
-
-STEP
-    printf '%s' "Return once it is set, anything else to stop: " >&2
-    if ! IFS= read -r answer; then
-        echo >&2
-        fatal "${EXIT_NOT_CONFIRMED}" "no confirmation of the Gatekeeper setting; ${VM_PREPPED} is still running"
-    fi
-    [ -z "${answer}" ] \
-        || fatal "${EXIT_NOT_CONFIRMED}" "answered '${answer}'; only Return goes on, and ${VM_PREPPED} is still running"
 }
 
 # The newest build's zip, as releases/latest.json names it, relative to the host.
@@ -389,14 +546,14 @@ assess_in_vm() {
 }
 
 verify_gatekeeper() {
-    local url folder verdict
+    local name="$1" url folder verdict
     url="$(latest_zip_url)"
     folder="$(download_in_vm "${url}")"
     verdict="$(assess_in_vm "${folder}/Downtimer.app")"
     echo "${verdict}" >&2
     vm_ssh "rm -rf $(printf '%q' "${folder}")" || true
     grep -q ': accepted$' <<<"${verdict}" && grep -q '^source=Notarized Developer ID$' <<<"${verdict}" \
-        || fatal "${EXIT_NOT_ACCEPTED}" "Gatekeeper did not accept ${url##*/} as Notarized Developer ID; check the Allow applications from setting, and run prepare again after tart delete ${VM_PREPPED}"
+        || fatal "${EXIT_NOT_ACCEPTED}" "Gatekeeper did not accept ${url##*/} as Notarized Developer ID; check the Allow applications from setting in ${name}, and run base again"
     say "Gatekeeper accepts ${url##*/}"
 }
 
@@ -471,29 +628,50 @@ echo "== installed CFBundleVersion"; /usr/libexec/PlistBuddy -c "Print :CFBundle
 
 # --- The subcommands. ---
 
-prepare() {
-    require_vm "${VM_BASE}"
-    require_absent "${VM_PREPPED}"
-    clone_vm "${VM_BASE}" "${VM_PREPPED}"
-    start_vm "${VM_PREPPED}"
-    wait_for_ip "${VM_PREPPED}"
+# A new base is created, then started with tart's guest provisioning on a macOS 27 or later
+# guest, which skips Setup Assistant. An existing one is set up again: started when stopped, and
+# never created or provisioned.
+make_base() {
+    local state major provisioning=()
+    find_ipsw
+    state="$(vm_state "${BASE_NAME}")"
+    major="${IPSW_VERSION%%.*}"
+    if [ -z "${state}" ]; then
+        check_space
+        create_base
+        rm -f "$(known_hosts_for "${BASE_NAME}")"
+        [ "${major}" -lt 27 ] \
+            || provisioning=("--provisioning-opts=fullName=${VM_USER},username=${VM_USER},password=${VM_PASSWORD},logsInAutomatically=true,enablesRemoteLogin=true")
+        state=stopped
+    else
+        say "${BASE_NAME} exists (${state}); setting it up again"
+    fi
+    [ "${state}" = running ] || start_vm "${BASE_NAME}" ${provisioning[@]+"${provisioning[@]}"}
+    [ "${major}" -ge 27 ] || confirm_setup "${BASE_NAME}"
+    wait_for_ip "${BASE_NAME}"
     wait_for_port
-    ssh_options "${VM_PREPPED}"
+    ssh_options "${BASE_NAME}"
     ensure_login
+    allow_sudo
+    apply_settings
     set_dns
-    enable_gatekeeper
+    check_gatekeeper
     check_dns
-    confirm_gatekeeper
-    verify_gatekeeper
-    shut_down "${VM_PREPPED}"
-    say "${VM_PREPPED} is ready; tools/clean_mac_vm.sh new <name> clones it"
+    verify_gatekeeper "${BASE_NAME}"
+    shut_down "${BASE_NAME}"
+    say "${BASE_NAME} is ready; tools/clean_mac_vm.sh new <name> clones it"
 }
 
 new_vm() {
-    local command
-    require_vm "${VM_PREPPED}"
+    local command base="${VM_BASE}"
+    if [ -z "${base}" ]; then
+        base="$(newest_base)"
+        [ -n "${base}" ] \
+            || fatal "${EXIT_NO_VM}" "tart list has no macos-<version>-<build> base; tools/clean_mac_vm.sh base makes one"
+    fi
+    require_vm "${base}"
     require_absent "${VM_NAME}"
-    clone_vm "${VM_PREPPED}" "${VM_NAME}"
+    clone_vm "${base}" "${VM_NAME}"
     start_vm "${VM_NAME}"
     wait_for_ip "${VM_NAME}"
     wait_for_port
@@ -539,7 +717,7 @@ check_tools
 make_state
 make_key
 case "${SUBCOMMAND}" in
-    prepare) prepare ;;
+    base) make_base ;;
     new) new_vm ;;
     install) install_build ;;
     timeline) timeline ;;

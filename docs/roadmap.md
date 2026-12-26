@@ -32,7 +32,7 @@ Install the published `Downtimer.dmg` on clean macOS VMs that never had a develo
 - an update and *Restart to Update*
 - a forced rollback
 
-**The clean-Mac VMs.** [`tools/clean_mac_vm.sh`](../tools/clean_mac_vm.sh) sets them up with Tart, as the README's [*Clean-Mac test VMs*](../README.md#clean-mac-test-vms) describes: `prepare` makes a prepped base once from a pristine clone of `ghcr.io/cirruslabs/macos-golden-gate-vanilla:latest` (macOS 27.3), `new <name>` clones it for each test, `install <name> [zip URL]` installs a build, and `timeline <name>` prints the updater's log lines, its files and the restart time. The one step it cannot do is the Gatekeeper click in the VM's window. A macOS 13 VM is not covered yet.
+**The clean-Mac VMs.** [`tools/clean_mac_vm.sh`](../tools/clean_mac_vm.sh) sets them up with Tart, as the README's [*Clean-Mac test VMs*](../README.md#clean-mac-test-vms) describes: `base` makes a base once per macOS release from Apple's IPSW, which AutoPkg fetches (macOS 27.3.1 now), with the account, automatic login and Remote Login provisioned and no click in the VM's window, `new <name>` clones the newest base for each test, `install <name> [zip URL]` installs a build, and `timeline <name>` prints the updater's log lines, its files and the restart time. A macOS 13 VM is not set up yet, and its base would need Setup Assistant by hand.
 
 **What the first clean-Mac run found, 2026-12-26.** In a VM made from the vanilla image, which has no MacAdmins Python and no developer tools:
 

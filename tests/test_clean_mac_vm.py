@@ -1,13 +1,14 @@
 """tools/clean_mac_vm.sh, the maintainer's clean-Mac test VMs, run with no VM and no network.
 
-Every program the script reaches that would touch a VM, the network or the Mac's DNS settings
-(tart, ssh, nc, curl and scutil) is a fake on PATH that records its arguments. The fake tart keeps
-each VM as a file holding its state; the fake ssh answers each remote command the script sends by
-what it contains and fails on any other, so a changed command fails a test instead of passing it.
-jq is the real /usr/bin/jq. HOME and TMPDIR are the fixture, so neither the operator's
-~/.ssh nor the system's temporary folder is touched. ssh-keygen is the real one, making the
-script's own key pair in the fixture. The fake ssh runs the key's installation in a folder standing
-for the VM's home, and accepts the key while that folder's authorized_keys lists it.
+Every program the script reaches that would touch a VM, the network, the Mac's DNS settings or its
+free space (tart, ssh, nc, curl, scutil and df) is a fake on PATH that records its arguments. The
+fake tart keeps each VM as a file holding its state. The fake ssh answers each remote command the
+script sends by what it contains and fails on any other, so a changed command fails a test instead
+of passing it. jq is the real /usr/bin/jq. HOME and TMPDIR are the fixture, so neither the
+operator's ~/.ssh nor the system's temporary folder is touched. ssh-keygen is the real one, making
+the script's own key pair in the fixture. The fake ssh runs the key's installation in a folder
+standing for the VM's home, and accepts the key while that folder's authorized_keys lists it. The
+IPSWs are small files in the fixture, named as Apple names them.
 """
 
 import os
@@ -29,6 +30,12 @@ LATEST = (
 )
 LATEST_URL = (
     "https://upd8s.downtimer.jp.net/releases/0.1.0/20261226.0149/Downtimer-0.1.0-20261226.0149.zip"
+)
+NEWEST_IPSW = "UniversalMac_27.3.1_26C91_Restore.ipsw"
+NEWEST_BASE = "macos-27.3.1-26C91"
+PROVISIONING = (
+    "--provisioning-opts=fullName=admin,username=admin,password=downtimer-test-vm,"
+    "logsInAutomatically=true,enablesRemoteLogin=true"
 )
 OLD_URL = "https://upd8s.downtimer.jp.net/Downtimer-0.1.0-20261224.0757.zip"
 ACCEPTED = (
@@ -90,17 +97,25 @@ FAKES: Dict[str, str] = {
             separator=", "
         done
         printf ']\\n' ;;
+    create)
+        [ "$3" = --from-ipsw ] && [ "$5" = --disk-size ] || exit 97
+        [ -z "${FAKE_TART_CREATE_FAIL:-}" ] || { echo "create failed" >&2; exit 1; }
+        [ -f "$4" ] && ! [ -e "${FAKE_VMS}/$2" ] || exit 1
+        echo stopped >"${FAKE_VMS}/$2" ;;
     clone)
         [ -z "${FAKE_TART_CLONE_FAIL:-}" ] || { echo "clone failed" >&2; exit 1; }
         [ -e "${FAKE_VMS}/$2" ] || exit 1
         echo stopped >"${FAKE_VMS}/$3" ;;
     run)
+        [ "$2" = --no-audio ] || { echo "started without --no-audio" >&2; exit 98; }
+        shift
         [ -z "${FAKE_TART_RUN_FAIL:-}" ] || { echo "the VM failed to boot" >&2; exit 1; }
         # The first FAKE_TART_RUN_VZ_FAILS starts fail as the real one did on 2026-12-26.
         started=$(($(cat "${FAKE_VMS}.runs" 2>/dev/null || echo 0) + 1))
         echo "${started}" >"${FAKE_VMS}.runs"
         if [ "${started}" -le "${FAKE_TART_RUN_VZ_FAILS:-0}" ]; then
-            echo 'Error Domain=VZErrorDomain Code=1 "The virtual machine failed to start."' >&2
+            printf 'Error Domain=VZErrorDomain Code=%s "%s"\n' "${FAKE_TART_RUN_VZ_CODE:-1}" \
+                "The virtual machine failed to start." >&2
             echo 'UserInfo={NSLocalizedFailure=Internal Virtualization error.}' >&2
             exit 1
         fi
@@ -117,12 +132,18 @@ esac
 """,
     "nc": 'exit "${FAKE_NC_EXIT:-0}"\n',
     "scutil": '[ "$*" = "--dns" ] || exit 97\ncat "${FAKE_SCUTIL}"\n',
+    # df -Pk's header and one volume, whose available KiB are FAKE_DF_AVAIL_KB.
+    "df": """[ "$1" = -Pk ] || exit 97
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/disk3s5 482000000 380000000 ${FAKE_DF_AVAIL_KB:-100000000} 86% /System/Volumes/Data"
+""",
     # The host's curl asks only for releases/latest.json.
     "curl": """[ -z "${FAKE_CURL_FAIL:-}" ] || exit 22
 case "$*" in *"/releases/latest.json") printf '%s\\n' "${FAKE_LATEST}" ;; *) exit 97 ;; esac
 """,
     # The remote command is the last argument. Every call but the key's records what it was handed
-    # on its input, which must be nothing: the Return prompt's answer is the script's.
+    # on its input, which must be the password for sudo's and nothing for any other: the Return
+    # prompt's answer is the script's.
     "ssh": """for remote; do :; done
 identity=""
 previous=""
@@ -156,7 +177,9 @@ case "${remote}" in
         echo 'An asterisk (*) denotes that a network service is disabled.'
         printf '*Wi-Fi\\nEthernet\\n' ;;
     *"networksetup -setdnsservers"*) stopped_with "${FAKE_SSH_DNS_EXIT:-0}" ;;
-    *"spctl --global-enable"*) stopped_with "${FAKE_SSH_ENABLE_EXIT:-0}" ;;
+    *NOPASSWD*) stopped_with "${FAKE_SSH_SUDO_EXIT:-0}" ;;
+    *"pmset -a sleep 0"*) stopped_with "${FAKE_SSH_SETTINGS_EXIT:-0}" ;;
+    "spctl --status 2>&1") echo "${FAKE_SPCTL_STATUS:-assessments enabled}" ;;
     *"ditto -xk"*)
         [ "${FAKE_SSH_DOWNLOAD_EXIT:-0}" = 0 ] || stopped_with "${FAKE_SSH_DOWNLOAD_EXIT}"
         echo /tmp/tmp.fixture ;;
@@ -208,11 +231,29 @@ class VMFixture(unittest.TestCase):
         self.write(self.scutil, SCUTIL_DNS)
         self.log_lines = os.path.join(self.directory, "log-lines")
         self.write(self.log_lines, LOG_LINES)
-        self.add_vm("golden-gate-clean", "stopped")
+        self.ipsws = os.path.join(self.directory, "ipsws")
+        os.makedirs(self.ipsws)
+        for name in (
+            "UniversalMac_26.7_25H20_Restore.ipsw",
+            "UniversalMac_27.3_26C62_Restore.ipsw",
+        ):
+            self.add_ipsw(name)
+        self.add_ipsw(NEWEST_IPSW, info_size=len(NEWEST_IPSW))
+        # Neither is an IPSW name base reads.
+        self.add_ipsw("UniversalMac_99_Restore.ipsw")
+        self.add_ipsw("notes.txt")
 
     def write(self, path: str, text: str) -> None:
         with open(path, "w") as handle:
             handle.write(text)
+
+    def add_ipsw(self, name: str, info_size: int = -1) -> str:
+        """An IPSW whose content is its name, with AutoPkg's .info.json when info_size is given."""
+        path = os.path.join(self.ipsws, name)
+        self.write(path, name)
+        if info_size >= 0:
+            self.write(path + ".info.json", '{"file_size": %d}' % info_size)
+        return path
 
     def add_vm(self, name: str, state: str) -> None:
         self.write(os.path.join(self.vms, name), state + "\n")
@@ -227,6 +268,8 @@ class VMFixture(unittest.TestCase):
             "HOME": self.directory,
             "TMPDIR": self.directory,
             "VM_STATE_DIR": self.state,
+            "VM_IPSW_DIR": self.ipsws,
+            "VM_TIME_ZONE": "Asia/Tokyo",
             "VM_WAIT_TRIES": "3",
             "VM_POLL_SECONDS": "0",
             "VM_START_RETRY_SECONDS": "0",
@@ -262,7 +305,7 @@ class VMFixture(unittest.TestCase):
         if not os.path.exists(self.log):
             return 0
         with open(self.log) as handle:
-            return handle.read().count("askpass admin\n")
+            return handle.read().count("askpass downtimer-test-vm\n")
 
     def authorized_lines(self) -> List[str]:
         with open(self.authorized_keys) as handle:
@@ -295,11 +338,12 @@ class Arguments(VMFixture):
         self.assertIn("usage: tools/clean_mac_vm.sh", output)
         self.assertEqual(self.calls("tart"), [])
 
-    def test_a_wrong_argument_count_name_or_url_is_a_usage_error(self) -> None:
+    def test_a_wrong_argument_count_name_url_or_setting_is_a_usage_error(self) -> None:
         for arguments in (
             (),
             ("frobnicate",),
-            ("prepare", "extra"),
+            ("prepare",),
+            ("base", "a.ipsw", "extra"),
             ("new",),
             ("timeline", "a", "b"),
             ("new", "../escape"),
@@ -310,17 +354,37 @@ class Arguments(VMFixture):
             with self.subTest(arguments=arguments):
                 status, output = self.run_script(*arguments)
                 self.assertEqual(status, 64, output)
+        for setting, value in (
+            ("VM_USER", "Admin User"),
+            ("VM_PASSWORD", "a,b-and-long-enough"),
+            ("VM_PASSWORD", "admin"),
+            ("VM_DISK_GB", "0"),
+            ("VM_MIN_FREE_GB", "lots"),
+        ):
+            with self.subTest(setting=setting):
+                status, output = self.run_script("base", **{setting: value})
+                self.assertEqual(status, 64, output)
         self.assertEqual(self.calls("tart"), [])
 
 
-class Prepare(VMFixture):
-    def test_prepare_makes_the_prepped_base_and_leaves_it_stopped(self) -> None:
-        status, output = self.run_script("prepare", stdin="\n")
+class Base(VMFixture):
+    def test_base_makes_the_newest_ipsws_base_and_leaves_it_stopped(self) -> None:
+        status, output = self.run_script("base")
         self.assertEqual(status, 0, output)
-        self.assertEqual(self.vm_state("golden-gate-prepped"), "stopped")
-        self.assertEqual(self.vm_state("golden-gate-clean"), "stopped")
-        self.assertIn("tart clone golden-gate-clean golden-gate-prepped", self.calls("tart"))
-        self.assertIn("Allow applications from", output)
+        self.assertEqual(self.vm_state(NEWEST_BASE), "stopped")
+        ipsw = os.path.join(self.ipsws, NEWEST_IPSW)
+        tart = self.calls("tart")
+        self.assertIn(
+            "tart create {} --from-ipsw {} --disk-size 50".format(NEWEST_BASE, ipsw), tart
+        )
+        # The first start provisions the account, automatic login and Remote Login.
+        self.assertEqual(
+            [call for call in tart if call.startswith("tart run ")],
+            ["tart run --no-audio {} {}".format(NEWEST_BASE, PROVISIONING)],
+        )
+        self.assertEqual(self.calls("df"), ["df -Pk " + self.directory])
+        self.assertIn("102 GB free, 50 GB needed", output)
+        self.assertNotIn("Setup Assistant", output)
         self.assertIn("Gatekeeper accepts Downtimer-0.1.0-20261226.0149.zip", output)
         # The script made its own key pair, and the password put its public half in the VM once.
         self.assertTrue(self.public_key_line().endswith(" downtimer-clean-mac-vm"))
@@ -329,144 +393,225 @@ class Prepare(VMFixture):
         self.assert_every_ssh_call_skips_the_agent()
         ssh_calls = self.calls("ssh")
         remotes = " | ".join(ssh_calls)
+        # sudo's inner command is quoted with %q, and the settings are one remote of many lines.
+        self.assertIn("NOPASSWD:\\ ALL", remotes)
+        self.assertIn("EDITOR=tee\\ /usr/sbin/visudo\\ /etc/sudoers.d/admin-nopasswd", remotes)
+        with open(self.log) as handle:
+            log = handle.read()
+        self.assertIn("\nsudo -n pmset -a sleep 0 displaysleep 0 disksleep 0\n", log)
+        self.assertIn("AppleCurrentKeyboardLayoutInputSourceID -string com.apple.keylayout.US", log)
+        self.assertIn("\nsudo -n ln -sf /var/db/timezone/zoneinfo/Asia/Tokyo /etc/localtime", log)
+        self.assertNotIn("mdutil", log)
         # DNS comes from resolver #1 of the fake scutil, without loopback or link-local servers.
         self.assertIn("-setdnsservers Ethernet 192.0.2.53 198.51.100.53", remotes)
         for server in ("127.0.0.1", "fe80::1", "203.0.113"):
             self.assertNotIn(server, remotes)
-        self.assertIn("sudo -n spctl --global-enable", remotes)
+        self.assertIn("spctl --status", remotes)
+        self.assertNotIn("--global-enable", remotes)
         self.assertIn("curl -sSI https://upd8s.downtimer.jp.net/index.xml", remotes)
         self.assertIn(LATEST_URL, remotes)
         self.assertIn("rm -rf /tmp/tmp.fixture", remotes)
         # Every ssh call uses the VM's own known_hosts file, and the operator's is never written.
-        known_hosts = os.path.join(self.state, "golden-gate-prepped.known_hosts")
+        known_hosts = os.path.join(self.state, NEWEST_BASE + ".known_hosts")
         for call in ssh_calls:
             self.assertIn("UserKnownHostsFile=" + known_hosts, call)
             self.assertIn("StrictHostKeyChecking=accept-new", call)
         self.assertFalse(os.path.exists(os.path.join(self.directory, ".ssh")))
-        # No ssh call read the Return the operator typed.
+        # Only sudo's call read anything, the password, and no password is on a command line.
         with open(self.ssh_input) as handle:
-            self.assertEqual(handle.read(), "")
+            self.assertEqual(handle.read(), "downtimer-test-vm\n")
+        self.assertNotIn("sudo -S downtimer-test-vm", remotes)
         # The scratch folder, with the askpass script, is gone.
         self.assertEqual([name for name in os.listdir(self.state) if name.startswith("run.")], [])
 
+    def test_the_newest_ipsw_is_by_version_not_by_spelling(self) -> None:
+        self.add_ipsw("UniversalMac_27.10_26Z1_Restore.ipsw")
+        status, output = self.run_script("base")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.vm_state("macos-27.10-26Z1"), "stopped")
+
+    def test_an_older_guest_named_on_the_command_line_waits_for_setup_assistant(self) -> None:
+        ipsw = os.path.join(self.ipsws, "UniversalMac_26.7_25H20_Restore.ipsw")
+        status, output = self.run_script("base", ipsw, stdin="\n")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.vm_state("macos-26.7-25H20"), "stopped")
+        self.assertEqual(
+            [call for call in self.calls("tart") if call.startswith("tart run ")],
+            ["tart run --no-audio macos-26.7-25H20"],
+        )
+        for step in (
+            "Sign In with Your Apple Account: Set Up Later, then Skip.",
+            "Create a Mac Account: Full Name admin, Account Name admin, "
+            "Password downtimer-test-vm.",
+            "System Settings > General > Sharing: turn Remote Login on.",
+            "Automatically log in as: admin, then the password.",
+        ):
+            self.assertIn(step, output)
+
+    def test_an_existing_base_is_set_up_again_without_creating_or_provisioning(self) -> None:
+        self.add_vm(NEWEST_BASE, "stopped")
+        status, output = self.run_script("base")
+        self.assertEqual(status, 0, output)
+        tart = self.calls("tart")
+        self.assertEqual([call for call in tart if " create " in call], [])
+        self.assertEqual(
+            [call for call in tart if call.startswith("tart run ")],
+            ["tart run --no-audio " + NEWEST_BASE],
+        )
+        self.assertEqual(self.calls("df"), [])
+        self.add_vm(NEWEST_BASE, "running")
+        os.remove(self.log)
+        status, output = self.run_script("base")
+        self.assertEqual(status, 0, output)
+        self.assertEqual([call for call in self.calls("tart") if call.startswith("tart run ")], [])
+
     def test_vm_dns_overrides_the_hosts_resolvers(self) -> None:
-        status, output = self.run_script("prepare", stdin="\n", VM_DNS=" 1.1.1.1   1.0.0.1 ")
+        status, output = self.run_script("base", VM_DNS=" 1.1.1.1   1.0.0.1 ")
         self.assertEqual(status, 0, output)
         self.assertIn("-setdnsservers Ethernet 1.1.1.1 1.0.0.1", " | ".join(self.calls("ssh")))
         self.assertEqual(self.calls("scutil"), [])
 
     def test_missing_tools_stop_with_exit_1(self) -> None:
         os.remove(os.path.join(self.fakes, "tart"))
-        self.assert_fatal(self.run_script("prepare"), 1, "tart is not on PATH")
+        self.assert_fatal(self.run_script("base"), 1, "tart is not on PATH")
 
     def test_a_state_folder_that_cannot_be_made_stops_with_exit_2(self) -> None:
         blocker = os.path.join(self.directory, "a-file")
         self.write(blocker, "")
-        result = self.run_script("prepare", VM_STATE_DIR=os.path.join(blocker, "state"))
+        result = self.run_script("base", VM_STATE_DIR=os.path.join(blocker, "state"))
         self.assert_fatal(result, 2, "could not be made")
 
     def test_a_key_pair_that_cannot_be_made_stops_with_exit_3(self) -> None:
         write_executable(os.path.join(self.fakes, "ssh-keygen"), "#!/bin/bash\nexit 1\n")
-        self.assert_fatal(self.run_script("prepare"), 3, "ssh-keygen could not make")
+        self.assert_fatal(self.run_script("base"), 3, "ssh-keygen could not make")
         self.assertEqual(self.calls("tart"), [])
 
-    def test_no_base_stops_with_exit_4(self) -> None:
-        result = self.run_script("prepare", VM_BASE="missing-base")
-        self.assert_fatal(result, 4, "no VM named missing-base")
+    def test_no_ipsw_a_misnamed_one_or_an_unfinished_one_stops_with_exit_4(self) -> None:
+        empty = os.path.join(self.directory, "empty")
+        os.makedirs(empty)
+        self.assert_fatal(self.run_script("base", VM_IPSW_DIR=empty), 4, "autopkg run")
+        self.assert_fatal(self.run_script("base", os.path.join(empty, "x.ipsw")), 4, "not a file")
+        misnamed = self.add_ipsw("macOS.ipsw")
+        self.assert_fatal(self.run_script("base", misnamed), 4, "is not named UniversalMac_")
+        self.add_ipsw(NEWEST_IPSW, info_size=25731481818)
+        self.assert_fatal(self.run_script("base"), 4, "its download did not finish")
+        self.assertEqual([call for call in self.calls("tart") if " create " in call], [])
 
-    def test_an_existing_prepped_base_stops_with_exit_5(self) -> None:
-        self.add_vm("golden-gate-prepped", "stopped")
-        self.assert_fatal(self.run_script("prepare"), 5, "already exists")
-        self.assertEqual([call for call in self.calls("tart") if "clone" in call], [])
+    def test_too_little_free_space_stops_with_exit_5_before_creating(self) -> None:
+        result = self.run_script("base", FAKE_DF_AVAIL_KB="40000000")
+        self.assert_fatal(result, 5, "40 GB is free")
+        self.assertEqual([call for call in self.calls("tart") if " create " in call], [])
+        status, output = self.run_script("base", FAKE_DF_AVAIL_KB="40000000", VM_MIN_FREE_GB="30")
+        self.assertEqual(status, 0, output)
 
-    def test_a_failed_clone_stops_with_exit_6(self) -> None:
-        self.assert_fatal(self.run_script("prepare", FAKE_TART_CLONE_FAIL="1"), 6, "tart clone")
+    def test_a_failed_create_stops_with_exit_6(self) -> None:
+        self.assert_fatal(self.run_script("base", FAKE_TART_CREATE_FAIL="1"), 6, "tart create")
 
-    def test_a_vm_that_does_not_start_stops_with_exit_7(self) -> None:
-        result = self.run_script("prepare", FAKE_TART_RUN_FAIL="1")
-        self.assert_fatal(result, 7, "the VM failed to boot")
+    def test_a_base_that_does_not_start_stops_with_exit_10_and_is_kept(self) -> None:
+        result = self.run_script("base", FAKE_TART_RUN_FAIL="1")
+        self.assert_fatal(result, 10, "the VM failed to boot")
         runs = [call for call in self.calls("tart") if call.startswith("tart run ")]
         self.assertEqual(len(runs), 1, "a failure that is not VZErrorDomain is not retried")
-        self.assertEqual(self.vm_state("golden-gate-prepped"), "stopped")
+        self.setUp()
+        result = self.run_script("base", FAKE_TART_RUN_VZ_FAILS="2")
+        self.assert_fatal(result, 10, "Internal Virtualization error.")
+        self.assertEqual([call for call in self.calls("tart") if " delete " in call], [])
+        self.setUp()
+        result = self.run_script("base", FAKE_TART_RUN_VZ_FAILS="2", FAKE_TART_RUN_VZ_CODE="40003")
+        self.assert_fatal(result, 10, "Code=40003")
+        runs = [call for call in self.calls("tart") if call.startswith("tart run ")]
+        self.assertEqual(len(runs), 1, "a provisioning refusal is not retried")
+        self.assertEqual(self.vm_state(NEWEST_BASE), "stopped")
 
-    def test_prepare_starts_once_more_after_a_virtualization_error(self) -> None:
-        status, output = self.run_script("prepare", stdin="\n", FAKE_TART_RUN_VZ_FAILS="1")
+    def test_base_starts_once_more_after_a_virtualization_error(self) -> None:
+        status, output = self.run_script("base", FAKE_TART_RUN_VZ_FAILS="1")
         self.assertEqual(status, 0, output)
         self.assertIn("starting it once more", output)
         runs = [call for call in self.calls("tart") if call.startswith("tart run ")]
-        self.assertEqual(runs, ["tart run golden-gate-prepped"] * 2)
-        self.assertEqual(self.vm_state("golden-gate-prepped"), "stopped")
+        self.assertEqual(runs, ["tart run --no-audio {} {}".format(NEWEST_BASE, PROVISIONING)] * 2)
 
-    def test_no_address_stops_with_exit_8(self) -> None:
-        self.assert_fatal(self.run_script("prepare", FAKE_TART_NO_IP="1"), 8, "gave no address")
+    def test_anything_but_return_at_setup_assistant_stops_with_exit_11(self) -> None:
+        ipsw = os.path.join(self.ipsws, "UniversalMac_26.7_25H20_Restore.ipsw")
+        for answer in ("no\n", " \n", ""):
+            with self.subTest(answer=answer):
+                self.setUp()
+                result = self.run_script("base", ipsw, stdin=answer)
+                self.assert_fatal(result, 11, "still running")
+                self.assertEqual(self.calls("ssh"), [])
 
-    def test_no_ssh_port_stops_with_exit_9_and_names_local_network(self) -> None:
-        result = self.run_script("prepare", FAKE_NC_EXIT="1")
-        self.assert_fatal(result, 9, "Local Network permission")
+    def test_no_address_stops_with_exit_12(self) -> None:
+        self.assert_fatal(self.run_script("base", FAKE_TART_NO_IP="1"), 12, "gave no address")
+
+    def test_no_ssh_port_stops_with_exit_13_and_names_local_network(self) -> None:
+        result = self.run_script("base", FAKE_NC_EXIT="1")
+        self.assert_fatal(result, 13, "Local Network permission")
         self.assertEqual(len(self.calls("nc")), 3)
 
-    def test_a_key_that_cannot_be_installed_stops_with_exit_10(self) -> None:
-        result = self.run_script("prepare", FAKE_SSH_KEY_EXIT="255")
-        self.assert_fatal(result, 10, "No route to host")
+    def test_a_key_that_cannot_be_installed_stops_with_exit_14(self) -> None:
+        result = self.run_script("base", FAKE_SSH_KEY_EXIT="255")
+        self.assert_fatal(result, 14, "No route to host")
         self.assertIn("Local Network permission", result[1])
 
-    def test_a_key_refused_after_the_password_installed_it_stops_with_exit_11(self) -> None:
-        result = self.run_script("prepare", FAKE_SSH_LOGIN_EXIT="1")
-        self.assert_fatal(result, 11, "after the key was installed")
+    def test_a_key_refused_after_the_password_installed_it_stops_with_exit_15(self) -> None:
+        result = self.run_script("base", FAKE_SSH_LOGIN_EXIT="1")
+        self.assert_fatal(result, 15, "after the key was installed")
         self.assertNotIn("Local Network", result[1])
         self.assertEqual(self.askpass_count(), 1)
         self.assertEqual(len([call for call in self.calls("ssh") if call.endswith(" true")]), 2)
 
-    def test_no_dns_server_or_a_failed_setting_stops_with_exit_12(self) -> None:
+    def test_sudo_that_cannot_be_set_up_stops_with_exit_16(self) -> None:
+        self.assert_fatal(self.run_script("base", FAKE_SSH_SUDO_EXIT="1"), 16, "passwordless sudo")
+
+    def test_settings_that_fail_stop_with_exit_17(self) -> None:
+        result = self.run_script("base", FAKE_SSH_SETTINGS_EXIT="1")
+        self.assert_fatal(result, 17, "time zone setting failed")
+
+    def test_no_dns_server_or_a_failed_setting_stops_with_exit_18(self) -> None:
         self.write(self.scutil, "DNS configuration\n\nresolver #1\n  nameserver[0] : 127.0.0.1\n")
-        self.assert_fatal(self.run_script("prepare"), 12, "set VM_DNS")
+        self.assert_fatal(self.run_script("base"), 18, "set VM_DNS")
         self.setUp()
-        self.assert_fatal(self.run_script("prepare", FAKE_SSH_DNS_EXIT="1"), 12, "setdnsservers")
+        self.assert_fatal(self.run_script("base", FAKE_SSH_DNS_EXIT="1"), 18, "setdnsservers")
 
-    def test_assessments_that_cannot_be_enabled_stop_with_exit_13(self) -> None:
-        result = self.run_script("prepare", FAKE_SSH_ENABLE_EXIT="1")
-        self.assert_fatal(result, 13, "spctl --global-enable")
+    def test_gatekeeper_off_stops_with_exit_19(self) -> None:
+        result = self.run_script("base", FAKE_SPCTL_STATUS="assessments disabled")
+        self.assert_fatal(result, 19, "says 'assessments disabled'")
+        self.assertEqual(self.calls("curl"), [])
 
-    def test_dns_that_does_not_resolve_stops_with_exit_14(self) -> None:
-        result = self.run_script("prepare", FAKE_SSH_DNS_CHECK_EXIT="6")
-        self.assert_fatal(result, 14, "DNS or network")
+    def test_dns_that_does_not_resolve_stops_with_exit_20(self) -> None:
+        result = self.run_script("base", FAKE_SSH_DNS_CHECK_EXIT="6")
+        self.assert_fatal(result, 20, "DNS or network")
 
-    def test_anything_but_return_stops_with_exit_15(self) -> None:
-        for answer in ("no\n", " \n", ""):
-            with self.subTest(answer=answer):
-                self.setUp()
-                result = self.run_script("prepare", stdin=answer)
-                self.assert_fatal(result, 15, "still running")
-                self.assertEqual(self.calls("curl"), [])
-
-    def test_a_missing_or_wrong_pointer_stops_with_exit_16(self) -> None:
-        self.assert_fatal(self.run_script("prepare", stdin="\n", FAKE_CURL_FAIL="1"), 16, "fetched")
+    def test_a_missing_or_wrong_pointer_stops_with_exit_21(self) -> None:
+        self.assert_fatal(self.run_script("base", FAKE_CURL_FAIL="1"), 21, "fetched")
         self.setUp()
-        result = self.run_script("prepare", stdin="\n", FAKE_LATEST='{"zip": "/../x.zip"}')
-        self.assert_fatal(result, 16, "names no zip")
+        result = self.run_script("base", FAKE_LATEST='{"zip": "/../x.zip"}')
+        self.assert_fatal(result, 21, "names no zip")
 
-    def test_a_failed_download_stops_with_exit_17(self) -> None:
-        result = self.run_script("prepare", stdin="\n", FAKE_SSH_DOWNLOAD_EXIT="22")
-        self.assert_fatal(result, 17, "could not download")
+    def test_a_failed_download_stops_with_exit_22(self) -> None:
+        result = self.run_script("base", FAKE_SSH_DOWNLOAD_EXIT="22")
+        self.assert_fatal(result, 22, "could not download")
 
-    def test_a_rejected_build_stops_with_exit_18(self) -> None:
-        result = self.run_script("prepare", stdin="\n", FAKE_VERDICT=REJECTED)
-        self.assert_fatal(result, 18, "did not accept")
+    def test_a_rejected_build_stops_with_exit_23(self) -> None:
+        result = self.run_script("base", FAKE_VERDICT=REJECTED)
+        self.assert_fatal(result, 23, "did not accept")
         self.assertIn("rejected", result[1])
 
-    def test_a_vm_that_does_not_stop_stops_with_exit_19(self) -> None:
-        result = self.run_script("prepare", stdin="\n", FAKE_SSH_NO_SHUTDOWN="1")
-        self.assert_fatal(result, 19, "was not stopped")
+    def test_a_vm_that_does_not_stop_stops_with_exit_24(self) -> None:
+        result = self.run_script("base", FAKE_SSH_NO_SHUTDOWN="1")
+        self.assert_fatal(result, 24, "was not stopped")
 
 
 class NewInstallTimeline(VMFixture):
     def setUp(self) -> None:
         super().setUp()
-        self.add_vm("golden-gate-prepped", "stopped")
+        self.add_vm(NEWEST_BASE, "stopped")
 
-    def test_new_clones_starts_and_prints_the_ssh_command(self) -> None:
+    def test_new_clones_the_newest_base_starts_and_prints_the_ssh_command(self) -> None:
+        for older in ("macos-27.3-26C62", "macos-26.7-25H20", "golden-gate-prepped"):
+            self.add_vm(older, "stopped")
         status, output = self.run_script("new", "test-1")
         self.assertEqual(status, 0, output)
+        self.assertIn("tart clone {} test-1".format(NEWEST_BASE), self.calls("tart"))
         self.assertEqual(self.vm_state("test-1"), "running")
         known_hosts = os.path.join(self.state, "test-1.known_hosts")
         printed = [line for line in output.splitlines() if line.startswith("ssh ")]
@@ -482,23 +627,33 @@ class NewInstallTimeline(VMFixture):
         self.assertEqual(self.authorized_lines(), [self.public_key_line()])
         self.assert_every_ssh_call_skips_the_agent()
 
+    def test_vm_base_overrides_the_newest_base(self) -> None:
+        self.add_vm("macos-27.10-26Z1", "stopped")
+        self.add_vm("my-base", "stopped")
+        status, output = self.run_script("new", "test-1", VM_BASE="my-base")
+        self.assertEqual(status, 0, output)
+        self.assertIn("tart clone my-base test-1", self.calls("tart"))
+        status, output = self.run_script("new", "test-2")
+        self.assertEqual(status, 0, output)
+        self.assertIn("tart clone macos-27.10-26Z1 test-2", self.calls("tart"))
+
     def test_a_virtualization_error_on_the_first_start_is_started_once_more(self) -> None:
         status, output = self.run_script("new", "test-1", FAKE_TART_RUN_VZ_FAILS="1")
         self.assertEqual(status, 0, output)
         self.assertIn("ended with a Virtualization framework error", output)
         runs = [call for call in self.calls("tart") if call.startswith("tart run ")]
-        self.assertEqual(runs, ["tart run test-1", "tart run test-1"])
+        self.assertEqual(runs, ["tart run --no-audio test-1"] * 2)
         self.assertEqual(self.vm_state("test-1"), "running")
         self.assertEqual([call for call in self.calls("tart") if " delete " in call], [])
 
-    def test_a_second_failed_start_deletes_the_clone_and_stops_with_exit_7(self) -> None:
+    def test_a_second_failed_start_deletes_the_clone_and_stops_with_exit_10(self) -> None:
         result = self.run_script("new", "test-1", FAKE_TART_RUN_VZ_FAILS="2")
-        self.assert_fatal(result, 7, "Internal Virtualization error.")
+        self.assert_fatal(result, 10, "Internal Virtualization error.")
         runs = [call for call in self.calls("tart") if call.startswith("tart run ")]
         self.assertEqual(len(runs), 2, result[1])
         self.assertIn("tart delete test-1", self.calls("tart"))
         self.assertFalse(os.path.exists(os.path.join(self.vms, "test-1")))
-        self.assertEqual(self.vm_state("golden-gate-prepped"), "stopped", "the base is kept")
+        self.assertEqual(self.vm_state(NEWEST_BASE), "stopped", "the base is kept")
         status, output = self.run_script("new", "test-1")
         self.assertEqual(status, 0, "the name is free again: " + output)
 
@@ -525,11 +680,19 @@ class NewInstallTimeline(VMFixture):
         self.assertEqual(self.authorized_lines(), [first_key, self.public_key_line()])
         self.assertEqual(self.askpass_count(), 2)
 
-    def test_new_refuses_a_missing_prepped_base_or_a_taken_name(self) -> None:
+    def test_new_refuses_no_base_a_missing_vm_base_a_taken_name_or_a_failed_clone(self) -> None:
         self.add_vm("test-1", "stopped")
-        self.assert_fatal(self.run_script("new", "test-1"), 5, "already exists")
-        os.remove(os.path.join(self.vms, "golden-gate-prepped"))
-        self.assert_fatal(self.run_script("new", "test-2"), 4, "golden-gate-prepped")
+        self.assert_fatal(self.run_script("new", "test-1"), 8, "already exists")
+        self.assert_fatal(
+            self.run_script("new", "test-2", VM_BASE="missing"), 7, "no VM named missing"
+        )
+        self.assert_fatal(
+            self.run_script("new", "test-2", FAKE_TART_CLONE_FAIL="1"), 9, "tart clone"
+        )
+        os.remove(os.path.join(self.vms, NEWEST_BASE))
+        self.assert_fatal(
+            self.run_script("new", "test-2"), 7, "tools/clean_mac_vm.sh base makes one"
+        )
 
     def test_install_defaults_to_the_build_latest_json_names(self) -> None:
         self.add_vm("test-1", "running")
@@ -551,10 +714,10 @@ class NewInstallTimeline(VMFixture):
 
     def test_install_needs_a_running_vm_and_an_open_that_works(self) -> None:
         self.add_vm("test-1", "stopped")
-        self.assert_fatal(self.run_script("install", "test-1"), 20, "is not running")
+        self.assert_fatal(self.run_script("install", "test-1"), 25, "is not running")
         self.add_vm("test-1", "running")
         result = self.run_script("install", "test-1", FAKE_SSH_OPEN_EXIT="1")
-        self.assert_fatal(result, 21, "open /Applications/Downtimer.app failed")
+        self.assert_fatal(result, 26, "open /Applications/Downtimer.app failed")
 
     def test_timeline_prints_the_updater_lines_and_the_restart_time(self) -> None:
         self.add_vm("test-1", "running")
@@ -573,10 +736,10 @@ class NewInstallTimeline(VMFixture):
         self.assertEqual(status, 0, output)
         self.assertIn("restart: no restart to an update in these lines", output)
 
-    def test_a_log_that_cannot_be_read_stops_with_exit_22(self) -> None:
+    def test_a_log_that_cannot_be_read_stops_with_exit_27(self) -> None:
         self.add_vm("test-1", "running")
         result = self.run_script("timeline", "test-1", FAKE_SSH_LOG_EXIT="1")
-        self.assert_fatal(result, 22, "sudo log show failed")
+        self.assert_fatal(result, 27, "sudo log show failed")
 
 
 class TheExitCodesClimb(unittest.TestCase):
