@@ -4,7 +4,7 @@ description: Downtimer is a macOS menu bar app that says whether your Mac is cur
 ---
 
 <!--
-This file renders to site/index.html, the page at https://downtimer.jp.net, with tools/site_pages.py. Never edit site/index.html by hand. The conventions, which the README's "The splash page" section describes:
+This file renders to site/index.html, the page at https://downtimer.jp.net, with tools/site_pages.py. Never edit site/index.html by hand. The conventions, which "The splash page" in docs/build-and-delivery.md describes:
 - the front matter's title is the browser tab's title, and its description is the page's meta description
 - the "# " heading is the page's name, and the paragraph under it is the tagline beside the icon
 - the "> " block is the AI disclosure, and its first bold text is the disclosure's heading

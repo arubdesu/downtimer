@@ -13,8 +13,8 @@ item is skipped and said so, and anything else is listed with its command, for p
 `--dry-run` stops after the plan. Pulls run one at a time, hosts interleaved, with `--pause`
 seconds between two pulls to one host, and the run stops at the first rate-limit answer.
 Every result is logged and recorded in `batch-pull.json` under the support directory; the rows
-clear on the window's next re-check. The README's *Error handling and exit code map* lists the
-exit codes.
+clear on the window's next re-check. docs/exit-codes.md's *Error handling and exit code map* lists
+the exit codes.
 """
 
 import argparse

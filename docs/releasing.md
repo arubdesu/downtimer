@@ -1,6 +1,6 @@
 # Releasing and the splash page
 
-The steps the operator follows by hand to publish a nightly build and to change the splash page at `https://downtimer.jp.net`. Nothing in this repository runs them. The control flow and exit codes of each script are in the README, under [Publishing an update (experimental)](../README.md#publishing-an-update-experimental), and [auto-update.md](auto-update.md) draws every part as a chart.
+The steps the operator follows by hand to publish a nightly build and to change the splash page at `https://downtimer.jp.net`. Nothing in this repository runs them. The control flow and exit codes of each script are in [build-and-delivery.md](build-and-delivery.md), under [Publishing an update (experimental)](build-and-delivery.md#publishing-an-update-experimental), and [auto-update.md](auto-update.md) draws every part as a chart.
 
 Run every command from the root of the downtimer checkout. That folder has no wrangler config in it or above it, so wrangler cannot edit another project's config. Wrangler is a development dependency of the Worker, pinned to one version in [workers/latest-redirect/package.json](../workers/latest-redirect/package.json) and to its checksums in `package-lock.json`. Run `npm ci` in `workers/latest-redirect` in the checkout you release from, and again after a change to the lockfile. No other checkout or worktree needs its own copy: the tests never run wrangler, and `WRANGLER` set to this copy's full path lets any of them use it. It installs that version into `workers/latest-redirect/node_modules`, which git ignores. The Worker's `.npmrc` sets `omit-lockfile-registry-resolved=true`, so the lockfile records each package's checksum but not the registry it came from, and `npm ci` downloads through whatever registry your own npm config names:
 
@@ -162,7 +162,7 @@ A stop before the first upload's Return, any exit below 36, a declined first upl
 
 ## Change the splash page
 
-The page's copy is `docs/landing.md`, and its look is `site/style.css`. `site/index.html` is made from `docs/landing.md`, and `site/getting-started.html` from `docs/getting-started.md`, so never edit either by hand. The README's [*The splash page*](../README.md#publishing-an-update-experimental) lists the marks `docs/landing.md` uses for the disclosure, the sections' ids, the download button, the facts list and the footer. A release never changes the page, so deploy only when `site/` changes.
+The page's copy is `docs/landing.md`, and its look is `site/style.css`. `site/index.html` is made from `docs/landing.md`, and `site/getting-started.html` from `docs/getting-started.md`, so never edit either by hand. *The splash page* in [build-and-delivery.md](build-and-delivery.md#publishing-an-update-experimental) lists the marks `docs/landing.md` uses for the disclosure, the sections' ids, the download button, the facts list and the footer. A release never changes the page, so deploy only when `site/` changes.
 
 1. Edit `docs/landing.md`, `docs/getting-started.md` or `site/style.css`. If you changed either document, render the pages again:
 
@@ -243,7 +243,7 @@ Never delete the newest production deploy, because `downtimer.jp.net` serves it.
 
 ## Deploy the latest redirect
 
-`workers/latest-redirect` answers `/releases/latest/Downtimer.dmg` and `/releases/latest/Downtimer.zip` with a 302 to the newest release, read from `releases/latest.json`. Its `wrangler.jsonc` has no route and no custom domain yet, because how it is served is your choice between two ways, and nothing links a latest URL until one is checked. The README's [*The latest redirect*](../README.md#publishing-an-update-experimental) has what it answers.
+`workers/latest-redirect` answers `/releases/latest/Downtimer.dmg` and `/releases/latest/Downtimer.zip` with a 302 to the newest release, read from `releases/latest.json`. Its `wrangler.jsonc` has no route and no custom domain yet, because how it is served is your choice between two ways, and nothing links a latest URL until one is checked. *The latest redirect* in [build-and-delivery.md](build-and-delivery.md#publishing-an-update-experimental) has what it answers.
 
 Cloudflare's documentation does not say whether a Worker route on a hostname runs in front of an R2 custom domain on that same hostname. It does say that a Worker's own Custom Domain makes the Worker the origin. So:
 
@@ -344,7 +344,7 @@ When the build is the newest, add `--pointer`, which also writes `latest.json` f
 /usr/local/bin/managed_python3 tools/release_feed.py --remove <build> --feed "$PULL/index.xml" --pointer "$PULL/latest.json" --pointer-dmg
 ```
 
-It writes nothing and stops with exit 8 when the feed has no item for the build, 9 when that item is the only one, and 10 when `--pointer` is given and the newest build left has no zip under `/releases/`, such as the flat 0.1.0 item. The README's exit-code map for `tools/release_feed.py` has every code.
+It writes nothing and stops with exit 8 when the feed has no item for the build, 9 when that item is the only one, and 10 when `--pointer` is given and the newest build left has no zip under `/releases/`, such as the flat 0.1.0 item. The exit-code map for `tools/release_feed.py` in [exit-codes.md](exit-codes.md) has every code.
 
 4. Upload the feed, with the content type and cache that `tools/release.sh` gives it:
 

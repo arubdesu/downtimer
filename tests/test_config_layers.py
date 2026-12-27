@@ -413,14 +413,14 @@ class ExampleConfigAgrees(unittest.TestCase):
 
 
 class DocumentedSurface(unittest.TestCase):
-    """The README's preference table is the only place a user learns these key names exist."""
+    """docs/configuration.md's table is the only place a user learns these key names exist."""
 
-    def test_every_preference_key_appears_in_the_readme(self):
+    def test_every_preference_key_appears_in_the_configuration_page(self):
         import os
         import re
 
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        readme = os.path.join(repo_root, "README.md")
+        readme = os.path.join(repo_root, "docs", "configuration.md")
         with open(readme) as handle:
             body = handle.read()
         documented = set(re.findall(r"\| `(\w+)`\s+\|", body))

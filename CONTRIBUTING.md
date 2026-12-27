@@ -13,7 +13,7 @@ The two rules that follow from that, *a light may only fail for something with a
 - **The daemon** (`daemon/`, Python) runs the checks. Three LaunchAgents start it on a schedule, one per light, and it writes its answers as JSON artifacts to the support directory: `status.json` for the lights and `resolutions.json` for the rows in the window, among others.
 - **The app** (`app/`, Swift) reads those artifacts and draws the menubar squares, the menu, the Resolutions window and Settings. It never runs a command for the person, and it never infers a pass the daemon did not write.
 
-The daemon owns the structure of the data and the app owns how it reads, as *The contracts between the two halves* in AGENTS.md says. The [README](README.md) is the control-flow reference and indexes every other document.
+The daemon owns the structure of the data and the app owns how it reads, as *The contracts between the two halves* in AGENTS.md says. The [README](README.md) indexes every document, and the control-flow reference is in the `docs/` pages it lists.
 
 ## Setting up
 
@@ -32,7 +32,7 @@ python3 -m venv .venv
 ./run-tests.sh
 ```
 
-It is the contract, not a convenience wrapper. It checks the pinned tool versions, then runs ruff, ty, mypy, the Python suite under managed_python3, the documentation audit, `swift test` and the latest redirect's `node --test`, all at once, and prints each gate's log in a fixed order. A missing tool fails its gate rather than skipping it. The README's *Development* section runs the same gates one at a time, for when one fails and you want it alone.
+It is the contract, not a convenience wrapper. It checks the pinned tool versions, then runs ruff, ty, mypy, the Python suite under managed_python3, the documentation audit, `swift test` and the latest redirect's `node --test`, all at once, and prints each gate's log in a fixed order. A missing tool fails its gate rather than skipping it. [docs/development.md](docs/development.md) runs the same gates one at a time, for when one fails and you want it alone.
 
 After changing daemon code, regenerate the instrumentation map, which the documentation audit compares against the code:
 

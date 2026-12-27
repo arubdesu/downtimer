@@ -2,11 +2,11 @@
 
 Installing the package is one step of three. This is the other two: loading the agents, and dealing with the consent prompts so they stop appearing.
 
-Read [Every executable on `$PATH`](coverage-gaps.md) for what the checks actually do, and the README's *TCC and the responsible process* for why the prompts exist at all. This document is the procedure.
+Read [Every executable on `$PATH`](coverage-gaps.md) for what the checks actually do, and *TCC and the responsible process* in [app.md](app.md#tcc-and-the-responsible-process) for why the prompts exist at all. This document is the procedure.
 
 ## 1. Install
 
-**This document starts with a package that is already built and signed.** `build.sh` with no `SIGNING_IDENTITY` produces an ad-hoc bundle, and an ad-hoc bundle cannot be notarized, cannot be covered by a PPPC profile, and earns a fresh row in Privacy & Security on every rebuild — so for anything beyond a dev loop, the README's *Signing a release* runs first and this picks up after it.
+**This document starts with a package that is already built and signed.** `build.sh` with no `SIGNING_IDENTITY` produces an ad-hoc bundle, and an ad-hoc bundle cannot be notarized, cannot be covered by a PPPC profile, and earns a fresh row in Privacy & Security on every rebuild — so for anything beyond a dev loop, *Signing a release* in [build-and-delivery.md](build-and-delivery.md#signing-a-release) runs first and this picks up after it.
 
 ```sh
 munkipkg packaging          # or: swiftpkg packaging

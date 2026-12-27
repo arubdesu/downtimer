@@ -3021,13 +3021,13 @@ class TheExitCodesClimb(unittest.TestCase):
         ]
         declared = [name for name, code in ladder if name != "EXIT_USAGE"]
         self.assertEqual([name for name in first_used if name != "EXIT_USAGE"], declared)
-        with open(os.path.join(REPO_ROOT, "README.md")) as handle:
+        with open(os.path.join(REPO_ROOT, "docs", "build-and-delivery.md")) as handle:
             readme = handle.read()
         table = re.search(
             r"`tools/release\.sh` exits:\n\n\| Code \| Meaning \|\n\| --- \| --- \|\n((?:\|.*\n)+)",
             readme,
         )
-        self.assertIsNotNone(table, "the README's release.sh exit table moved")
+        self.assertIsNotNone(table, "docs/build-and-delivery.md's release.sh exit table moved")
         assert table is not None
         documented = [int(row) for row in re.findall(r"^\| (\d+) \|", table.group(1), re.M)]
         self.assertEqual(documented, codes)

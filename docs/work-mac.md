@@ -1,6 +1,6 @@
 # Downtimer on computers you don't own
 
-What downtimer does on a Mac an employer or school manages, what an operator on one should set, and what downtimer deliberately does not suggest there. It owns that practical summary; the reasoning stays in [decisions.md](decisions.md), cited here by title, and the control flow stays in the [README](../README.md).
+What downtimer does on a Mac an employer or school manages, what an operator on one should set, and what downtimer deliberately does not suggest there. It owns that practical summary; the reasoning stays in [decisions.md](decisions.md), cited here by title, and the control flow stays in the reference pages the [README](../README.md) lists, such as [daemon.md](daemon.md).
 
 A managed Mac has software somebody else is responsible for: an MDM, munki, an internal bootstrap package, apps the organization's signing team builds, a mirror that packages must come through, endpoint security, and a network that inspects TLS. Rule 1 in [AGENTS.md](../AGENTS.md) says a light may only fail for something with a known resolution that the operator can act on. On a managed Mac, much of what is installed has a resolution the operator is not allowed to run, so downtimer's job there is to recognize that software and leave it alone.
 
@@ -87,7 +87,7 @@ These are the settings that describe the organization rather than the operator, 
 | `AutopkgMountDiskImagesForVersions` | on only after the first scheduled light 3 run has been watched on one Mac, and its endpoint security allows the mount |
 | `AutopkgScannerReportPath` | where the organization's own AutoPkg scanner processor, run with the organization's VirusTotal or ReversingLabs key, writes its verdicts by sha256; downtimer reads the report offline and never holds the key, and a release the report does not name reads as unknown (decision *A release's cooldown counts from when downtimer first saw it*) |
 
-The operator keeps the settings that describe their own work: `GitRoots`, `GitIgnoreRepos`, `GitOwnRemotes`, `AutopkgCliTools` and the thresholds. The full list of keys is in the README's settings table.
+The operator keeps the settings that describe their own work: `GitRoots`, `GitIgnoreRepos`, `GitOwnRemotes`, `AutopkgCliTools` and the thresholds. The full list of keys is in the settings table in [configuration.md](configuration.md).
 
 ## What an operator on a managed Mac does
 

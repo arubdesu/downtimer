@@ -12,7 +12,7 @@
 # not the Apple Account password, which does not work here - account.apple.com, Sign-In and
 # Security, App-Specific Passwords. notarytool also accepts an App Store Connect API key, which
 # is the better choice for anything automated because it is scoped and revocable on its own.
-# README.md, "Notarizing and stapling", carries both procedures and the Apple links.
+# docs/build-and-delivery.md, "Notarizing and stapling", carries both procedures and the Apple links.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

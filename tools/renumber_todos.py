@@ -4,8 +4,8 @@ every `T<n>` citation of them.
 
 That file removes a finished todo and renumbers the survivors (its preamble says so), and it is
 ordered by kind and effort, so a todo inserted where it belongs takes a number out of sequence.
-The README, roadmap, decisions, tasks document, daemon, tests and Swift app cite todos by ID, so
-renumbering by hand is how a citation comes to point at the wrong entry. Citation rewriting
+The README, the other `docs/` pages, daemon, tests and Swift app cite todos by ID, so renumbering
+by hand is how a citation comes to point at the wrong entry. Citation rewriting
 shares `renumber_decisions`'s two-phase sentinel and its rule that an unknown number is left
 alone; only the patterns differ.
 

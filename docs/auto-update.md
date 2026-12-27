@@ -1,6 +1,6 @@
 # Auto-update, drawn from the code
 
-Every part of Downtimer's experimental updater and of the release that feeds it, one chart per part, each followed by a short walk-through. The names in the charts are the names in the code: functions and types in `app/Sources/Downtimer/Update*.swift`, steps in [`tools/release.sh`](../tools/release.sh), [`tools/release_feed.py`](../tools/release_feed.py) and [`build.sh`](../build.sh). The README's [*The experimental self-updater*](../README.md#the-experimental-self-updater) and [*Publishing an update (experimental)*](../README.md#publishing-an-update-experimental) have the full control flow in prose, and [T12](design-blockage-and-todos.md#t12--ship-updates-through-sparkle) has what is left.
+Every part of Downtimer's experimental updater and of the release that feeds it, one chart per part, each followed by a short walk-through. The names in the charts are the names in the code: functions and types in `app/Sources/Downtimer/Update*.swift`, steps in [`tools/release.sh`](../tools/release.sh), [`tools/release_feed.py`](../tools/release_feed.py) and [`build.sh`](../build.sh). *The experimental self-updater* in [app.md](app.md#the-experimental-self-updater) and [*Publishing an update (experimental)*](build-and-delivery.md#publishing-an-update-experimental) have the full control flow in prose, and [T12](design-blockage-and-todos.md#t12--ship-updates-through-sparkle) has what is left.
 
 ## Components and hosts
 

@@ -2,8 +2,8 @@
 """Renumber `docs/decisions.md` into reading order and rewrite every citation of it.
 
 Decision numbers are positions, not names (see that file's preamble), so reordering entries
-invalidates every `decision N` written elsewhere — the README, control-flow.md, EFFICIENCY.md,
-the daemon and the Swift app all cite them. Doing that by hand is how a citation quietly comes
+invalidates every `decision N` written elsewhere — the README, the other `docs/` pages, the
+daemon and the Swift app all cite them. Doing that by hand is how a citation quietly comes
 to point at the wrong entry, which is worse than no citation at all.
 
 Reorder the `## N. Title` blocks however you like, then:

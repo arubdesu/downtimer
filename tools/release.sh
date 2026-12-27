@@ -6,7 +6,7 @@
 # bucket; then tag the commit that was built v<version>-<build> on GitHub, through gh's API, and
 # create its GitHub release with the archives attached. Run by hand and by nothing else: no
 # check, agent or test runs the upload half. Every upload, the tag and the release are printed
-# in full and wait for Return. README.md, "Publishing an update", has the control flow and the exit codes.
+# in full and wait for Return. docs/build-and-delivery.md, "Publishing an update", has the control flow and the exit codes.
 #
 #   BUILD_VERSION=20270102.0900 SIGNING_IDENTITY="Developer ID Application: …" \
 #       NOTARY_PROFILE=downtimer UPDATE_KEY_FILE=~/keys/downtimer-ed25519 tools/release.sh
@@ -69,7 +69,7 @@ USAGE
 
 # Fatal exits, ascending in the order the run can first reach them. 64 (sysexits' EX_USAGE) is
 # outside the ladder because nothing has been attempted. tests/test_release_script.py holds these
-# contiguous and the README's table equal to them.
+# contiguous and docs/build-and-delivery.md's table equal to them.
 EXIT_OUTSIDE_REPO=1
 EXIT_WRANGLER_CONFIG=2
 EXIT_DIRTY_TREE=3
@@ -910,7 +910,7 @@ echo "$(stamp) building$([ -n "${BUILD_IDENTITY}" ] && echo " as ${BUILD_IDENTIT
 BUILD_STATUS=0
 SIGNING_IDENTITY="${BUILD_IDENTITY}" UPDATE_PUBLIC_KEY="${UPDATE_PUBLIC_KEY}" BUILD_VERSION="${BUILD}" \
     UPDATE_FEED_URL="${FEED_URL}" INSTALL_DIR="" "${REPO_ROOT}/build.sh" || BUILD_STATUS=$?
-[ "${BUILD_STATUS}" = 0 ] || fatal "${EXIT_BUILD}" "build.sh exited ${BUILD_STATUS}; its README table says why"
+[ "${BUILD_STATUS}" = 0 ] || fatal "${EXIT_BUILD}" "build.sh exited ${BUILD_STATUS}; docs/build-and-delivery.md's table says why"
 # The release's own copy, in build/release: another build.sh in this checkout replaces
 # build/Downtimer.app, and one that ran while this run notarized would have this run archive its
 # bundle. Every check, notarization, staple and archive below is of the copy.
