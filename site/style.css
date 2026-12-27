@@ -73,6 +73,12 @@ table { border-collapse: collapse; }
 th, td { border: 1px solid var(--rule); padding: 0.3rem 0.6rem; text-align: left; vertical-align: top; }
 footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.9rem; }
 .document header nav { font-weight: 600; }
+/* The guide's screenshots: never wider than the text, and no taller than a dialog macOS draws, with
+   the width and height attributes keeping the space each takes while it loads. */
+.document main img {
+  display: block; width: auto; height: auto; max-width: min(100%, 26rem); max-height: 24rem;
+  margin: 0.5rem 0; border: 1px solid var(--rule); border-radius: 0.6rem;
+}
 /* The guide's tables hold long paths and URLs: let them break anywhere, so a 390 px screen does not
    scroll sideways. A <pre> block still scrolls on its own. */
 .document p, .document li, .document td, .document th, .document code { overflow-wrap: anywhere; }

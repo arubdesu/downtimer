@@ -10,6 +10,7 @@ Every release of Downtimer that is published to its update feed is listed here, 
 - A repository with no commits yet, as right after `git init`, no longer reads as *detached HEAD*. An empty one passes the Git square as *no commits yet, empty*. One with files reads *no commits yet, N paths never committed*, advisory while you worked on them that week and a failure after that, since those files exist on this Mac alone.
 - The Resolutions window opens 1140 points wide with a narrower *Where* column, so *Command to copy* is no longer cut off at the right edge.
 - The disk image is LZMA-compressed (`ULMO`) in place of LZFSE (`ULFO`), so the first download is about 9 MB in place of 13 MB. It opens on macOS 10.15 and later, under Downtimer's floor of macOS 13.
+- The guide's *The prompts you will see* shows a screenshot of each macOS prompt, adds the Command Line Tools install dialog, and names macOS 27's *App Background Activity* notification and the three agents that load while the Git square is off.
 
 ## [0.1.0+20261227.1320] - 2026-12-27
 

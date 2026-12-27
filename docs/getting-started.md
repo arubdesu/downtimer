@@ -140,11 +140,28 @@ It prints `valid on disk` and `satisfies its Designated Requirement`.
 In the order they usually appear:
 
 1. **Opening a downloaded app.** macOS says Downtimer was downloaded from the internet and asks whether to open it. The disk image and the app are both notarized by Apple, so choose *Open*.
-2. **Background items added.** Downtimer registers four background agents, one for the menu bar and three that run the checks on a schedule, and macOS shows a *Background Items Added* notification. They are listed in *System Settings > General > Login Items & Extensions* under *Allow in the Background*. Leave them on, or the checks stop.
-3. **Documents**, when you turn on the Git square, when the app search after setup looks in Documents, or when an AutoPkg recipe or override folder that Downtimer reads is in Documents, such as one `AutopkgOverrideDirs` names. It reads repository metadata and application versions, and git compares each working tree with its last commit. For each repository whose toolchain you choose to have checked, it reads `.pre-commit-config.yaml` and the programs its hooks run, and the pin audits read `.pre-commit-config.yaml` and `.terraform.lock.hcl` in the folders they search. To tell whether a remote has a copy of a commit only the reflog holds, it reads the changes of those commits and of the newer commits on the remote. Downtimer keeps the results, not the contents of your files. The prompt says the same from the next build on. Without access the Git square fails and says why.
 
-   The 0.1.0 build's prompt says less: "Downtimer checks whether the git repositories in your Documents folder are on their default branch, clean, and up to date with their remote, and it lists any applications kept there. It reads repository metadata and application versions. It does not read the contents of your files." The reads listed above are what that build does too.
-4. **Desktop, Downloads and network volumes**, after all five tools are installed. One query asks for every app macOS knows about, so an app left in Downloads is not missed. Denying these costs that sweep and nothing else: every square still reaches a verdict.
+   ![“Downtimer” is an app downloaded from the Internet. Are you sure you want to open it?](../site/screenshots/gatekeeper-open.jpg)
+
+2. **App Background Activity.** Downtimer registers three background agents, one for the menu bar and two that run the Apple and third-party checks on a schedule, and macOS 27 shows an *App Background Activity* notification, which earlier versions call *Background Items Added*. Turning on the Git square adds a fourth. They are listed in *System Settings > General > Login Items & Extensions* under *Allow in the Background*. Leave them on, or the checks stop.
+
+   ![App Background Activity](../site/screenshots/background-activity.jpg)
+
+3. **Install the command line developer tools.** Step 1, `xcode-select --install`, or anything else that asks for git before the Command Line Tools are installed, opens Apple's install dialog. It names the command that asked. Choose *Install*, then *Agree* to the license.
+
+   ![The “git” command requires the command line developer tools. Would you like to install the tools now?](../site/screenshots/clt-install.jpg)
+
+4. **Documents**, when you turn on the Git square, when the app search after setup looks in Documents, or when an AutoPkg recipe or override folder that Downtimer reads is in Documents, such as one `AutopkgOverrideDirs` names. It reads repository metadata and application versions, and git compares each working tree with its last commit. For each repository whose toolchain you choose to have checked, it reads `.pre-commit-config.yaml` and the programs its hooks run, and the pin audits read `.pre-commit-config.yaml` and `.terraform.lock.hcl` in the folders they search. To tell whether a remote has a copy of a commit only the reflog holds, it reads the changes of those commits and of the newer commits on the remote. Downtimer keeps the results, not the contents of your files. Without access the Git square fails and says why.
+
+   ![“Downtimer” would like to access files in your Documents folder.](../site/screenshots/documents.jpg)
+
+5. **Desktop, Downloads and network volumes**, after all five tools are installed. One query asks for every app macOS knows about, so an app left in Downloads is not missed. Denying these costs that sweep and nothing else: every square still reaches a verdict.
+
+   ![“Downtimer” would like to access files in your Desktop folder.](../site/screenshots/desktop.jpg)
+
+   ![“Downtimer” would like to access files in your Downloads folder.](../site/screenshots/downloads.jpg)
+
+   ![“Downtimer” would like to access files on a network volume.](../site/screenshots/network-volume.jpg)
 
 Each prompt shows the reason the app gives, so you can read what it reads before you answer. [deployment.md](deployment.md#3-make-the-dialogs-go-away)'s *Make the dialogs go away* has the detail.
 

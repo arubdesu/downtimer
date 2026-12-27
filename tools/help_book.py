@@ -61,6 +61,9 @@ KEY_LINE = re.compile(r"^\s*- \*\*Walkthrough key:\*\* `([^`]*)`\s*$")
 VALID_KEY = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 HEADING = re.compile(r"^(#{1,6}) (.+?)\s*$")
 LIST_ITEM = re.compile(r"^( *)([-*]|\d+\.) +(.*)$")
+# `![alt](source)`, and the <img> tag image_html renders it as.
+IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
+IMAGE_TAG = re.compile(r'<img src="[^"]*" alt="[^"]*" loading="lazy">')
 TABLE_RULE = re.compile(r"^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$")
 STYLE = """body { font-family: -apple-system, 'Helvetica Neue', sans-serif; font-size: 13px;
   line-height: 1.45; margin: 16px 24px; color: #1d1d1f; }
@@ -233,13 +236,14 @@ def book_pages(walkthroughs: List[Tuple[str, str]], sources: Dict[str, str]) -> 
         level = heading_level(section.split("\n", 1)[0])
         # The anchor openHelpAnchor resolves: `name` for hiutil's anchor index, `id` for the page.
         body = '<a name="{0}" id="{0}"></a>\n{1}'.format(
-            key, render_markdown(section, nested_links, level - 1)
+            key, drop_images(render_markdown(section, nested_links, level - 1))
         )
         pages[relative] = page_html(title, body, "../")
         contents.append('<li><a href="{}">{}</a></li>'.format(relative, html.escape(title)))
     for document, page in DOCUMENT_PAGES:
         markdown = sources[document]
-        body = render_markdown(markdown, root_links, 0)
+        # The book copies no image file, so an image in a source document is left out.
+        body = drop_images(render_markdown(markdown, root_links, 0))
         if page != ACCESS_PAGE:
             title = plain_text(markdown.split("\n", 1)[0].lstrip("#").strip())
             pages[page] = page_html(title, body, "")
@@ -408,7 +412,14 @@ def inline(text: str, links: Dict[str, str]) -> str:
         spans.append("<code>{}</code>".format(html.escape(found.group(2).strip())))
         return "\x00{}\x00".format(len(spans) - 1)
 
+    def image_aside(found: "re.Match[str]") -> str:
+        spans.append(image_html(found.group(1), found.group(2)))
+        return "\x00{}\x00".format(len(spans) - 1)
+
     text = re.sub(r"(`+)(.+?)\1", set_aside, text)
+    # Images are set aside before escaping too, so their alt text is escaped once, quotes included,
+    # and the link rule below cannot read `[alt](src)` as a link.
+    text = IMAGE.sub(image_aside, text)
     text = html.escape(text, quote=False)
     # A lambda resolving each link's target, which drops the link when the book has no page for it.
     text = re.sub(
@@ -420,6 +431,19 @@ def inline(text: str, links: Dict[str, str]) -> str:
     text = re.sub(r"(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])", r"<em>\1</em>", text)
     # A lambda putting each code span back by its number.
     return re.sub(r"\x00(\d+)\x00", lambda found: spans[int(found.group(1))], text)
+
+
+def image_html(alt: str, source: str) -> str:
+    """`![alt](source)` as an <img>, with no size: tools/site_pages.py adds the size from the file,
+    and the Help book, which copies no image, drops it."""
+    return '<img src="{}" alt="{}" loading="lazy">'.format(
+        html.escape(source, quote=True), html.escape(alt, quote=True)
+    )
+
+
+def drop_images(rendered: str) -> str:
+    """HTML without its <img> tags, and without a paragraph left empty by removing one."""
+    return re.sub(r"<p>(\s*)</p>\n?", "", IMAGE_TAG.sub("", rendered))
 
 
 def link_html(label: str, target: str, links: Dict[str, str]) -> str:

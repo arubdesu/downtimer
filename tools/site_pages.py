@@ -19,8 +19,9 @@ import datetime
 import html
 import os
 import re
+import struct
 import sys
-from typing import Dict, List, Sequence
+from typing import Dict, List, Sequence, Tuple
 
 import help_book
 
@@ -47,6 +48,12 @@ FOOTER_RULE = "\n---\n"
 # after a link gives the link that class.
 BLOCK_CLASS = re.compile(r"<p>\{\.([a-z0-9-]+)\}</p>\n<(ul|ol|p)>")
 LINK_CLASS = re.compile(r'<a href="([^"]*)">([^<]*)</a>\{\.([a-z0-9-]+)\}')
+# The <img> help_book.image_html renders, which sized_images gives the file's width and height.
+UNSIZED_IMAGE = re.compile(r'<img src="([^"]*)" alt="([^"]*)" loading="lazy">')
+DOCUMENT_TO_SITE = "../site/"
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# JPEG start-of-frame markers, which hold the size; C4, C8 and CC are other segments.
+JPEG_FRAMES = set(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
 ICON = '<img src="icon.png" width="160" height="160" alt="The Downtimer app icon">'
 # Exit codes, ascending in the order a run can first reach them.
 EXIT_SOURCE = 1
@@ -98,9 +105,49 @@ def render_pages(root: str) -> Dict[str, str]:
             pages[os.path.join(SITE_DIRECTORY, page)] = landing_html(markdown, {**links, "": ""})
             continue
         title = help_book.plain_text(markdown.split("\n", 1)[0].lstrip("#").strip())
-        body = help_book.render_markdown(markdown, links, 0)
+        body = sized_images(help_book.render_markdown(markdown, links, 0), root, document)
         pages[os.path.join(SITE_DIRECTORY, page)] = page_html(title, body, document)
     return pages
+
+
+def sized_images(body: str, root: str, document: str) -> str:
+    """Each image with its file's width and height, so the page does not move as it loads, and its
+    path from site/. An image whose file is not in site/, or is not a PNG or JPEG, is refused."""
+
+    def sized(found: "re.Match[str]") -> str:
+        # A document names the file from docs/, as GitHub shows it, and the page from site/.
+        source = html.unescape(found.group(1))
+        if source.startswith(DOCUMENT_TO_SITE):
+            source = source[len(DOCUMENT_TO_SITE) :]
+        path = os.path.join(root, SITE_DIRECTORY, source)
+        if re.match(r"^[a-z][a-z0-9+.-]*:|^/|\.\./", source, re.I) or not os.path.isfile(path):
+            raise SourceError("{} names {}, which is not a file in site/".format(document, source))
+        width, height = image_size(path)
+        return '<img src="{}" alt="{}" width="{}" height="{}" loading="lazy">'.format(
+            html.escape(source, quote=True), found.group(2), width, height
+        )
+
+    return UNSIZED_IMAGE.sub(sized, body)
+
+
+def image_size(path: str) -> Tuple[int, int]:
+    """A PNG's or JPEG's width and height in pixels, read from its header."""
+    with open(path, "rb") as handle:
+        data = handle.read()
+    if data.startswith(PNG_SIGNATURE):
+        width, height = struct.unpack(">II", data[16:24])
+        return width, height
+    if data.startswith(b"\xff\xd8"):
+        offset = 2
+        # Walk the segments: each is FF, a marker byte and a two-byte length that counts itself.
+        while offset + 4 <= len(data) and data[offset] == 0xFF:
+            marker = data[offset + 1]
+            (length,) = struct.unpack(">H", data[offset + 2 : offset + 4])
+            if marker in JPEG_FRAMES:
+                height, width = struct.unpack(">HH", data[offset + 5 : offset + 9])
+                return width, height
+            offset += 2 + length
+    raise SourceError("{} is not a PNG or JPEG whose size can be read".format(path))
 
 
 def landing_html(markdown: str, links: Dict[str, str]) -> str:

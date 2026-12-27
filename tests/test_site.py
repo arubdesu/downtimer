@@ -295,6 +295,71 @@ class TheRenderedPagesMatchTheirSources(unittest.TestCase):
             site_pages.render_pages(directory)
 
 
+# The smallest PNG header image_size reads, and a JPEG's start, an APP0 segment and a frame header.
+TINY_PNG = (
+    b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + (3).to_bytes(4, "big") + (2).to_bytes(4, "big")
+)
+TINY_JPEG = b"\xff\xd8" + b"\xff\xe0\x00\x04ab" + b"\xff\xc0\x00\x11\x08\x00\x05\x00\x07\x03"
+
+
+class TheImagesRender(unittest.TestCase):
+    def test_an_image_is_an_img_with_its_alt_and_source_escaped(self) -> None:
+        rendered = site_pages.help_book.inline('see ![a "b" <c> **d**](shots/x&y.png) here', {})
+        self.assertEqual(
+            rendered,
+            'see <img src="shots/x&amp;y.png" alt="a &quot;b&quot; &lt;c&gt; **d**" '
+            'loading="lazy"> here',
+        )
+
+    def test_a_link_beside_an_image_stays_a_link(self) -> None:
+        rendered = site_pages.help_book.inline("![a](x.png) [b](https://example.com)", {})
+        self.assertIn('<a href="https://example.com">b</a>', rendered)
+        self.assertNotIn("!", rendered)
+
+    def test_the_help_book_drops_an_image_and_its_paragraph(self) -> None:
+        body = site_pages.help_book.render_markdown("text\n\n![a](x.png)\n\nmore", {}, 0)
+        self.assertEqual(site_pages.help_book.drop_images(body), "<p>text</p>\n<p>more</p>")
+
+    def test_a_png_and_a_jpeg_get_their_size_and_a_path_from_site(self) -> None:
+        directory = tempfile.mkdtemp(prefix="site-image-test.")
+        self.addCleanup(shutil.rmtree, directory)
+        os.makedirs(os.path.join(directory, "site", "shots"))
+        for name, data in (("a.png", TINY_PNG), ("b.jpg", TINY_JPEG)):
+            with open(os.path.join(directory, "site", "shots", name), "wb") as handle:
+                handle.write(data)
+        body = site_pages.help_book.inline("![A](../site/shots/a.png) ![B](shots/b.jpg)", {})
+        self.assertEqual(
+            site_pages.sized_images(body, directory, "doc.md"),
+            '<img src="shots/a.png" alt="A" width="3" height="2" loading="lazy"> '
+            '<img src="shots/b.jpg" alt="B" width="7" height="5" loading="lazy">',
+        )
+        for source in ("shots/missing.png", "https://example.com/a.png", "/shots/a.png"):
+            with self.subTest(source=source):
+                body = site_pages.help_book.inline("![A]({})".format(source), {})
+                with self.assertRaisesRegex(site_pages.SourceError, "not a file in site/"):
+                    site_pages.sized_images(body, directory, "doc.md")
+
+    def test_every_image_on_a_page_is_a_local_file_of_the_size_it_names(self) -> None:
+        for name in site_pages_on_disk():
+            page = Page(os.path.join(SITE, name))
+            for tag, attributes in page.tags:
+                if tag != "img":
+                    continue
+                with self.subTest(page=name, src=attributes.get("src")):
+                    source = str(attributes.get("src") or "")
+                    self.assertFalse(EXTERNAL.match(source) or source.startswith("/"), source)
+                    path = os.path.join(SITE, source)
+                    self.assertTrue(os.path.isfile(path), path)
+                    self.assertTrue((attributes.get("alt") or "").strip(), attributes)
+                    if attributes.get("loading") != "lazy":
+                        continue  # the splash page's icon, which test_the_icon_is_a_png sizes
+                    width, height = site_pages.image_size(path)
+                    self.assertEqual(
+                        (attributes.get("width"), attributes.get("height")),
+                        (str(width), str(height)),
+                    )
+
+
 class TheColorsContrast(unittest.TestCase):
     """Every text color against what it is drawn on, in both schemes, at WCAG's 7:1 (AAA)."""
 
@@ -716,7 +781,7 @@ class ThePrivacySectionNamesEveryHost(unittest.TestCase):
 
 
 class TheDocumentsPromptMatchesTheGuide(unittest.TestCase):
-    """The Documents prompt's reason in build.sh and item 3 of the guide's *The prompts you will
+    """The Documents prompt's reason in build.sh and item 4 of the guide's *The prompts you will
     see* name the same reads, so neither can claim less than the Git square reads."""
 
     PHRASES = (
@@ -742,7 +807,7 @@ class TheDocumentsPromptMatchesTheGuide(unittest.TestCase):
 
     def item(self) -> str:
         with open(GETTING_STARTED) as handle:
-            items = [line for line in handle if line.startswith("3. **Documents**")]
+            items = [line for line in handle if line.startswith("4. **Documents**")]
         self.assertEqual(len(items), 1)
         return items[0].replace("`", "")
 
