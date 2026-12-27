@@ -4,6 +4,9 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [Unreleased]
 
+## [0.1.0+20261227.1320] - 2026-12-27
+
+- The nightly build `0.1.0 (20261227.1320)`.
 - The splash page lists the five tools in the order Setup installs them, says where Setup shows each missing one, and has a *Feedback* section: GitHub issues, or @allister on the MacAdmins Slack.
 - `tools/release_feed.py --remove <build>` takes a published build out of the update feed without re-signing the others, and with `--pointer` writes `releases/latest.json` for the newest build left, so a bad nightly can be pulled. [docs/releasing.md](docs/releasing.md#pull-a-build-from-the-feed-and-r2) has the steps, including what happens on a Mac that already downloaded or installed the pulled build.
 - A Git location that is not a folder on this Mac no longer fails the Git square. The square passes when every repository that exists is fine, its summary ends with *1 location not found: <path>*, its details name the location, and Settings → Setup marks it *Not found on this Mac, so the Git light skips it*. `~/Documents/GitHub` is no longer a default location: the default is `~/Library/AutoPkg/RecipeRepos` alone, and you add your own repository folders with Settings → Setup → *Add Location…*. Before, a new Mac without `~/Documents/GitHub` failed the square on its first check with *1 configured root missing*.
@@ -57,5 +60,6 @@ Every release of Downtimer that is published to its update feed is listed here, 
 - The splash page at `https://downtimer.jp.net`, from `site/`, published the same day, with the download, the getting-started guide rendered on the site, and a disclosure of how the app was made.
 
 [Unreleased]: https://github.com/arubdesu/downtimer/commits/main
+[0.1.0+20261227.1320]: https://upd8s.downtimer.jp.net/releases/0.1.0/20261227.1320/Downtimer-0.1.0-20261227.1320.dmg
 [0.1.0+20261226.1050]: https://upd8s.downtimer.jp.net/releases/0.1.0/20261226.1050/Downtimer-0.1.0-20261226.1050.dmg
 [0.1.0]: https://upd8s.downtimer.jp.net/Downtimer-0.1.0-20261224.0757.dmg
