@@ -268,6 +268,10 @@ STATUS_PATH_FIELD = {"1": 8, "2": 9, "u": 10}
 # `rev-parse --abbrev-ref HEAD` fails there, and the inspection reads both the same way.
 STATUS_UNBORN_OID = "(initial)"
 STATUS_DETACHED_HEAD = "(detached)"
+# What a row says of a branch with no commit yet (`unborn_record`), alone when its tree is
+# empty, which is nothing to lose and no problem.
+UNBORN_PHRASE = "no commits yet"
+UNBORN_EMPTY = UNBORN_PHRASE + ", empty"
 # `tree_status`'s answer: the branch, `upstream_divergence`'s (behind, ahead, note) or None for
 # a `branch.ab` line it could not read, and (dirty paths, days since the newest, submodules).
 TreeStatus = Tuple[Optional[str], Optional[Tuple[int, int, Optional[str]]], Tuple[int, int]]
@@ -1755,6 +1759,9 @@ def classify_repo(record: Dict[str, Any]) -> str:
     fetch age, both of them answers about upstream. Anything local still decides the class as it
     would for any repo: the opt-out covers the upstream question and nothing else.
 
+    A branch with no commit yet and an empty tree is `clean`: there is nothing on it to lose,
+    and no upstream question it could answer.
+
     A repo with a project remote has two upstream answers, and clean needs both: a fork whose own
     upstream was asked and level and whose project was not is `upstream_unknown`. Behind the
     project comes after every local class and after `behind_upstream`, because the closer remedy
@@ -1778,6 +1785,9 @@ def classify_repo(record: Dict[str, Any]) -> str:
     # close nothing. Recency never forgives dirt in a recipe repo, so any count is a finding.
     unpushed = int(record.get("ahead") or 0) > 0 or int(record.get("unmerged_commits") or 0) > 0
     recipe_dirty = int(record.get("dirty_count") or 0) > 0
+    if record.get("unborn") and not record["problems"] and not recipe_dirty:
+        # A `git init` with nothing in it yet has nothing to lose and no upstream to ask.
+        return CLASS_CLEAN
     if record["is_recipe_repo"] and not unpushed and not recipe_dirty:
         if record["problems"]:
             return CLASS_RECIPE_REPO
@@ -1994,6 +2004,24 @@ def inspect_repo(
         dirty: Tuple[int, int] = (-1, -1)
     else:
         branch, divergence, dirty = tree
+    is_recipe_repo = RECIPE_REPO_MARKER in repo_path
+    unborn = unborn_branch(repo_path, git_path) if branch is None else None
+    if unborn is not None:
+        # No commit yet, as right after `git init`: no HEAD to be detached from, and nothing
+        # but the tree to lose. Decision *Recent uncommitted work is not rot*.
+        unborn_activity = work_activity(
+            repo_path, git_path, sessions, dirty_grace_days, is_recipe_repo, dirty
+        )
+        return unborn_record(
+            repo_path,
+            git_path,
+            answer,
+            project_remote_names,
+            (unborn, status_said[0] if status_said else ""),
+            unborn_activity,
+            dirty_grace_days,
+            patch_matches,
+        )
     if branch is None:
         # A detached HEAD's own commits are on no branch, so `--branches` cannot see them and
         # the tree was not read: unknown unless a branch or a stash says otherwise.
@@ -2010,7 +2038,6 @@ def inspect_repo(
         )
 
     default_branch = default_branch_name(repo_path, git_path)
-    is_recipe_repo = RECIPE_REPO_MARKER in repo_path
     activity = work_activity(repo_path, git_path, sessions, dirty_grace_days, is_recipe_repo, dirty)
     work_is_recent = activity["work_is_recent"]
     local = tree_findings(branch, default_branch, activity)
@@ -2219,6 +2246,97 @@ def stopped_record(
         **local_work_fields(repo_path, git_path, None, None, None, patch_matches=patch_matches),
     }
     return [problem], note, record
+
+
+def unborn_branch(repo_path: str, git_path: str) -> Optional[str]:
+    """The branch HEAD names when it has no commit yet, as right after `git init`, else None.
+
+    A detached HEAD fails `symbolic-ref`, and a branch with a commit passes `rev-parse`, so only
+    an unborn branch answers both ways.
+    """
+    code, stdout, _ = git(repo_path, ["symbolic-ref", "--quiet", "--short", "HEAD"], git_path)
+    if code != 0 or not stdout.strip():
+        return None
+    verify_code, _, _ = git(repo_path, ["rev-parse", "--quiet", "--verify", "HEAD"], git_path)
+    return stdout.strip() if verify_code != 0 else None
+
+
+def unborn_record(
+    repo_path: str,
+    git_path: str,
+    answer: UpstreamAnswer,
+    project_remote_names: Sequence[str],
+    unborn: Tuple[str, str],
+    activity: "WorkActivity",
+    dirty_grace_days: int,
+    patch_matches: Optional[PatchMatches] = None,
+) -> Tuple[List[str], str, Dict[str, Any]]:
+    """`inspect_repo`'s answer for a branch with no commit yet; `unborn` is (branch, git said).
+
+    Its tree is all it has, so its tree decides: none is not a problem, and files nobody has
+    committed are uncommitted work, advisory while recent and a fault once the grace has passed
+    (decision *Recent uncommitted work is not rot*). Their age is the newest file's mtime,
+    since there is no commit to date.
+    """
+    branch, status_said = unborn
+    dirty_count = activity["dirty_count"]
+    dirty_age_days = activity["dirty_age_days"]
+    work_is_recent = activity["work_is_recent"]
+    problems: List[str] = []
+    if dirty_count < 0:
+        finding = STATUS_UNREAD_PROBLEM + (
+            " (git said: {})".format(status_said[:200]) if status_said else ""
+        )
+        problems.append(STATUS_UNREAD_PROBLEM)
+    elif dirty_count == 0:
+        finding = UNBORN_EMPTY
+    else:
+        finding = "{}, {} never committed".format(
+            UNBORN_PHRASE, dtcommon.counted(dirty_count, "path")
+        )
+        if not work_is_recent:
+            problems.append(finding)
+    description = "on {}, {}".format(branch, finding)
+    if dirty_count > 0 and work_is_recent:
+        description += ", touched {}d ago, so advisory".format(dirty_age_days)
+    stop = (SKIP_NO_UPSTREAM, UNBORN_PHRASE + ", so nothing to compare")
+    _, _, record = stopped_record(
+        repo_path, git_path, answer, project_remote_names, finding, finding, stop, stop
+    )
+    is_recipe_repo = record["is_recipe_repo"]
+    record.update(
+        {
+            "branch": branch,
+            "unborn": True,
+            "dirty_count": max(0, dirty_count),
+            "dirty_age_days": dirty_age_days,
+            "dirty_is_recent": bool(0 <= dirty_age_days < dirty_grace_days)
+            and dirty_count > 0
+            and not is_recipe_repo,
+            "commit_age_days": None,
+            "session_age_days": activity["session_age_days"],
+            "work_age_days": activity["work_age_days"],
+            "work_source": activity["work_source"],
+            "work_is_recent": work_is_recent,
+            "unmerged_commits": 0,
+            "unmerged_measured": False,
+            "problems": problems,
+            "description": description,
+            # The tree was read this time, so what it holds counts toward removing the checkout.
+            **local_work_fields(
+                repo_path,
+                git_path,
+                0,
+                0,
+                dirty_count if dirty_count >= 0 else None,
+                patch_matches=patch_matches,
+            ),
+        }
+    )
+    record["remediation_class"] = classify_repo(record)
+    record["also_dirty"] = record["dirty_count"] > 0
+    record["also_unpushed"] = False
+    return problems, description, record
 
 
 class WorkActivity(TypedDict):

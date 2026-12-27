@@ -1223,7 +1223,9 @@ def other_cause(record: Dict[str, Any]) -> str:
     problems = [str(problem) for problem in record.get("problems") or []]
     if problems:
         return ", ".join(problems)
-    facts = [] if record.get("default_branch") else ["default branch unknown"]
+    # A branch with no commit yet has no default to compare with, so only its tree is named.
+    unborn = bool(record.get("unborn"))
+    facts = [] if record.get("default_branch") or unborn else ["default branch unknown"]
     if record.get("tracking_note"):
         facts.append(str(record["tracking_note"]))
     return ", ".join(facts or ["no problem recorded"]) + (

@@ -10,6 +10,7 @@ a throwaway repo, as is which packages a suite component owns.
 """
 
 import os
+import time
 import unittest
 import unittest.mock
 from typing import Any, Dict, List
@@ -146,6 +147,58 @@ class ANewLocalRepoDoesNotFailTheLight(test_upstream_state.ThrowawayRepos):
             ),
             rows[0]["detail"],
         )
+
+
+class ABranchWithNoCommitIsJudgedByItsTree(test_upstream_state.ThrowawayRepos):
+    def unborn_repo(self, files: int, age_days: int = 0) -> str:
+        work = os.path.join(self.root, "fresh")
+        self.run_git(self.root, "init", "-q", "-b", "main", work)
+        stamp = time.time() - age_days * checks_git.SECONDS_PER_DAY
+        for index in range(files):
+            path = os.path.join(work, "note{}.txt".format(index))
+            with open(path, "w") as handle:
+                handle.write("draft\n")
+            os.utime(path, (stamp, stamp))
+        return work
+
+    def test_an_empty_repo_is_no_problem(self) -> None:
+        problems, description, record = checks_git.inspect_repo(self.unborn_repo(0), False, GIT)
+        self.assertEqual(problems, [], description)
+        self.assertEqual(description, "on main, no commits yet, empty")
+        self.assertEqual(record["remediation_class"], checks_git.CLASS_CLEAN)
+        self.assertFalse(checks_git.counts_toward_light(record, set()))
+
+    def test_recent_files_are_advisory(self) -> None:
+        problems, description, record = checks_git.inspect_repo(self.unborn_repo(2), False, GIT)
+        self.assertEqual(problems, [], description)
+        self.assertNotIn("detached", description)
+        self.assertIn("no commits yet, 2 paths never committed", description)
+        self.assertTrue(checks_git.advisory_findings(record))
+        self.assertEqual(record["remediation_class"], checks_git.CLASS_OTHER)
+        rows = resolvers_git.git_rows_from_records([record], "")
+        self.assertTrue(
+            rows[0]["detail"].endswith(
+                "fresh: no commits yet, 2 paths never committed (advisory while worked on)"
+            ),
+            rows[0]["detail"],
+        )
+        self.assertFalse(rows[0]["blocks_light"])
+
+    def test_old_files_fail_the_light(self) -> None:
+        work = self.unborn_repo(1, age_days=30)
+        problems, description, record = checks_git.inspect_repo(work, False, GIT)
+        self.assertEqual(problems, ["no commits yet, 1 path never committed"], description)
+        self.assertEqual(record["remediation_class"], checks_git.CLASS_DIRTY)
+        self.assertTrue(checks_git.counts_toward_light(record, set()))
+        self.assertNotEqual(record["local_work"], checks_git.LOCAL_WORK_NONE)
+
+    def test_a_detached_head_is_still_detached(self) -> None:
+        work = self.unborn_repo(0)
+        self.run_git(work, "commit", "-q", "--allow-empty", "-m", "first")
+        self.run_git(work, "checkout", "-q", "--detach")
+        problems, description, record = checks_git.inspect_repo(work, False, GIT)
+        self.assertEqual((problems, description), (["detached HEAD"], "detached HEAD"))
+        self.assertNotIn("unborn", record)
 
 
 class OneStatusIsAskedOnce(test_upstream_state.ThrowawayRepos):
