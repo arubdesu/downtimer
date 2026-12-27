@@ -145,7 +145,7 @@ flowchart TD
     sideList --> copy
 ```
 
-**Built 2026-12-17.** The three views are not three windows. *Checked* is the collapsed section at the bottom of the Resolutions window's outline, holding the waiting rows and what was found fine. Side quests are the Side Quests window, and the Resolutions window opens on the main quests alone, with *Show All* for the rest. Both windows draw the pane from one pane model, so the first sentence, *More*, the command and the walkthrough read the same in each. Rows are grouped by the repo or app they point at rather than by kind of work, and sorted blocking first, then by the operator's impact minus effort. How each is built is in the README under *What the outline holds, and in what order*, and the decision is *Resolutions opens on what fails a light, and sorts the rest by easy wins* in [decisions.md](decisions.md).
+**Built 2026-12-17.** The three views are not three windows. *Checked* is the collapsed section at the bottom of the Resolutions window's outline, holding the waiting rows and what was found fine. Side quests are the Side Quests window, and the Resolutions window opens on the main quests alone, with *Show All* for the rest. Both windows draw the pane from one pane model, so the first sentence, *More*, the command and the walkthrough read the same in each. Rows are grouped by the repo or app they point at rather than by kind of work, and sorted blocking first, then by the operator's impact minus effort. How each is built is in [app.md](app.md#what-the-outline-holds-and-in-what-order), under *What the outline holds, and in what order*, and the decision is *Resolutions opens on what fails a light, and sorts the rest by easy wins* in [decisions.md](decisions.md).
 
 ### What moves where
 
@@ -177,6 +177,6 @@ A person who runs every command by hand still needs to see what the checks did f
 3. **Walk three sessions** on the prototype and the current window: a computer with one blocking update, one with no blocking work and many side quests, and one waiting on GitHub's rate limit. Record the time to the first copied command, and whether the person could say afterwards which squares would change and why.
 4. **Decide** from those measurements which of the moves above ship, recorded in `docs/decisions.md`. Whatever stays open stays in T3.
 
-**Prototype built:** the Side Quests window, a weighted wheel that lands on one thing and shows its findings in a panel that works as the Resolutions window's pane does. What it does is in the README under *The Side Quests window*, what it shows in [ux-status.md](ux-status.md), and what is left in T3.
+**Prototype built:** the Side Quests window, a weighted wheel that lands on one thing and shows its findings in a panel that works as the Resolutions window's pane does. What it does is in [app.md](app.md#the-side-quests-window), under *The Side Quests window*, what it shows in [ux-status.md](ux-status.md), and what is left in T3.
 
 What this plan does not change: the daemon's categories, the lights' rules, and the rule that the app hands over a command and never runs it.

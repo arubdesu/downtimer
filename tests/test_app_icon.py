@@ -132,13 +132,13 @@ class TheExitCodesClimb(unittest.TestCase):
         self.assertEqual(ladder, sorted(ladder), "build.sh's fatal exits are out of order")
         self.assertEqual(ladder, list(range(1, len(ladder) + 1)), "build.sh's ladder has a gap")
 
-    def test_the_readme_map_lists_exactly_build_sh_exits(self) -> None:
+    def test_the_exit_map_lists_exactly_build_sh_exits(self) -> None:
         codes = {int(code) for code in EXIT_CODE.findall(read("build.sh"))} - {0, USAGE_EXIT}
-        readme = read("README.md")
+        readme = read("docs/build-and-delivery.md")
         table = re.search(
             r"`build\.sh` exits:\n\n\| Code \| Meaning \|\n\| --- \| --- \|\n((?:\|.*\n)+)", readme
         )
-        self.assertIsNotNone(table, "the README's build.sh exit table moved")
+        self.assertIsNotNone(table, "docs/build-and-delivery.md's build.sh exit table moved")
         assert table is not None
         documented = {int(row) for row in re.findall(r"^\| (\d+) \|", table.group(1), re.M)}
         self.assertEqual(documented, codes)

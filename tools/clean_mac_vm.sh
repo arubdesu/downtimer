@@ -2,7 +2,7 @@
 # The maintainer's clean-Mac test VMs, on Tart: a base made once per macOS release from Apple's
 # IPSW, a clone of it per test, a release installed in a clone, and the updater's timeline read
 # back out of it. Everything inside a VM runs over SSH, because a VM made from an IPSW has no Tart
-# Guest Agent. README.md, "Clean-Mac test VMs", has the control flow and the exit codes.
+# Guest Agent. docs/build-and-delivery.md, "Clean-Mac test VMs", has the control flow and the exit codes.
 #
 #   tools/clean_mac_vm.sh base [path/to/UniversalMac_<version>_<build>_Restore.ipsw]
 #   tools/clean_mac_vm.sh new downtimer-test-1
@@ -60,7 +60,7 @@ USAGE
 
 # Fatal exits, ascending in the order the script's text first reaches them. 64 (sysexits'
 # EX_USAGE) is outside the ladder because nothing has been attempted. tests/test_clean_mac_vm.py
-# holds these contiguous and the README's table equal to them.
+# holds these contiguous and docs/build-and-delivery.md's table equal to them.
 EXIT_TOOLS=1
 EXIT_STATE_DIR=2
 EXIT_KEYGEN=3

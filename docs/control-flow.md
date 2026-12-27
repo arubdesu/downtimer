@@ -78,7 +78,7 @@ flowchart TD
   class CFG,RUN,RETRY,LIGHT,SPLAY,MARK,DEP,ONE,PATH,OPEN,Q lib
 ```
 
-`DEP` fails the light that needs the tool. `DEP1` is for a tool a light would *like* — light 3 borrowing `osqueryi` — where absence must degrade rather than fail; see the disuse notes in the README.
+`DEP` fails the light that needs the tool. `DEP1` is for a tool a light would *like* — light 3 borrowing `osqueryi` — where absence must degrade rather than fail; see *The disuse check* in [daemon.md](daemon.md#light-3-third-party).
 
 ## Orchestrator
 
@@ -794,7 +794,7 @@ grep -ho "check ./3 \w*: \(pass\|FAIL\) in [0-9.]*s" ~/Library/Logs/Downtimer/*.
 
 The medians are the number to plan around; the maxima are two specific incidents, and they are worth separating because only one of them is understood.
 
-**apple 158.9s is fully explained.** `sofa-osquery` failed, was retried six times across two candidate sets over 153 seconds, and the check then resigned to stale data — so 153 of those 158.9 seconds were the retry ladder documented under *Retries and resignation* in the README, working as designed. The check still returned a verdict.
+**apple 158.9s is fully explained.** `sofa-osquery` failed, was retried six times across two candidate sets over 153 seconds, and the check then resigned to stale data — so 153 of those 158.9 seconds were the retry ladder documented under *Retries and resignation* in [daemon.md](daemon.md#retries-and-resignation), working as designed. The check still returned a verdict.
 
 **thirdparty 269.9s is not explained, and cannot be.** The log for that run contains exactly three lines: the check starting, the search index loading from cache, and the verdict 4.5 minutes later. The index was already warm, so that is not it. Nothing else was recorded.
 

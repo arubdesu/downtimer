@@ -75,7 +75,7 @@ Neither downloads or installs anything. The Terraform audit needs no credential;
 
 `GitTerraformReportPath` and `GitPreCommitReportPath` override all four when set to anything but the published recipe's path, and light 3 then runs no audit of that kind.
 
-**Light 3 runs them once an override exists.** When a report is older than half of `GitMaxReportAgeHours` (3.5 days by default), light 3 runs the override by its identifier after its recipe checks. The pre-commit audit is not run while GitHub's rate limit stands or within six hours of its last attempt, Low Power Mode postpones both, and a run GitHub refused any lookup in never replaces the kept report. Nothing in it fails a light. The README's *Toolchain pins, from the AutoPkg auditors* has the steps.
+**Light 3 runs them once an override exists.** When a report is older than half of `GitMaxReportAgeHours` (3.5 days by default), light 3 runs the override by its identifier after its recipe checks. The pre-commit audit is not run while GitHub's rate limit stands or within six hours of its last attempt, Low Power Mode postpones both, and a run GitHub refused any lookup in never replaces the kept report. Nothing in it fails a light. *Toolchain pins, from the AutoPkg auditors* in [daemon.md](daemon.md#toolchain-pins-from-the-autopkg-auditors) has the steps.
 
 ### How a report reaches light 2
 
@@ -1318,7 +1318,7 @@ Nothing flags this task by itself. It is a way to close many *behind* rows at on
 
 - **Trigger:** a git finding with fast-forward pull items: `behind_upstream` (`git -C <repo> pull --ff-only`) or `fork_behind_project` with a project remote (`git -C <repo> pull --ff-only <project_remote> HEAD`). The report puts `batch_command` on such a row (`batch_handover.attach`), and the window shows **Copy Batch Command** when the finding is selected.
 - **Surfaced by:** `batch_handover.attach()` in `resolutions.build_report()` and in the re-check's merge; the button is `BatchCommandButton` in `ResolutionWindow.swift`.
-- **Command:** `managed_python3 <app>/Contents/Resources/sidecar/batch_pull.py --path <repo> …`, with `--dry-run` to stop after the plan and `--pause <seconds>` to change the pause. The exit codes are in the README's *Error handling and exit code map*.
+- **Command:** `managed_python3 <app>/Contents/Resources/sidecar/batch_pull.py --path <repo> …`, with `--dry-run` to stop after the plan and `--pause <seconds>` to change the pause. The exit codes are in *Error handling and exit code map* in [exit-codes.md](exit-codes.md).
 - **Verdict:** `confirm`. The person starts it, it changes each checkout by a fast-forward only, and it reports each result in `batch.log` and `batch-pull.json`.
 - **Careful:** it holds the Git light's run lock, so it refuses to start while a Git light runs, and a scheduled Git light that starts during the batch does nothing until its next interval.
 - **Careful:** a pull runs the repo's own hooks, as a pasted pull does. A `gh repo sync` row is never run: it signs in to GitHub and writes to your fork.

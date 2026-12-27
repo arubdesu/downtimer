@@ -1,8 +1,8 @@
 // @ts-check
 // The "latest" redirect: /releases/latest/Downtimer.dmg and /releases/latest/Downtimer.zip answer
 // 302 to the newest release's versioned archive, read from releases/latest.json, which
-// tools/release.sh uploads after the archives and before index.xml. The README's "The latest
-// redirect" has the control flow, and docs/decisions.md the decision behind it.
+// tools/release.sh uploads after the archives and before index.xml. docs/build-and-delivery.md's
+// "The latest redirect" has the control flow, and docs/decisions.md the decision behind it.
 //
 // latestRedirect is a plain function over a URL and anything with R2's get and head, so
 // test/latest-redirect.test.js runs it under `node --test` against a fake bucket. The default

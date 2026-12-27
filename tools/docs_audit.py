@@ -1,14 +1,14 @@
 #!/usr/bin/env managed_python3
 """Check the docs against live state, so "are the docs current" has an answer rather than a guess.
 
-Twelve things, the first ten because each has gone wrong at least once:
+Thirteen things, the first ten because each has gone wrong at least once:
 
-1. every preference key in dtconfig reaches the README's table
+1. every preference key in dtconfig reaches docs/configuration.md's table
 2. every artifact the daemon writes is mentioned somewhere in the docs
 3. the generated instrumentation table has not drifted from source
 4. decision numbers are still in reading order, so citations of them are not stale
-5. every source module and document, the Help book's pages included, is named in the README's
-   Layout block
+5. every source module and document, the Help book's pages included, is named in
+   docs/layout.md's block
 6. every `todo TN` reference names a todo that exists
 7. every `decision N` reference names a decision that exists
 8. the team ID the package is signed with is the one a PPPC profile grants to
@@ -16,8 +16,9 @@ Twelve things, the first ten because each has gone wrong at least once:
 10. every generated block in the coverage document matches what its command produces *now*
 11. the list of the code's expert rules in docs/resolution-ranking.md matches the Swift and table
 12. the String Catalog's entries for the daemon's text keys match `daemon/text_keys.py`
+13. every document in docs/ is named in the README's Documentation section
 
-Eleven of those are questions about the repository and fail the audit. The tenth is not: the
+Twelve of those are questions about the repository and fail the audit. The tenth is not: the
 coverage document is measured from one machine and is not in version control, so its blocks go
 stale when a scheduled run publishes new evidence and nothing in the tree has changed. It is
 reported as advisory, because a gate that a LaunchAgent can turn red teaches whoever runs it
@@ -45,6 +46,9 @@ TABLE_ROW = re.compile(r"(?m)^\| `[\w.]+` \| \d+ \| \d+ \| (?:\*\*)?\d+(?:\*\*)?
 # Asked because a requirement that does not compile grants nothing while installing cleanly.
 CSREQ = "/usr/bin/csreq"
 PROVENANCE = "> **Auto-generated"
+# The preference table and the map of the repo, each moved out of the README into its own page.
+CONFIGURATION_DOCUMENT = os.path.join("docs", "configuration.md")
+LAYOUT_DOCUMENT = os.path.join("docs", "layout.md")
 
 
 def main(argv: List[str]) -> int:
@@ -60,6 +64,7 @@ def main(argv: List[str]) -> int:
     problems += stale_expert_rules()
     problems += stale_text_keys()
     problems += unlisted_source_files()
+    problems += unindexed_documents()
     problems += mismatched_package_version()
     problems += mismatched_signing_team()
     problems += uncompilable_code_requirements()
@@ -91,10 +96,10 @@ def docs_text() -> str:
 def undocumented_preferences() -> List[str]:
     import dtconfig
 
-    readme = pathlib.Path(os.path.join(REPO_ROOT, "README.md")).read_text()
-    documented = set(re.findall(r"\| `(\w+)`\s+\|", readme))
+    table = pathlib.Path(os.path.join(REPO_ROOT, CONFIGURATION_DOCUMENT)).read_text()
+    documented = set(re.findall(r"\| `(\w+)`\s+\|", table))
     return [
-        "preference key not in the README table: " + key
+        "preference key not in the {} table: ".format(CONFIGURATION_DOCUMENT) + key
         for key in sorted(dtconfig.PREFERENCE_KEY_MAP)
         if key not in documented
     ]
@@ -283,14 +288,13 @@ def mismatched_package_version() -> List[str]:
 
 
 def unlisted_source_files() -> List[str]:
-    """The README's Layout block reads as the map of the repo, so a module missing from it is a
+    """docs/layout.md's block reads as the map of the repo, so a module missing from it is a
     module a newcomer never learns exists."""
-    readme = os.path.join(REPO_ROOT, "README.md")
-    with open(readme) as handle:
+    with open(os.path.join(REPO_ROOT, LAYOUT_DOCUMENT)) as handle:
         text = handle.read()
     found = re.search(r"```text\n(.*?)```", text, re.S)
     if not found:
-        return ["README Layout block is missing"]
+        return ["the {} block is missing".format(LAYOUT_DOCUMENT)]
     block = found.group(1)
     unlisted = []
     # The root's own documents and the Help book's pages are documents a newcomer has to find too.
@@ -312,7 +316,27 @@ def unlisted_source_files() -> List[str]:
                 unlisted.append(os.path.relpath(path, REPO_ROOT))
     if not unlisted:
         return []
-    return ["not named in the README Layout block: " + ", ".join(unlisted)]
+    return ["not named in the {} block: ".format(LAYOUT_DOCUMENT) + ", ".join(unlisted)]
+
+
+def unindexed_documents() -> List[str]:
+    """The README is the index, so a page under docs/ it does not name is a page only someone who
+    lists the folder finds. Named means `docs/<name>` inside the Documentation section, as a link
+    or, for the one document generated locally and not committed, in backticks."""
+    with open(os.path.join(REPO_ROOT, "README.md")) as handle:
+        text = handle.read()
+    found = re.search(r"(?ms)^## Documentation\n(.*?)(?=^## )", text)
+    if not found:
+        return ["the README's Documentation section is missing"]
+    section = found.group(1)
+    unindexed = [
+        os.path.relpath(path, REPO_ROOT)
+        for path in sorted(glob.glob(os.path.join(REPO_ROOT, "docs", "*.md")))
+        if "docs/" + os.path.basename(path) not in section
+    ]
+    if not unindexed:
+        return []
+    return ["not named in the README's Documentation section: " + ", ".join(unindexed)]
 
 
 def unsequenced_decisions() -> List[str]:

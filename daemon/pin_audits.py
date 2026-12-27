@@ -121,7 +121,7 @@ def refresh_one(
     gate: Optional[github_budget.Gate],
     runner: Runner,
 ) -> Outcome:
-    """Decide, and run when due, one audit; the checks in the order the README lists them."""
+    """Decide, and run when due, one audit; the checks in the order docs/daemon.md lists them."""
     outcome: Outcome = {"kind": kind, "identifier": "", "state": STATE_SKIPPED, "note": ""}
     configured = pin_reports.configured_report_path(kind, config)
     if configured:
