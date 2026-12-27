@@ -107,6 +107,8 @@ SOURCE_LINKS = {
     # Where testers send feedback: issues, or the MacAdmins Slack.
     "https://github.com/arubdesu/downtimer/issues",
     "https://www.macadmins.org",
+    # The macOS release feed the Apple light compares against, named in the privacy section.
+    "https://sofa.macadmins.io",
 }
 SECURITY_TXT = os.path.join(SITE, ".well-known", "security.txt")
 GETTING_STARTED = os.path.join(REPO_ROOT, "docs", "getting-started.md")
@@ -198,7 +200,8 @@ class TheSplashPageSaysItWasWrittenByAI(unittest.TestCase):
         sentences = re.split(r"(?<=[.!?])\s+", " ".join(body.split()))
         # The exceptions are pinned whole, so a person's part cannot grow by a rewrite.
         self.assertIn(
-            "The exceptions are the app icon and every design and QA decision, which a person made",
+            "The exceptions are the app icon (by the wife) and every design and QA decision, which a"
+            " human person made",
             " ".join(sentences),
         )
         # One sentence says the code was made by AI: the word "code", a verb of making before
@@ -670,7 +673,8 @@ class ThePrivacySectionNamesEveryHost(unittest.TestCase):
         with open(os.path.join(SITE, "index.html")) as handle:
             text = " ".join(re.sub(r"<[^>]+>", "", handle.read()).split())
         for sentence in (
-            "Downtimer's own code sends no file and no check result anywhere",
+            "Downtimer's own main logic flow/daemon/operational code sends no file and no check"
+            " result anywhere",
             "Each request that compares versions names only what it asks about,",
             "a processor from a third-party recipe can make requests of its own.",
             "It also runs command-line tools to read their versions, and what such a tool reads or"
@@ -679,7 +683,7 @@ class ThePrivacySectionNamesEveryHost(unittest.TestCase):
             " request that needs a credential you set up carries it: your git remotes, your"
             " Node.js mirror and AutoPkg's requests to GitHub.",
             "a credential helper or askpass program a repository's own settings name runs if its"
-            " remote asks to log in, and can make requests of its own.",
+            " remote asks to log in, among other requests/actions it can be configured to make",
         ):
             with self.subTest(sentence=sentence):
                 self.assertIn(sentence, text)
