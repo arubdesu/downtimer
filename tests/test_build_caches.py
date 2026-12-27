@@ -498,6 +498,12 @@ class AskingWhereACacheIs(Case):
     def test_apples_shim_directory_is_never_asked(self) -> None:
         self.assertEqual(cache_locations.first_on_path(("pip3",), ["/usr/bin"]), "")
 
+    def test_a_link_elsewhere_to_apples_shim_is_never_asked(self) -> None:
+        # Resolved, not read by the directory it is listed in: /usr/bin/pip3 opens the Command
+        # Line Tools installer on a Mac without them, whatever directory links to it.
+        os.symlink("/usr/bin/pip3", os.path.join(self.bin, "pip3"))
+        self.assertEqual(cache_locations.first_on_path(("pip3",), [self.bin]), "")
+
     def test_a_recheck_asks_nothing(self) -> None:
         self.tool("go")
         found = cache_locations.locations(

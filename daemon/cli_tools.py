@@ -156,6 +156,11 @@ SIGNING_APPLE_OS = "apple-os"
 PLATFORM_BINARY_MARKER = "Platform identifier="
 # Where the OS keeps binaries it owns. A copy found here is Apple's to update, never ours.
 SYSTEM_BINARY_DIRS = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
+# The signing identifier of Apple's developer-tool shim: `/usr/bin/git`, `python3`, `pip3`, `make`
+# and 74 more hard links to one file, which run the developer directory's copy. On a Mac without
+# the Command Line Tools, running one opens their installer, so no version is ever read by
+# running it (`developer_shim`). Measured with `codesign -dv` on /usr/bin/git and /usr/bin/python3.
+XCODE_TOOL_SHIM_IDENTIFIER = "com.apple.dt.xcode_select.tool-shim-public"
 # Apple-owned path entries that are not the four above: cryptex mounts and the internal
 # bootstrap. Excluded by marker rather than by exact path because the cryptex paths contain a
 # generated component and change between releases.
@@ -1063,11 +1068,16 @@ def inventory(
             ],
             "os_bundled_at": bundled_at,
             # Executes the OS copy to read its version, which is the daemon's privilege rather
-            # than a table's: decision 7. Apple's platform binary is as safe a target as exists.
-            # Through `dtcommon.run`, so it runs in a session of its own, recorded, and a timeout
-            # or a stop reaches its group, not its pid alone.
+            # than a table's: decision 7. Only for a tool the operator named, as for the copy that
+            # wins: Apple's copy is another program with the same name, and running it for a
+            # discovered tool ran `/usr/bin/ssh version`, which connects to a host named
+            # `version`, beside Homebrew's openssh. Never the developer-tool shim, which opens the
+            # Command Line Tools installer on a Mac without them. Through `dtcommon.run`, so it
+            # runs in a session of its own, recorded, and a timeout or a stop reaches its group.
             "os_bundled_version": (
-                binary_version.version_from_flag(bundled_at, dtcommon.run) if bundled_at else ""
+                binary_version.version_from_flag(bundled_at, dtcommon.run)
+                if bundled_at and name in named and not developer_shim(bundled_at)
+                else ""
             ),
             "installable_types": [],
             "buildable_types": [],
@@ -1742,8 +1752,27 @@ def read_version(
     dtcommon.run is handed over so the execution fallback keeps this daemon's logging and timeout
     behavior; binary_version itself stays dependency-free for the extensions' sake.
     `receipt_reader` replaces the receipt source: the inventory's cached one, or `no_receipt`.
+
+    Apple's developer-tool shim is read without executing, named or not, since running it opens
+    the Command Line Tools installer on a Mac without them. Every version flag this module and
+    the re-check run goes through here, so that holds for a named tool, another copy of one, and
+    a discovered one under `AutopkgCliExecuteVersionFlag` whose link leads to the shim.
     """
+    if developer_shim(path):
+        return buildinfo_only(path, receipt_reader)
     return binary_version.read_version(path, dtcommon.run, receipt_reader)
+
+
+def developer_shim(path: str, runner: Runner = dtcommon.run) -> bool:
+    """Whether `path` resolves to Apple's developer-tool shim (`XCODE_TOOL_SHIM_IDENTIFIER`).
+
+    Asked of `codesign` only for a file that really lives in a system directory, so a tool
+    anywhere else costs no subprocess.
+    """
+    if os.path.dirname(os.path.realpath(path)) not in SYSTEM_BINARY_DIRS:
+        return False
+    _, identifier = read_signing_identity(path, runner)
+    return identifier == XCODE_TOOL_SHIM_IDENTIFIER
 
 
 def buildinfo_only(

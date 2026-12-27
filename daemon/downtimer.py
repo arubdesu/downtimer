@@ -5,7 +5,8 @@ Control flow lives in main(): resolve settings, confirm the interpreter, run eac
 isolation, merge under a lock, write status atomically. A failing check is a red light and
 still exits 0; only being unable to do the job at all uses a non-zero exit code (see EXIT_*,
 ascending in the order they can first be encountered). EXIT_ALREADY_RUNNING sits outside that
-ladder: every light asked for was running in another process, so this run did nothing.
+ladder: every light asked for was running in another process, or an update swapped the app's
+files, so this run did nothing.
 
 Settings are never edited in this file. FALLBACK_DEFAULTS below exists so a fresh machine works
 with nothing configured; the com.github.arubdesu.downtimer preference domain outranks it and
@@ -26,6 +27,9 @@ from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 sys.dont_write_bytecode = True
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# Which file this process started from, read before any other daemon module loads, so a run can
+# tell when an update replaced the bundle under it (`replaced_since_start`).
+STARTED_FROM = os.stat(os.path.abspath(__file__))
 
 import artifacts  # noqa: E402 - needs the sys.path line above to resolve
 import checks_apple  # noqa: E402
@@ -47,7 +51,10 @@ EXIT_STATUS_DIR_UNWRITABLE = 3
 EXIT_STATUS_LOCK_FAILED = 4
 EXIT_STATUS_WRITE_FAILED = 5
 # Not a failure and not one of the fatal codes above: every light asked for was already running
-# in another process, so this run measured and published nothing. sysexits' EX_TEMPFAIL. The app
+# in another process, so this run measured and published nothing. Or an update's swap of the
+# app's files holds the checks lock or happened after this process started, and the run stops
+# before a light imports anything (`artifacts.checks_lock`, `replaced_since_start`). sysexits'
+# EX_TEMPFAIL. The app
 # reads it to show the running light's progress, and its check mode turns it into 0 for launchd,
 # which logs any other status as an abnormal exit.
 EXIT_ALREADY_RUNNING = 75
@@ -105,6 +112,54 @@ def main(argv: List[str]) -> int:
         return EXIT_STATUS_DIR_UNWRITABLE
 
     splay_window = resolve_splay(config, arguments)
+    # Before the start delay, so an update's swap waits for this process from now until it exits.
+    with artifacts.checks_lock(os.path.dirname(status_path)) as free:
+        if not free:
+            dtcommon.log(
+                "an update is replacing the app; this run did nothing, and the next one starts "
+                "from the new build"
+            )
+            return EXIT_ALREADY_RUNNING
+        try:
+            return run_passes(arguments, config, status_path, config_loaded, splay_window)
+        except BundleReplaced as replaced:
+            dtcommon.log(
+                "{}; this run stops, and the next one starts from the new build".format(replaced)
+            )
+            return EXIT_ALREADY_RUNNING
+
+
+class BundleReplaced(Exception):
+    """An update replaced the daemon's files after this process started (`replaced_since_start`)."""
+
+
+def replaced_since_start() -> bool:
+    """Whether this file is not the one the process started from: an update swapped the bundle.
+
+    The checks lock keeps an update's install from swapping under a run, but a swap in the moment
+    before the lock was taken, a rollback of a build that failed its health check, and finishing
+    an interrupted install do not wait for it (decision *An automatic update restart waits for
+    the scheduled checks*). Asked before the start delay and as each light takes its run lock,
+    before the light imports anything, so the run stops rather than mixing two builds' modules.
+    A file that does not stat counts as replaced.
+    """
+    try:
+        current = os.stat(os.path.abspath(__file__))
+    except OSError:
+        return True
+    return (current.st_dev, current.st_ino) != (STARTED_FROM.st_dev, STARTED_FROM.st_ino)
+
+
+def run_passes(
+    arguments: argparse.Namespace,
+    config: Dict[str, Any],
+    status_path: str,
+    config_loaded: float,
+    splay_window: int,
+) -> int:
+    """Every pass this process runs: one, or one every `--interval` seconds until stopped."""
+    if replaced_since_start():
+        raise BundleReplaced("an update replaced the app while this run started")
     # What the process has cost before this pass: None for the first, so its record starts at the
     # process's own start and includes the interpreter and every import (footprint.process_row).
     process_mark: Optional[footprint.ProcessSnapshot] = None
@@ -351,6 +406,12 @@ def iter_checks(
                 if busy is not None:
                     busy.append(light_key)
                 continue
+            # Under the run lock, which a rollback's swap takes too, and before the light imports
+            # anything: a swap in the start delay leaves this process's modules on the old build.
+            if replaced_since_start():
+                raise BundleReplaced(
+                    "an update replaced the app before {} started".format(light_key)
+                )
             dtcommon.log("check {}/{} {}: start".format(index, len(LIGHT_ORDER), light_key))
             # Under the light's lock and before it publishes, so a fresh install's first light
             # records its mode before any status.json exists to mark the directory as existing.

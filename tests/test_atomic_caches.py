@@ -543,6 +543,7 @@ class EveryCacheWriterKeepsThePromise(unittest.TestCase):
 DELIBERATELY_NOT_REPLACED = {
     "artifacts.py:write_atomically": "the helper itself: temp beside the target, then os.replace",
     "artifacts.py:state_lock": "a lock file; flock needs a descriptor and nothing is written",
+    "artifacts.py:checks_lock": "a lock file; flock needs a descriptor and nothing is written",
     "artifacts.py:run_lock": "a lock file; flock needs a descriptor, and the holder's pid and "
     "start name the holder, and are never read to decide whether the lock is held",
     "churn.py:record": "append-only history under flock; parse_lines skips a torn last line",

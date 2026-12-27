@@ -202,6 +202,38 @@ final class UpdaterTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: layout.stagedApp.path))
     }
 
+    /// A scheduled check holds `checks.lock` shared from before its start delay: the install waits
+    /// for it, and the next attempt swaps once it exits.
+    func testACheckAsleepInItsStartDelayDefersTheSwap() throws {
+        let layout = try stagedLayout(installed: "1", staged: "2")
+        let installer = UpdateInstaller(layout: layout, lockDirectory: lockDirectory)
+        let waiting = try holdChecksLock()
+        XCTAssertEqual(installer.install(signing: acceptAll, arm: { _, _ in nil }),
+                       .deferred("a scheduled check is waiting to start or running"))
+        XCTAssertEqual(build(at: layout.installedApp), "1")
+        XCTAssertNotNil(installer.stagedRecord())
+        for light in UpdateRunLocks.lights {
+            let handle = open(RunLock.url(light: light, directory: lockDirectory).path, O_CREAT | O_RDWR, 0o644)
+            XCTAssertEqual(flock(handle, LOCK_EX | LOCK_NB), 0, "\(light)'s run lock was left held")
+            close(handle)
+        }
+        close(waiting)
+        XCTAssertEqual(installer.install(signing: acceptAll, arm: { _, _ in nil }), .swapped(note: nil))
+        XCTAssertEqual(build(at: layout.installedApp), "2")
+    }
+
+    /// A rollback does not wait for a check asleep in its start delay, which may be a run of the
+    /// failed build itself; that run stops by itself when it wakes in a replaced bundle.
+    func testARollbackDoesNotWaitForACheckAsleepInItsStartDelay() throws {
+        let layout = try stagedLayout(installed: "1", staged: "2")
+        let installer = UpdateInstaller(layout: layout, lockDirectory: lockDirectory)
+        XCTAssertEqual(installer.install(signing: acceptAll, arm: { _, _ in nil }), .swapped(note: nil))
+        let waiting = try holdChecksLock()
+        defer { close(waiting) }
+        guard case .swapped = installer.rollBack() else { return XCTFail("the rollback waited") }
+        XCTAssertEqual(build(at: layout.installedApp), "1")
+    }
+
     func testExactlyOnePreviousVersionIsKept() throws {
         let layout = try stagedLayout(installed: "1", staged: "2")
         let installer = UpdateInstaller(layout: layout, lockDirectory: lockDirectory)
@@ -3275,6 +3307,16 @@ final class UpdaterTests: XCTestCase {
 
     func build(at bundle: URL) -> String? {
         NSDictionary(contentsOf: bundle.appendingPathComponent("Contents/Info.plist"))?["CFBundleVersion"] as? String
+    }
+
+    /// Takes `checks.lock` the way a waiting daemon does: `flock`, shared, on its own descriptor.
+    func holdChecksLock() throws -> Int32 {
+        try FileManager.default.createDirectory(at: lockDirectory, withIntermediateDirectories: true)
+        let path = lockDirectory.appendingPathComponent(UpdateRunLocks.checksLockName).path
+        let handle = open(path, O_CREAT | O_RDWR, 0o644)
+        XCTAssertGreaterThanOrEqual(handle, 0)
+        XCTAssertEqual(flock(handle, LOCK_SH | LOCK_NB), 0)
+        return handle
     }
 
     /// Takes a light's run lock the way the daemon does: `flock`, exclusive, on its own descriptor.

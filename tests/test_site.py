@@ -591,8 +591,10 @@ class ThePrivacySectionNamesEveryHost(unittest.TestCase):
             "Downtimer's own code sends no file and no check result anywhere.",
             "a processor from a third-party recipe repository can make requests of its own,",
             "Downtimer also runs command-line tools to read their versions,",
-            "it runs the copy macOS ships in `/usr/bin`, `/bin`, `/usr/sbin` or `/sbin`, whatever"
-            " `AutopkgCliExecuteVersionFlag` says",
+            "it runs the copy macOS ships in `/usr/bin`, `/bin`, `/usr/sbin` or `/sbin` too,"
+            " whatever `AutopkgCliExecuteVersionFlag` says",
+            "It never runs Apple's copy of a tool it only listed.",
+            "It never runs Apple's developer tool stubs,",
             "every other copy of such a tool on your `PATH`",
             "with `--version`, `-version` or `version`, and what such a tool reads or sends is the"
             " tool's.",
