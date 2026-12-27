@@ -83,6 +83,7 @@ app/…/StatusIndicatorImage.swift  two or three squares, or a setup triangle; s
 app/…/ToolProbe.swift         the app's own probe of the tools; never runs a /usr/bin stub
 app/…/SetupProgress.swift     the status menu's setup bar: five milestones, a Git notch
 app/…/SetupSteps.swift        each setup step's action: a pkg's download or a command to copy
+app/…/SetupRecheck.swift      a Setup step arriving re-runs the lights it feeds, coalesced
 app/…/LightAnimator.swift     pure pulse math for the scanning flourish
 app/…/AppDelegate.swift       status item, menus, launching the daemon
 app/…/FootprintMenu.swift     the opt-in Footprint submenu: what each light cost, from footprint.json

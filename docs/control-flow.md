@@ -176,6 +176,9 @@ flowchart TD
   subgraph s3["3 · softwareupdate"]
     SU{"ScanSoftwareUpdate on?"} -->|"yes"| SUR{{"RETRY · softwareupdate --list<br/>softwareupdate 4.2s, inside T apple: signals<br/>the signal that sets light 1's floor"}}
     SU -->|"no"| SUOFF["disabled by preference<br/>named in T apple: signals as skipped"]
+    SUR --> CLT{"mark_installing_command_line_tools<br/>a Command Line Tools offer, and the install marker,<br/>no receipt, or the offered version installed?"}
+    CLT -->|"yes: installing, not counted"| SUCOUNT["apple_updates_offered<br/>counts the rest; none left, no failure"]
+    CLT -->|"no"| SUCOUNT
   end
 
   subgraph s4["4 · Mac App Store"]
@@ -532,6 +535,11 @@ flowchart TD
 
   WATCH --> REFRESH["refresh"]
   POLL --> REFRESH
+  REFRESH --> PROBE["applyProbe<br/>ToolProbe.probe, also on every menu open"]
+  PROBE --> ARRIVE{"SetupRecheck.arrivals<br/>a Setup step present that<br/>the last probe found missing?"}
+  ARRIVE -->|"yes"| QUEUE["SetupRecheck.Queue.add<br/>one 5s timer for all arrivals"]
+  QUEUE --> TAKE["Queue.take<br/>not running, none here in 120s"]
+  ARRIVE -->|"no"| LOAD
   REFRESH --> LOAD[("status.json")]
   LOAD --> STATES["currentStates<br/>ordered by key, never by index<br/>stale > 6h grays all three"]
   STATES --> RENDER["renderIcon<br/>the only assignment to<br/>statusItem.button.image"]
@@ -554,6 +562,7 @@ flowchart TD
   RESCAN --> RUN["runCheck(only: key)"]
   MENU --> ALL["Run all checks"]
   ALL --> RUN
+  TAKE --> RUN
   RUN --> LOCATE{{"DaemonLocator<br/>bundle Resources first"}}
   LOCATE -->|"missing python or daemon"| ALERT["NSAlert, no silent fallback<br/>to a different interpreter"]
   LOCATE -->|"resolved"| GATE["keysToLaunch<br/>drops lights already running"]
@@ -682,12 +691,12 @@ flowchart LR
 
 | Module | Lines | Log calls | Stage timers |
 | --- | --- | --- | --- |
-| `resolutions.py` | 6871 | 11 | **0** |
-| `checks_git.py` | 5506 | 9 | 6 |
+| `resolutions.py` | 6873 | 11 | **0** |
+| `checks_git.py` | 5514 | 9 | 6 |
 | `checks_autopkg.py` | 3896 | 11 | 27 |
 | `cli_tools.py` | 3175 | 18 | **0** |
-| `checks_apple.py` | 2323 | 10 | 2 |
-| `resolvers_git.py` | 2104 | 2 | **0** |
+| `checks_apple.py` | 2373 | 10 | 2 |
+| `resolvers_git.py` | 2131 | 2 | **0** |
 | `pkg_receipts.py` | 1626 | 2 | **0** |
 | `cli_removal.py` | 1393 | 2 | **0** |
 | `app_removal.py` | 1252 | 0 | **0** |

@@ -1136,9 +1136,14 @@ enum ResolutionWindowMetrics {
     static let sidebarWidth: CGFloat = sidebarPillWidth + sidebarScrollerGutter
     /// One row per category, so a fixed height keeps the column even whatever a label does.
     static let sidebarRowHeight: CGFloat = 38
-    /// The outline's three columns beside the sidebar: 1120 since the sidebar grew to 233pt on
-    /// 2026-12-17 (`testTheDefaultWidthFitsTheColumnsBesideTheSidebar` needs 1109).
-    static let defaultContentWidth: CGFloat = 1120
+    /// *Needs fixing*, *Where* and *Command to copy*. *Where* is 200 since 2026-12-27, 240
+    /// before: a path is cut at any width, and the command is what the window is for.
+    static let columnWidths: [CGFloat] = [330, 200, 260]
+    /// The outline's three columns beside the sidebar, with the inset style's padding and the
+    /// 17pt between columns, which `testTheDefaultWidthFitsTheColumnsBesideTheSidebar` measures
+    /// on a real outline. 1140 since 2026-12-27: at 1120 the sum left those out, and the outline
+    /// was 896pt in an 839pt clip view, so *Command to copy* was cut at the right edge.
+    static let defaultContentWidth: CGFloat = 1140
     /// The five buttons at their widest titles side by side beside the sidebar, which
     /// `testTheMeasuredButtonRowFitsAtTheMinimumWidth` adds up (999.5 since *Open App* sits
     /// beside *Copy Remove Command* and the trailing slot counts *Copy Full Removal*), and

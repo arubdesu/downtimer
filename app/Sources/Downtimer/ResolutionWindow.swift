@@ -250,9 +250,9 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
     // actually needs: the path, repo or owner they have to go and look at. The command gets the
     // remaining width because copying it is the point of the window.
     private static let columns: [(id: String, title: String, width: CGFloat)] = [
-        ("title", "Needs fixing", 330),
-        ("path", "Where", 240),
-        ("command", "Command to copy", 260),
+        ("title", "Needs fixing", ResolutionWindowMetrics.columnWidths[0]),
+        ("path", "Where", ResolutionWindowMetrics.columnWidths[1]),
+        ("command", "Command to copy", ResolutionWindowMetrics.columnWidths[2]),
     ]
     /// The bytes of `resolutions.json` the outline was last built from. Nil before the first
     /// build and when the file could not be read, which a later read can then differ from.

@@ -4,6 +4,10 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [Unreleased]
 
+- A light checked before a Setup step was done no longer keeps that answer until its next scheduled run. When the Command Line Tools, AutoPkg, its recipe repos, MacAdmins Python, osquery or the macadmins extension arrive, Downtimer checks the squares that step affects again within seconds, once for steps that arrive together, and their menu rows say *re-checking now that Setup added …* until the check finishes.
+- The Apple square no longer fails for a *Command Line Tools for Xcode* offer that is their install in progress, or the version already installed. Its details say the offer was not counted and why. An offer newer than the Command Line Tools installed still fails the square.
+- A new repository with no remote that you worked in that week no longer fails the Git square. Its unresolved default branch is advisory like its other findings, and the Resolutions row for repositories *in another state* names each one's cause, such as *example: default branch unknown, no upstream (advisory while worked on)*.
+- The Resolutions window opens 1140 points wide with a narrower *Where* column, so *Command to copy* is no longer cut off at the right edge.
 - The disk image is LZMA-compressed (`ULMO`) in place of LZFSE (`ULFO`), so the first download is about 9 MB in place of 13 MB. It opens on macOS 10.15 and later, under Downtimer's floor of macOS 13.
 
 ## [0.1.0+20261227.1320] - 2026-12-27

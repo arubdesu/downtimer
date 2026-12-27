@@ -214,7 +214,10 @@ GIT_CLASS_ORDER: Tuple[Tuple[str, Dict[str, str]], ...] = (
         {
             "walkthrough": "git-default-branch",
             "key": "git-repos.other",
-            "detail": "Detached HEAD, no upstream, a failed fetch, or a git status that failed:",
+            # Each repo is followed by its own cause (`other_cause`), since the four do not share
+            # a remedy and the record says which one it was.
+            "detail": "Detached HEAD, no upstream, a failed fetch, or a git status that failed. "
+            "Each repo, with its cause:",
             "command": "git -C <repo> status",
             "note": "Per-repo judgment; these do not share a remedy.",
         },
@@ -1214,6 +1217,20 @@ def resolve_git_repos(status_path: str, claimed: Optional[Set[str]] = None) -> L
     return git_rows_from_records(repos, git_records_age_note(payload))
 
 
+def other_cause(record: Dict[str, Any]) -> str:
+    """Why a repo filed `other` is there, from its record: its problems when it has any, else
+    the facts recency made advisory (`checks_git.advisory_findings`), saying so."""
+    problems = [str(problem) for problem in record.get("problems") or []]
+    if problems:
+        return ", ".join(problems)
+    facts = [] if record.get("default_branch") else ["default branch unknown"]
+    if record.get("tracking_note"):
+        facts.append(str(record["tracking_note"]))
+    return ", ".join(facts or ["no problem recorded"]) + (
+        " (advisory while worked on)" if record.get("work_is_recent") else ""
+    )
+
+
 def git_rows_from_records(records: List[Dict[str, Any]], age_note: str) -> List[Resolution]:
     """The git-repos rows for `records`, one per remediation class and blocking part.
 
@@ -1245,6 +1262,16 @@ def git_rows_from_records(records: List[Dict[str, Any]], age_note: str) -> List[
     for state, spec, repos in parts:
         names = sorted(str(r.get("name", "")) for r in repos)
         detail = spec["detail"] + " " + ", ".join(names)
+        if state == "other":
+            # Comprehension: "<name>: <cause>" per repo, in name order.
+            detail = (
+                spec["detail"]
+                + " "
+                + "; ".join(
+                    "{}: {}".format(repo.get("name", ""), other_cause(repo))
+                    for repo in sorted(repos, key=lambda r: str(r.get("name", "")))
+                )
+            )
         command = spec["command"]
         # The class's title, by its key in `text_keys.TITLES`.
         key = spec["key"]

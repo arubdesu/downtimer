@@ -1205,11 +1205,31 @@ final class ResolutionWindowGeometryTests: XCTestCase {
         XCTAssertGreaterThan(label.intrinsicContentSize.height, wide)
     }
 
+    @MainActor
     func testTheDefaultWidthFitsTheColumnsBesideTheSidebar() {
-        let columns: CGFloat = 330 + 240 + 260
+        // Measured on an outline built as the window builds it: the column widths alone left out
+        // the inset style's padding and the space between columns, 66pt, and the window cut
+        // *Command to copy* at its right edge on a VM on 2026-12-27.
+        let table = NSOutlineView()
+        table.style = .inset
+        table.columnAutoresizingStyle = .noColumnAutoresizing
+        for (index, width) in ResolutionWindowMetrics.columnWidths.enumerated() {
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("\(index)"))
+            column.width = width
+            table.addTableColumn(column)
+        }
+        table.outlineTableColumn = table.tableColumns.first
         let chrome = sidebarInset + ResolutionWindowMetrics.sidebarWidth + gap + trailingInset
-        XCTAssertGreaterThanOrEqual(
-            ResolutionWindowMetrics.defaultContentWidth, columns + chrome,
+        let scroll = NSScrollView(frame: NSRect(
+            x: 0, y: 0, width: ResolutionWindowMetrics.defaultContentWidth - chrome, height: 300
+        ))
+        scroll.borderType = .bezelBorder
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = table
+        table.tile()
+        XCTAssertLessThanOrEqual(
+            table.frame.width, scroll.contentView.frame.width,
             "the table would be clipped at the default size"
         )
     }

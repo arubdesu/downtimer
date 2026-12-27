@@ -1808,6 +1808,13 @@ SAFARI_UPDATE = (
     "* Label: Safari27.1GoldenGateAuto-27.1\n"
     "\tTitle: Safari, Version: 27.1, Size: 159110KiB, Recommended: YES, \n"
 )
+# The label a macOS 27.3.1 VM listed on 2026-12-27 while `xcode-select --install` ran; the
+# attribute line is illustrative.
+CLT_UPDATE = (
+    "* Label: Command Line Tools for Xcode 27.3-27.3\n"
+    "\tTitle: Command Line Tools for Xcode 27.3, Version: 27.3, Size: 912345KiB, "
+    "Recommended: YES, \n"
+)
 # A `-` line: offered, not recommended. The shape is the `*` one's; no `-` line has been seen
 # on this Mac, so the content is illustrative.
 OPTIONAL_UPDATE = (
@@ -1848,6 +1855,20 @@ class OfferedAppleUpdates(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Nor the host's Command Line Tools: no marker and no receipt unless a test writes one.
+        self.clt_marker = os.path.join(self.support, "installondemand.in-progress")
+        self.clt_receipt = os.path.join(self.support, "com.apple.pkg.CLTools_Executables.plist")
+        for name, path in (
+            ("CLT_INSTALL_MARKER", self.clt_marker),
+            ("CLT_RECEIPT", self.clt_receipt),
+        ):
+            clt_patcher = unittest.mock.patch.object(checks_apple, name, path)
+            clt_patcher.start()
+            self.addCleanup(clt_patcher.stop)
+
+    def install_clt(self, version: str) -> None:
+        with open(self.clt_receipt, "wb") as handle:
+            plistlib.dump({"PackageVersion": version}, handle)
 
     def scan(self, stdout: str, code: int = 0) -> Tuple[List[str], List[Any]]:
         fake, _ = scripted_run([(code, stdout, "")])
@@ -2233,6 +2254,53 @@ class OfferedAppleUpdates(unittest.TestCase):
         updates = checks_apple.parse_offered_updates(output)
         self.assertEqual(
             (updates[0]["title"], updates[0]["version"]), ("Command Line Tools, beta 2", "27.1")
+        )
+
+    def test_the_command_line_tools_being_installed_fail_nothing(self) -> None:
+        # The VM of 2026-12-27: Setup's first step was installing them when the light scanned.
+        with open(self.clt_marker, "w"):
+            pass
+        details, failures = self.scan(LIST_HEADER + CLT_UPDATE)
+        self.assertEqual(failures, [])
+        self.assertEqual(
+            details[0],
+            "softwareupdate offers: Command Line Tools for Xcode 27.3-27.3, not counted: "
+            "the Command Line Tools are being installed",
+        )
+        self.assertEqual(
+            self.published()["updates"][0]["installing"],
+            "the Command Line Tools are being installed",
+        )
+        self.publish_light(failures)
+        self.assertEqual(self.rows(), [], "a passing light owns no row")
+
+    def test_an_offer_of_the_installed_version_is_the_install_that_just_landed(self) -> None:
+        self.install_clt("27.3.0.0.1796019205")
+        details, failures = self.scan(LIST_HEADER + CLT_UPDATE)
+        self.assertEqual(failures, [])
+        self.assertTrue(
+            details[0].endswith("the Command Line Tools 27.3.0.0.1796019205 are installed")
+        )
+
+    def test_with_no_tools_installed_the_offer_installs_them(self) -> None:
+        _, failures = self.scan(LIST_HEADER + CLT_UPDATE)
+        self.assertEqual(failures, [])
+
+    def test_a_newer_command_line_tools_update_still_fails_the_light(self) -> None:
+        # Decision 54 unchanged: installed tools older than the offer are an update to install.
+        self.install_clt("27.2.0.0.1")
+        _, failures = self.scan(LIST_HEADER + CLT_UPDATE + SAFARI_UPDATE)
+        self.assertEqual(failures[0]["count"], 2)
+
+    def test_the_row_leaves_out_an_install_in_progress_beside_a_real_update(self) -> None:
+        with open(self.clt_marker, "w"):
+            pass
+        _, failures = self.scan(LIST_HEADER + CLT_UPDATE + SAFARI_UPDATE)
+        self.assertEqual(failures[0]["count"], 1)
+        self.publish_light(failures)
+        rows = self.rows()
+        self.assertEqual(
+            [entry["path"] for entry in rows[0]["items"]], ["Safari27.1GoldenGateAuto-27.1"]
         )
 
     def test_a_recheck_cannot_answer_and_says_the_light_must_run(self) -> None:

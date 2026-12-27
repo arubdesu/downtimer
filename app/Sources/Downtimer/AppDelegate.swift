@@ -45,9 +45,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// every time the status menu opens (`applyProbe`): with `managed_python3` missing no daemon
     /// runs, so nothing else could say setup is incomplete.
     private var toolProbe = ToolProbe.Result.unprobed
-    /// Set once this run started the first check because MacAdmins Python arrived, so it starts
-    /// only once.
-    private var firstCheckStarted = false
+    /// The lights waiting to re-run, or re-running, because a Setup step arrived (`applyProbe`).
+    private var setupRechecks = SetupRecheck.Queue()
+    /// Fires once to start the waiting re-checks; nil while none is scheduled.
+    private var setupRecheckTimer: Timer?
     /// The last action chosen from the *Setup* submenu, which its row confirms on the next open.
     private var setupPerformed: SetupSteps.Action?
     private var animationTimer: Timer?
@@ -305,6 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         RecheckRunner.stopRunning()
         stopWatchingSupportDirectory()
         refreshTimer?.invalidate()
+        setupRecheckTimer?.invalidate()
         animationTimer?.invalidate()
         handOffTimer?.invalidate()
     }
@@ -348,28 +350,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Takes a fresh probe: drops a *Setup* action's confirmation once its step is present, and
-    /// starts every enabled light's check, once, when MacAdmins Python has just arrived, so a
-    /// new Mac shows lights without anybody finding *Run all checks*. The agents' own runs wait
-    /// out their interval after a launch whose checks found no interpreter.
+    /// queues a re-check of every enabled light a step that just arrived feeds
+    /// (`SetupRecheck.arrivals`), so a light run before a tool was installed does not keep that
+    /// answer until its agent's next run. MacAdmins Python arriving queues every light, so a new
+    /// Mac shows lights without anybody finding *Run all checks*.
     private func applyProbe(_ probe: ToolProbe.Result) {
         let previous = toolProbe
         toolProbe = probe
         setupPerformed = SetupSteps.stillPending(setupPerformed, rows: SetupSteps.rows(probe: probe))
-        if Self.interpreterArrived(previous: previous, current: probe), !firstCheckStarted {
-            firstCheckStarted = true
-            logAgentLine("Downtimer: setup: MacAdmins Python arrived; starting the first check")
-            runCheckNow()
+        setupRechecks.settle(busy: busyLights)
+        let arrivals = SetupRecheck.arrivals(
+            previous: previous, current: probe,
+            enabled: AppConfig.enabledLights(gitEnabled: gitLightEnabled)
+        )
+        guard !arrivals.lights.isEmpty else { return }
+        setupRechecks.add(arrivals)
+        logAgentLine(
+            "Downtimer: setup: \(arrivals.names.joined(separator: ", ")) arrived; re-checking "
+                + arrivals.lights.joined(separator: ", ")
+        )
+        scheduleSetupRechecks(after: SetupRecheck.settleDelay)
+    }
+
+    /// One timer for every waiting re-check, so steps that arrive together start one run each.
+    private func scheduleSetupRechecks(after delay: TimeInterval) {
+        guard setupRecheckTimer == nil else { return }
+        setupRecheckTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { _ in
+            Task { @MainActor in
+                self.setupRecheckTimer = nil
+                self.startSetupRechecks()
+            }
         }
     }
 
-    /// True when the previous probe found no interpreter and this one finds it: the moment
-    /// checks can first run. An unprobed previous result is not a missing one, so a launch with
-    /// the interpreter in place starts nothing here.
-    static func interpreterArrived(previous: ToolProbe.Result, current: ToolProbe.Result) -> Bool {
-        previous.interpreterMissing && !current.interpreterMissing
-            && current.findings.contains {
-                $0.tool.requiredBy == ToolProbe.pythonRequiredBy && $0.isPresent
-            }
+    /// Starts the waiting re-checks that are due, as *Run all checks* starts a light, and
+    /// schedules a look at the rest.
+    private func startSetupRechecks() {
+        let taken = setupRechecks.take(busy: busyLights, now: Date())
+        if !taken.launch.isEmpty {
+            runCheck(keys: taken.launch, labels: lightLabels)
+        }
+        if let retry = taken.retryAfter { scheduleSetupRechecks(after: retry) }
+        // A light that failed to start is not running, so its note goes now.
+        setupRechecks.settle(busy: busyLights)
+        renderIcon()
     }
 
     /// Registers the Git agent when the light was turned on, and unregisters it when it was
@@ -1283,6 +1307,13 @@ extension AppDelegate: NSMenuDelegate {
             submenu.addItem(age)
         }
 
+        if let recheck = setupRechecks.note(for: light.key) {
+            let row = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            row.attributedTitle = Typography.menuItem(Self.setupRecheckLine(recheck))
+            row.isEnabled = false
+            submenu.addItem(row)
+        }
+
         for line in Self.failureLines(for: light) {
             let row = NSMenuItem(title: "", action: nil, keyEquivalent: "")
             row.attributedTitle = Typography.menuItem(line)
@@ -1374,9 +1405,15 @@ extension AppDelegate: NSMenuDelegate {
     /// What follows a light's label on its root menu row: the run in flight, else the new
     /// findings, then how many of its reasons are snoozed. The snoozed count is shown even
     /// while the light runs, since it is the one thing that says a pass is not a clean one.
-    static func lightRowSuffix(newFindings: Int, progress: String?, snoozed: Int) -> String {
+    static func lightRowSuffix(
+        newFindings: Int, progress: String?, snoozed: Int, recheck: String? = nil
+    ) -> String {
         var parts: [String] = []
-        if let progress {
+        // A re-check a Setup step started says so ahead of the verdict it is about to replace,
+        // which was reached before that step's tool was there.
+        if let recheck {
+            parts.append(progress.map { "\(recheck), \($0)" } ?? recheck)
+        } else if let progress {
             parts.append("checking, \(progress)")
         } else if newFindings > 0 {
             parts.append("\(newFindings) new")
@@ -1527,6 +1564,13 @@ extension AppDelegate: NSMenuDelegate {
     /// The count is omitted rather than faked when the daemon has published none: a stage that
     /// has not reported yet is early in a run, and *0 of 0* would read as a stall at the one
     /// moment the operator is most likely to be looking.
+    /// The findings submenu's line while a Setup step's re-check waits or runs: the rows under
+    /// it are the answer from before the step, and this is what replaces them.
+    static func setupRecheckLine(_ note: String) -> String {
+        let sentence = note.prefix(1).uppercased() + note.dropFirst()
+        return localized("\(sentence): the lines below are from before")
+    }
+
     static func rescanTitle(label: String, busy: Bool, progress: String?) -> String {
         guard busy else { return "Re-scan \(label) only" }
         guard let progress else { return "Checking \(label) now…" }
@@ -1596,7 +1640,8 @@ extension AppDelegate: NSMenuDelegate {
             let working = busyLights.contains(light.key)
                 ? CheckProgress.load(light: light.key)?.note : nil
             let suffix = Self.lightRowSuffix(
-                newFindings: new, progress: working, snoozed: light.snoozedCount
+                newFindings: new, progress: working, snoozed: light.snoozedCount,
+                recheck: setupRechecks.note(for: light.key)
             )
             item.attributedTitle = Typography.menuVerdict(
                 marker: StatusIndicatorImage.marker(for: state),

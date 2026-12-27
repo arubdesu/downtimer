@@ -83,6 +83,8 @@ GIT_RECORDS_SCHEMA = 2
 # a pushed topic branch is safe to switch, unpushed commits must be pushed first or work is
 # lost, and a dirty tree needs a human to look at what the changes actually are.
 CLASS_CLEAN = "clean"
+# Neither origin/HEAD nor origin/main or origin/master names the remote's default branch.
+NO_DEFAULT_BRANCH_PROBLEM = "no default branch resolvable"
 CLASS_PUSHED_TOPIC = "pushed_topic_branch"
 # Off default, and whether the branch has commits nobody else has could not be established:
 # no upstream to compare against and no `origin/<default>` ref to fall back on. Its own class
@@ -1717,6 +1719,8 @@ def advisory_findings(record: Dict[str, Any]) -> bool:
         return False
     return bool(
         record.get("off_default")
+        # A default branch nothing resolved is forgiven too (`tree_findings`).
+        or not record.get("default_branch")
         or record.get("tracking_note")
         or int(record.get("ahead", 0) or 0) > 0
         or int(record.get("unmerged_commits", 0) or 0) > 0
@@ -2307,7 +2311,11 @@ def tree_findings(branch: str, default_branch: Optional[str], activity: WorkActi
     problems: List[str] = []
     descriptions: List[str] = ["on {}".format(branch)]
     if default_branch is None:
-        problems.append("no default branch resolvable")
+        # Forgiven while somebody works here, as the branch findings below are: a new local
+        # repo with no remote has no remote default to resolve, and on a VM on 2026-12-27 this
+        # one problem failed the square for a repo whose row called its findings advisory.
+        if not work_is_recent:
+            problems.append(NO_DEFAULT_BRANCH_PROBLEM)
         descriptions.append("default branch unknown")
     elif branch != default_branch:
         if not work_is_recent:

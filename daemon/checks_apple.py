@@ -141,6 +141,15 @@ UPDATE_ATTRIBUTES = {
 # names the same update, and is used only when its date says it describes this scan.
 SOFTWAREUPDATE_PREFERENCES = "/Library/Preferences/com.apple.SoftwareUpdate.plist"
 PREFERENCES_SCAN_DATE_KEYS = ("LastSuccessfulDate", "LastFullSuccessfulDate")
+# A Command Line Tools offer is an update decision 54 fails the light for only while the tools
+# are installed, older than the offer and not being installed. `xcode-select --install` creates
+# the marker for as long as its install runs, and softwareupdate lists the tools because of it, so
+# a scan on a new Mac in the middle of Setup's first step saw `Command Line Tools for Xcode
+# 27.3-27.3` offered and failed the square for the install the person had just started (a VM,
+# 2026-12-27). The receipt is the installed package's, its `PackageVersion` the tools' version.
+CLT_LABEL_PREFIX = "Command Line Tools"
+CLT_INSTALL_MARKER = "/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress"
+CLT_RECEIPT = "/Library/Apple/System/Library/Receipts/com.apple.pkg.CLTools_Executables.plist"
 OFFERED_UPDATES_NAME = "apple-updates.json"
 OFFERED_UPDATES_SCHEMA = 1
 MDLS = "/usr/bin/mdls"
@@ -1352,18 +1361,22 @@ def check_softwareupdate(
     entries, preferences_note = read_recommended_updates(SOFTWAREUPDATE_PREFERENCES, scan_started)
     unmatched = attach_recommended_updates(updates, entries)
     compare_with_sofa(updates, sofa_latest_by_major(cache_dir, feed_url))
+    mark_installing_command_line_tools(updates, CLT_INSTALL_MARKER, CLT_RECEIPT)
     publish_offered_updates(
         cache_dir, updates, running_macos, preferences=preferences_note, unmatched=unmatched
     )
-    not_recommended = sum(1 for update in updates if update["listed_as"] == LISTED_AS["-"])
-    # Comprehension: one detail line per record, the `-` ones saying so.
+    # Comprehension: one detail line per record, the `-` ones and the installing ones saying so.
     details = [
-        "softwareupdate offers{}: {}".format(
+        "softwareupdate offers{}: {}{}".format(
             " (not recommended)" if update["listed_as"] == LISTED_AS["-"] else "",
             update["label"],
+            ", not counted: " + update["installing"] if update["installing"] else "",
         )
         for update in updates
     ]
+    # Comprehension: the records the light fails for, every one but an install in progress.
+    updates = [update for update in updates if not update["installing"]]
+    not_recommended = sum(1 for update in updates if update["listed_as"] == LISTED_AS["-"])
     if preferences_note:
         details.append("softwareupdate preferences not used: " + preferences_note)
     if unmatched:
@@ -1371,6 +1384,8 @@ def check_softwareupdate(
             "softwareupdate preferences recommend, unmatched to any listed label: "
             + "; ".join(unmatched)
         )
+    if not updates:
+        return details, []
     return (
         details,
         [
@@ -1385,6 +1400,41 @@ def check_softwareupdate(
             )
         ],
     )
+
+
+def mark_installing_command_line_tools(
+    updates: List[Dict[str, Any]], marker_path: str, receipt_path: str
+) -> None:
+    """Sets every record's `installing`: why a Command Line Tools offer is the install itself.
+
+    "" for every other record, and for a Command Line Tools offer newer than the tools installed
+    while no install runs, which is an update and fails the light under decision 54. Otherwise
+    the reason: the install marker exists, no tools are installed, or the installed tools are
+    already the offered version, as when the receipt landed after the scan listed the offer.
+    """
+    installed = read_package_version(receipt_path)
+    for update in updates:
+        update["installing"] = ""
+        name = str(update.get("title") or update.get("label") or "")
+        if not name.startswith(CLT_LABEL_PREFIX):
+            continue
+        offered = str(update.get("version") or "")
+        if os.path.exists(marker_path):
+            update["installing"] = "the Command Line Tools are being installed"
+        elif not installed:
+            update["installing"] = "the Command Line Tools are not installed, so this installs them"
+        elif offered and not dtcommon.version_is_below(installed, offered):
+            update["installing"] = "the Command Line Tools {} are installed".format(installed)
+
+
+def read_package_version(receipt_path: str) -> str:
+    """A package receipt's `PackageVersion`, or "" when there is no readable receipt."""
+    try:
+        with open(receipt_path, "rb") as handle:
+            contents = plistlib.load(handle)
+    except dtcommon.PLIST_READ_ERRORS:
+        return ""
+    return str(contents.get("PackageVersion", "")) if isinstance(contents, dict) else ""
 
 
 def parse_offered_updates(combined: str) -> List[Dict[str, Any]]:

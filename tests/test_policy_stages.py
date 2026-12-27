@@ -9,12 +9,14 @@ answered it. Each is asked directly here, with every reader the stage calls answ
 a throwaway repo, as is which packages a suite component owns.
 """
 
+import os
 import unittest
 import unittest.mock
 from typing import Any, Dict, List
 
 import checks_autopkg
 import checks_git
+import resolvers_git
 import rosetta
 import test_upstream_state
 from git_binary import GIT
@@ -110,6 +112,40 @@ class TreeFindings(unittest.TestCase):
     def test_an_unread_tree_is_a_problem_not_clean(self) -> None:
         found = checks_git.tree_findings("main", "main", self.activity(-1))
         self.assertEqual(found["problems"], [checks_git.STATUS_UNREAD_PROBLEM])
+
+    def test_an_unresolved_default_branch_is_advisory_while_somebody_works_here(self) -> None:
+        # The VM repo of 2026-12-27: `git init`, one commit, no remote. Its row called its
+        # findings advisory while this one problem failed the square.
+        recent: checks_git.WorkActivity = {**self.activity(0), "work_is_recent": True}
+        found = checks_git.tree_findings("main", None, recent)
+        self.assertEqual(found["problems"], [])
+        self.assertIn("default branch unknown", found["descriptions"])
+        quiet = checks_git.tree_findings("main", None, self.activity(0))
+        self.assertEqual(quiet["problems"], [checks_git.NO_DEFAULT_BRANCH_PROBLEM])
+
+
+class ANewLocalRepoDoesNotFailTheLight(test_upstream_state.ThrowawayRepos):
+    def test_a_repo_with_no_remote_committed_to_today_counts_nowhere(self) -> None:
+        work = os.path.join(self.root, "example")
+        self.run_git(self.root, "init", "-q", work)
+        self.run_git(work, "commit", "-q", "--allow-empty", "-m", "first")
+        problems, description, record = checks_git.inspect_repo(work, False, GIT)
+        self.assertEqual(problems, [], description)
+        self.assertIn("so its findings are advisory", description)
+        self.assertFalse(checks_git.counts_toward_light(record, set()))
+        self.assertTrue(checks_git.advisory_findings(record), "its row stays, as optional")
+        self.assertEqual(record["remediation_class"], checks_git.CLASS_OTHER)
+        rows = resolvers_git.git_rows_from_records([record], "")
+        self.assertEqual(
+            [(row["title_key"], row["blocks_light"]) for row in rows], [("git-repos.other", False)]
+        )
+        # The row names the cause the record has, not the four the class can stand for.
+        self.assertTrue(
+            rows[0]["detail"].endswith(
+                "example: default branch unknown, no upstream (advisory while worked on)"
+            ),
+            rows[0]["detail"],
+        )
 
 
 class OneStatusIsAskedOnce(test_upstream_state.ThrowawayRepos):

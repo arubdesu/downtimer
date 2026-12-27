@@ -544,7 +544,7 @@ private final class ForcedPreferences: PreferenceStore {
 /// The VM case of 2026-12-26: a tool installed after the menu's last probe. The menu, its
 /// *Setup* submenu and the setup bar read a fresh probe on every open (`AppDelegate.applyProbe`
 /// from `menuNeedsUpdate`), so the next open drops the step, clears its confirmation and fills
-/// its segment, and MacAdmins Python arriving starts the first check once.
+/// its segment, and MacAdmins Python arriving queues every light's check (`SetupRecheck`).
 @MainActor
 final class SetupFreshProbeTests: XCTestCase {
     func testAToolInstalledAfterTheLastProbeLeavesTheMenuOnTheNextOpen() throws {
@@ -579,10 +579,10 @@ final class SetupFreshProbeTests: XCTestCase {
         XCTAssertEqual(
             SetupSteps.stillPending(copied, rows: SetupSteps.rows(probe: before)), copied
         )
-        XCTAssertTrue(AppDelegate.interpreterArrived(previous: before, current: after))
-        XCTAssertFalse(AppDelegate.interpreterArrived(previous: after, current: after))
+        XCTAssertTrue(SetupRecheck.interpreterArrived(previous: before, current: after))
+        XCTAssertFalse(SetupRecheck.interpreterArrived(previous: after, current: after))
         XCTAssertFalse(
-            AppDelegate.interpreterArrived(previous: .unprobed, current: after),
+            SetupRecheck.interpreterArrived(previous: .unprobed, current: after),
             "a launch with Python in place starts nothing"
         )
     }
@@ -608,5 +608,157 @@ final class SetupFreshProbeTests: XCTestCase {
         XCTAssertEqual(FootprintMenu.placeholder(.running), [
             "No footprint yet: one is recorded when the check running now finishes",
         ])
+    }
+}
+
+/// The VM case of 2026-12-27: the lights ran during Setup, before osquery, the macadmins extension
+/// and AutoPkg, and kept *SOFA not checked* and *autopkg missing* after they were installed. Each
+/// step that arrives re-runs the lights it feeds, coalesced and spaced so it never loops.
+@MainActor
+final class SetupRecheckTests: XCTestCase {
+    let allLights = StatusStore.lightOrder
+    let lightsWithoutGit = AppConfig.enabledLights(gitEnabled: false)
+
+    fileprivate func probe(_ host: FixtureHost) -> ToolProbe.Result {
+        ToolProbe.probe(gitEnabled: false, environment: host.environment)
+    }
+
+    func testOsqueryAndItsExtensionArrivingTogetherReRunTheLightsTheyFeedOnce() {
+        let host = FixtureHost.complete()
+        host.files.remove("/usr/local/bin/osqueryi")
+        host.files.remove("/opt/osquery-extensions/macadmins_extension.ext")
+        let before = probe(host)
+        host.files.insert("/usr/local/bin/osqueryi")
+        host.files.insert("/opt/osquery-extensions/macadmins_extension.ext")
+        let arrivals = SetupRecheck.arrivals(
+            previous: before, current: probe(host), enabled: lightsWithoutGit
+        )
+        XCTAssertEqual(arrivals.names, ["osquery", "the macadmins extension"])
+        XCTAssertEqual(arrivals.lights, ["apple", "thirdparty"])
+        var queue = SetupRecheck.Queue()
+        queue.add(arrivals)
+        XCTAssertEqual(
+            queue.note(for: "apple"),
+            "re-checking now that Setup added osquery and the macadmins extension"
+        )
+        let now = Date()
+        let taken = queue.take(busy: [], now: now)
+        XCTAssertEqual(taken.launch, ["apple", "thirdparty"])
+        XCTAssertNil(taken.retryAfter, "nothing is left waiting")
+        XCTAssertEqual(queue.take(busy: [], now: now).launch, [], "one run per arrival")
+        queue.settle(busy: ["apple"])
+        XCTAssertNotNil(queue.note(for: "apple"), "said until its run ends")
+        XCTAssertNil(queue.note(for: "thirdparty"))
+    }
+
+    func testAutoPkgThenItsRecipeReposEachReRunTheThirdPartyLight() {
+        let host = FixtureHost.complete()
+        host.files.remove("/usr/local/bin/autopkg")
+        host.autopkgPreferences = [:]
+        let missing = probe(host)
+        host.files.insert("/usr/local/bin/autopkg")
+        let installed = probe(host)
+        let first = SetupRecheck.arrivals(
+            previous: missing, current: installed, enabled: lightsWithoutGit
+        )
+        XCTAssertEqual(first, SetupRecheck.Arrivals(names: ["AutoPkg"], lights: ["thirdparty"]))
+        host.addRecipeRepos(ToolProbe.setupRecipeRepos)
+        let added = SetupRecheck.arrivals(
+            previous: installed, current: probe(host), enabled: lightsWithoutGit
+        )
+        XCTAssertEqual(
+            added, SetupRecheck.Arrivals(names: ["AutoPkg's recipe repos"], lights: ["thirdparty"])
+        )
+    }
+
+    func testTheCommandLineToolsReRunTheAppleLightAndTheGitLightOnlyWhenItIsOn() {
+        let host = FixtureHost.complete()
+        host.files.remove(ToolProbe.commandLineToolsGit)
+        let before = probe(host)
+        host.files.insert(ToolProbe.commandLineToolsGit)
+        let after = probe(host)
+        XCTAssertEqual(
+            SetupRecheck.arrivals(previous: before, current: after, enabled: allLights).lights,
+            ["apple", "git"]
+        )
+        XCTAssertEqual(
+            SetupRecheck.arrivals(previous: before, current: after, enabled: lightsWithoutGit)
+                .lights,
+            ["apple"]
+        )
+    }
+
+    func testMacAdminsPythonArrivingReRunsEveryEnabledLight() {
+        let host = FixtureHost.complete()
+        host.files.remove("/usr/local/bin/managed_python3")
+        let before = probe(host)
+        host.files.insert("/usr/local/bin/managed_python3")
+        let arrivals = SetupRecheck.arrivals(
+            previous: before, current: probe(host), enabled: lightsWithoutGit
+        )
+        XCTAssertEqual(arrivals.lights, lightsWithoutGit)
+    }
+
+    func testNothingArrivesAtLaunchOnAPreferenceOrWithoutTheInterpreter() {
+        let host = FixtureHost.complete()
+        let complete = probe(host)
+        XCTAssertEqual(
+            SetupRecheck.arrivals(previous: .unprobed, current: complete, enabled: allLights),
+            SetupRecheck.Arrivals(), "a launch with every tool in place starts nothing"
+        )
+        // A path a preference names is a changed setting, which never starts a run.
+        host.overrides["osqueryi"] = "/opt/elsewhere/osqueryi"
+        let elsewhere = probe(host)
+        host.files.insert("/opt/elsewhere/osqueryi")
+        XCTAssertTrue(
+            SetupRecheck.arrivals(previous: complete, current: elsewhere, enabled: allLights)
+                .lights.isEmpty
+        )
+        // No check runs without the interpreter, so nothing is queued for it.
+        let noPython = FixtureHost.complete()
+        noPython.files.remove("/usr/local/bin/managed_python3")
+        noPython.files.remove("/usr/local/bin/autopkg")
+        let before = probe(noPython)
+        noPython.files.insert("/usr/local/bin/autopkg")
+        XCTAssertTrue(
+            SetupRecheck.arrivals(previous: before, current: probe(noPython), enabled: allLights)
+                .lights.isEmpty
+        )
+    }
+
+    func testABusyLightWaitsAndALightReCheckedRecentlyWaitsOutTheSpacing() {
+        var queue = SetupRecheck.Queue()
+        let now = Date()
+        queue.add(SetupRecheck.Arrivals(names: ["AutoPkg"], lights: ["thirdparty"]))
+        let busy = queue.take(busy: ["thirdparty"], now: now)
+        XCTAssertEqual(busy.launch, [])
+        XCTAssertEqual(busy.retryAfter, SetupRecheck.busyRetry)
+        XCTAssertEqual(queue.take(busy: [], now: now).launch, ["thirdparty"])
+        queue.add(SetupRecheck.Arrivals(names: ["AutoPkg's recipe repos"], lights: ["thirdparty"]))
+        let spaced = queue.take(busy: [], now: now.addingTimeInterval(30))
+        XCTAssertEqual(spaced.launch, [])
+        XCTAssertEqual(spaced.retryAfter, SetupRecheck.minimumSpacing - 30)
+        XCTAssertEqual(
+            queue.take(busy: [], now: now.addingTimeInterval(SetupRecheck.minimumSpacing)).launch,
+            ["thirdparty"]
+        )
+    }
+
+    func testTheMenuSaysTheLightIsBeingReChecked() {
+        let note = SetupRecheck.note(names: ["AutoPkg"])
+        XCTAssertEqual(
+            AppDelegate.lightRowSuffix(newFindings: 2, progress: nil, snoozed: 0, recheck: note),
+            " — re-checking now that Setup added AutoPkg"
+        )
+        XCTAssertEqual(
+            AppDelegate.lightRowSuffix(
+                newFindings: 0, progress: "12 of 40 apps", snoozed: 0, recheck: note
+            ),
+            " — re-checking now that Setup added AutoPkg, 12 of 40 apps"
+        )
+        XCTAssertEqual(
+            AppDelegate.setupRecheckLine(note),
+            "Re-checking now that Setup added AutoPkg: the lines below are from before"
+        )
     }
 }

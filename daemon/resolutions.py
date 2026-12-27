@@ -5283,6 +5283,8 @@ def resolve_apple_updates(status_path: str) -> List[Resolution]:
     if not snoozes.measured_failing(apple) or not reasons:
         return []
     updates, running, not_listed = read_offered_updates(status_path)
+    # Comprehension: an install in progress is recorded and fails nothing, so it is no item here.
+    updates = [update for update in updates if not update.get("installing")]
     note = (
         "Opens Software Update in System Settings, where each update installs. {} is the "
         "command-line form; it asks for an administrator's password and restarts the Mac. The "
