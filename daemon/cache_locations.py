@@ -48,7 +48,8 @@ ASKED_TOOLS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
     "npm": (("npm",), ("config", "get", "cache")),
 }
 # Never asked from here: Apple's `/usr/bin/pip3` is an xcode-select shim, and on a Mac without the
-# Command Line Tools running it opens their installer.
+# Command Line Tools running it opens their installer. Tested on the directory a binary really
+# lives in too, so a link elsewhere on the PATH to the shim is not asked either.
 SKIPPED_DIRECTORIES = ("/usr/bin",)
 # Pointed elsewhere by tests/host_guard.py, so a test never reads the developer's own caches.
 HOME: str = os.path.expanduser("~")
@@ -204,6 +205,8 @@ def first_on_path(names: Sequence[str], search_path: Sequence[str]) -> str:
             continue
         for name in names:
             candidate = os.path.join(directory, name)
+            if os.path.dirname(os.path.realpath(candidate)) in SKIPPED_DIRECTORIES:
+                continue
             if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 return candidate
     return ""

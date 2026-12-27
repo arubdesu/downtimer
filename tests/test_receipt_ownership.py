@@ -151,12 +151,78 @@ class TheInventoryReadsPastAForeignReceipt(unittest.TestCase):
 
     def test_the_os_copy_is_asked_its_version_through_the_daemons_runner(self) -> None:
         # `dtcommon.run`, so the flag runs in a session of its own, recorded and stopped by group,
-        # not through binary_version's pid-only `subprocess.run`.
+        # not through binary_version's pid-only `subprocess.run`. Named, so it may be run.
         self.bundled_at = "/usr/bin/desktoppr"
-        tool = self.inventory([], TOOL_IDENTIFIER)
+        with self.signed_as("com.apple.desktoppr"):
+            tool = self.inventory(["desktoppr"], TOOL_IDENTIFIER)
         self.assertEqual(tool["os_bundled_version"], "0.5")
         asked = [runner for path, runner in self.flag_asked if path == self.bundled_at]
         self.assertEqual(asked, [cli_tools.dtcommon.run])
+
+    def signed_as(self, identifier: str) -> ContextManager[Any]:
+        """Every `codesign -dv` answering Apple's platform signature with `identifier`."""
+        return unittest.mock.patch.object(
+            cli_tools,
+            "read_signing_identity",
+            return_value=(cli_tools.SIGNING_APPLE_OS, identifier),
+        )
+
+    def test_a_discovered_tools_os_copy_is_never_run(self) -> None:
+        # Homebrew's openssh first on the PATH: running Apple's /usr/bin/ssh with `version`
+        # connects to a host named `version` and runs the operator's ssh config.
+        self.tool_path = self.rename_tool("ssh")
+        self.bundled_at = "/usr/bin/ssh"
+        with self.signed_as("com.apple.ssh"):
+            tool = self.inventory([], TOOL_IDENTIFIER)
+        self.assertEqual(tool["os_bundled_at"], "/usr/bin/ssh", "still reported as shadowed")
+        self.assertEqual(tool["os_bundled_version"], "")
+        self.assertEqual([path for path, _ in self.flag_asked if path == self.bundled_at], [])
+
+    def test_a_named_tools_os_copy_is_not_run_when_it_is_the_developer_shim(self) -> None:
+        # Homebrew's python3 first on the PATH and named: Apple's /usr/bin/python3 is the shim,
+        # which opens the Command Line Tools installer on a Mac without them.
+        self.tool_path = self.rename_tool("python3")
+        self.bundled_at = "/usr/bin/python3"
+        with self.signed_as(cli_tools.XCODE_TOOL_SHIM_IDENTIFIER):
+            tool = self.inventory(["python3"], TOOL_IDENTIFIER)
+        self.assertEqual(tool["os_bundled_version"], "")
+        self.assertEqual([path for path, _ in self.flag_asked if path == self.bundled_at], [])
+
+    def rename_tool(self, name: str) -> str:
+        """The fixture executable under another name; the new path."""
+        renamed = os.path.join(self.bin, name)
+        os.rename(self.tool_path, renamed)
+        return renamed
+
+
+class TheDeveloperShimIsNeverRun(unittest.TestCase):
+    """`cli_tools.read_version`, which every version flag in the inventory goes through."""
+
+    def test_a_named_tool_resolving_to_the_shim_is_read_without_running_it(self) -> None:
+        def refuse(*_: Any) -> Tuple[str, str, str]:
+            raise AssertionError("the shim was executed")
+
+        with (
+            unittest.mock.patch.object(
+                cli_tools,
+                "read_signing_identity",
+                return_value=(cli_tools.SIGNING_APPLE_OS, cli_tools.XCODE_TOOL_SHIM_IDENTIFIER),
+            ),
+            unittest.mock.patch.object(binary_version, "read_version", refuse),
+            (
+                unittest.mock.patch.object(
+                    binary_version, "read_version_without_executing", return_value=("", "", "")
+                )
+            ),
+        ):
+            self.assertEqual(cli_tools.read_version("/usr/bin/python3"), ("", "", ""))
+
+    def test_a_file_outside_the_system_directories_costs_no_codesign(self) -> None:
+        def refuse(*_: Any) -> Tuple[str, str]:
+            raise AssertionError("codesign was asked")
+
+        with unittest.mock.patch.object(cli_tools, "read_signing_identity", refuse):
+            self.assertFalse(cli_tools.developer_shim("/opt/homebrew/bin/python3"))
 
 
 class TheSweptReceiptIsHeldToTheSameTest(unittest.TestCase):

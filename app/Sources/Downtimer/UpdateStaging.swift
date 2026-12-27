@@ -344,6 +344,29 @@ enum UpdateRunLocks {
     static func release(_ handles: [Int32]) {
         handles.forEach { close($0) }
     }
+
+    /// `checks.lock` exclusively, without waiting: busy while any `Downtimer Checks` run holds it
+    /// shared, which it does from before its start delay until it exits (`artifacts.checks_lock`).
+    /// A run lock is taken only once a light starts, so without this an install swapped the bundle
+    /// under a run asleep in its start delay of up to 30 minutes, which then imported the rest of
+    /// the daemon from the new build. Only the install waits for it: a rollback, an undo and a
+    /// recovery do not, since a sleeping run of a failed build could hold them past the watcher's
+    /// wait, and a run that wakes in a replaced bundle stops by itself (`replaced_since_start`).
+    static func takeWaitingChecks(in directory: URL) -> Result<Int32, Busy> {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = directory.appendingPathComponent(checksLockName).path
+        let handle = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
+        guard handle >= 0 else {
+            return .failure(Busy(text: "\(path): \(String(cString: strerror(errno)))"))
+        }
+        guard flock(handle, LOCK_EX | LOCK_NB) == 0 else {
+            close(handle)
+            return .failure(Busy(text: "a scheduled check is waiting to start or running"))
+        }
+        return .success(handle)
+    }
+
+    static let checksLockName = "checks.lock"
 }
 
 /// The update directory's own lock, a `flock` on `update.lock`, taken without waiting.
@@ -375,21 +398,30 @@ enum UpdateDirectoryLock {
         return .success(handle)
     }
 
-    /// The directory lock, then every run lock, in that order everywhere; nil handles on busy.
+    /// The directory lock, then `checks.lock` when `waitingChecks` is set, then every run lock, in
+    /// that order everywhere; nil handles on busy.
     static func takeWithRunLocks(
-        _ layout: UpdateLayout, lockDirectory: URL
+        _ layout: UpdateLayout, lockDirectory: URL, waitingChecks: Bool = false
     ) -> Result<[Int32], UpdateRunLocks.Busy> {
-        let directory: Int32
+        var held: [Int32] = []
         switch take(layout) {
         case .failure(let busy): return .failure(busy)
-        case .success(let handle): directory = handle
+        case .success(let handle): held.append(handle)
+        }
+        if waitingChecks {
+            switch UpdateRunLocks.takeWaitingChecks(in: lockDirectory) {
+            case .failure(let busy):
+                UpdateRunLocks.release(held)
+                return .failure(busy)
+            case .success(let handle): held.append(handle)
+            }
         }
         switch UpdateRunLocks.takeAll(in: lockDirectory) {
         case .failure(let busy):
-            close(directory)
+            UpdateRunLocks.release(held)
             return .failure(busy)
         case .success(let handles):
-            return .success([directory] + handles)
+            return .success(held + handles)
         }
     }
 }
@@ -1030,7 +1062,9 @@ struct UpdateInstaller {
         )
         if case .refused(let why) = verdict { return .failed("the staged bundle: \(why)") }
         let handles: [Int32]
-        switch UpdateDirectoryLock.takeWithRunLocks(layout, lockDirectory: lockDirectory) {
+        // `checks.lock` too: a scheduled check asleep in its start delay defers the swap, and the
+        // automatic restart's retry timer, or the next click, asks again.
+        switch UpdateDirectoryLock.takeWithRunLocks(layout, lockDirectory: lockDirectory, waitingChecks: true) {
         case .failure(let busy): return .deferred(busy.text)
         case .success(let taken): handles = taken
         }
