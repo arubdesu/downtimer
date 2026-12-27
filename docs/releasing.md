@@ -162,9 +162,9 @@ A stop before the first upload's Return, any exit below 36, a declined first upl
 
 ## Change the splash page
 
-The page is `site/index.html` and `site/style.css`. `site/getting-started.html` is made from `docs/getting-started.md`, so never edit it by hand. A release never changes the page, so deploy only when `site/` changes.
+The page's copy is `docs/landing.md`, and its look is `site/style.css`. `site/index.html` is made from `docs/landing.md`, and `site/getting-started.html` from `docs/getting-started.md`, so never edit either by hand. The README's [*The splash page*](../README.md#publishing-an-update-experimental) lists the marks `docs/landing.md` uses for the disclosure, the sections' ids, the download button, the facts list and the footer. A release never changes the page, so deploy only when `site/` changes.
 
-1. Edit `site/index.html` or `site/style.css`. If you changed `docs/getting-started.md`, render it again:
+1. Edit `docs/landing.md`, `docs/getting-started.md` or `site/style.css`. If you changed either document, render the pages again:
 
 ```
 tools/site_pages.py

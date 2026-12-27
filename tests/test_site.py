@@ -3,8 +3,10 @@
 The page's download link is compared with what tools/release.sh prints for its Downtimer.dmg
 upload in a dry run against fakes (test_release_script's fixture), so the page and the release
 cannot name different objects. Every page is parsed for scripts, inline styles, external origins
-and local references, every rendered page is regenerated from its source, and the build's source
-fingerprint is shown to ignore site/ so that editing the page never marks an installed build stale.
+and local references, every page is regenerated from its source in docs/ (the splash page from
+docs/landing.md), and the build's source fingerprint is shown to ignore site/ so that editing the
+page never marks an installed build stale. The splash page's wording is checked in index.html,
+which the regeneration test holds equal to what docs/landing.md renders to.
 """
 
 import datetime
@@ -243,9 +245,47 @@ class TheRenderedPagesMatchTheirSources(unittest.TestCase):
     def test_every_rendered_page_is_what_its_source_renders_to(self) -> None:
         pages = site_pages.render_pages(REPO_ROOT)
         self.assertEqual(site_pages.stale_pages(REPO_ROOT, pages), [])
-        # Every page in site/ is the splash page or a rendered one, so none is edited by hand.
+        # Every page in site/ is rendered, the splash page included, so none is edited by hand.
         rendered = sorted(os.path.basename(page) for page in pages)
-        self.assertEqual(site_pages_on_disk(), sorted(["index.html", *rendered]))
+        self.assertEqual(site_pages_on_disk(), rendered)
+
+    def test_the_splash_page_keeps_its_section_ids(self) -> None:
+        # The guide and outside links name these, such as index.html#updates, so a heading's
+        # rewording in docs/landing.md must not move one.
+        page = Page(os.path.join(SITE, "index.html"))
+        sections = [attributes.get("id") for tag, attributes in page.tags if tag == "section"]
+        self.assertEqual(
+            sections,
+            [
+                "download",
+                "what-it-does",
+                "never",
+                "before-you-install",
+                "updates",
+                "privacy",
+                "source",
+            ],
+        )
+
+    def test_the_download_button_and_the_facts_keep_their_classes(self) -> None:
+        page = Page(os.path.join(SITE, "index.html"))
+        classes = [(tag, attributes.get("class")) for tag, attributes in page.tags]
+        self.assertIn(("a", "button"), classes)
+        self.assertIn(("ul", "facts"), classes)
+        with open(os.path.join(SITE, "index.html")) as handle:
+            self.assertNotIn("{.", handle.read())
+
+    def test_a_landing_section_without_an_id_is_refused(self) -> None:
+        directory = tempfile.mkdtemp(prefix="site-landing-test.")
+        self.addCleanup(shutil.rmtree, directory)
+        shutil.copytree(os.path.join(REPO_ROOT, "docs"), os.path.join(directory, "docs"))
+        landing = os.path.join(directory, site_pages.LANDING_DOCUMENT)
+        with open(landing) as handle:
+            text = handle.read()
+        with open(landing, "w") as handle:
+            handle.write(text.replace("## Updates {#updates}", "## Updates"))
+        with self.assertRaisesRegex(site_pages.SourceError, "has no"):
+            site_pages.render_pages(directory)
 
 
 class TheColorsContrast(unittest.TestCase):

@@ -1,21 +1,24 @@
 #!/usr/bin/env managed_python3
-"""Render the documents the splash page links into site/, as pages the site serves itself.
+"""Render site/'s pages from the documents in docs/, so no page in site/ is edited by hand.
 
-The site serves its own copy of each document it links, so a visitor reads it without leaving
-the page or depending on GitHub's rendering. Each document in SITE_PAGES is rendered into site/
-with the Help book's renderer (tools/help_book.py): it is standard library only, so
-tests/test_site.py can regenerate every page under managed_python3 and fail when one differs
-from its source, and it keeps a fenced command inside a numbered step inside that step, which
-Python-Markdown does not. A relative link to a document the site does not serve renders as its text.
+docs/landing.md becomes the splash page, site/index.html, in a fixed layout: the icon with the
+name and tagline, the AI disclosure, one <section> per `## Heading {#id}`, and the footer. Each
+other document in SITE_PAGES becomes a page of its own, so a visitor reads it without leaving the
+site or depending on GitHub's rendering. Every page is rendered with the Help book's renderer
+(tools/help_book.py): it is standard library only, so tests/test_site.py can regenerate every page
+under managed_python3 and fail when one differs from its source, and it keeps a fenced command
+inside a numbered step inside that step, which Python-Markdown does not. A relative link to a
+document the site does not serve renders as its text.
 
     tools/site_pages.py            # write every page
-    tools/site_pages.py --check    # exit 1, naming the page, if any differs from its source
+    tools/site_pages.py --check    # exit 2, naming the page, if any differs from its source
 """
 
 import argparse
 import datetime
 import html
 import os
+import re
 import sys
 from typing import Dict, List, Sequence
 
@@ -25,21 +28,47 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE_DIRECTORY = "site"
 STYLESHEET = "style.css"
 HOME_PAGE = "index.html"
+LANDING_DOCUMENT = os.path.join("docs", "landing.md")
 # Each rendered page by its source document; a link between two of them points at the page.
-SITE_PAGES = ((os.path.join("docs", "getting-started.md"), "getting-started.html"),)
-# The same policy as index.html's, so a rendered page can load nothing index.html cannot.
+SITE_PAGES = (
+    (LANDING_DOCUMENT, HOME_PAGE),
+    (os.path.join("docs", "getting-started.md"), "getting-started.html"),
+)
+# The splash page's policy; every page has it, so no page can load what another cannot.
 CONTENT_SECURITY_POLICY = "default-src 'self'; img-src 'self'; style-src 'self'"
-EXIT_STALE = 1
+# The landing document's parts: `name: value` lines between two `---` lines first, comments the
+# page drops, each section's heading with its id, and the `---` line the footer follows.
+FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+FRONT_MATTER_FIELDS = ("title", "description")
+COMMENT = re.compile(r"<!--.*?-->\n?", re.S)
+SECTION_HEADING = re.compile(r"^## (.+?) \{#([a-z0-9-]+)\}$")
+FOOTER_RULE = "\n---\n"
+# A paragraph of only `{.name}` gives the next list or paragraph that class, and `{.name}` right
+# after a link gives the link that class.
+BLOCK_CLASS = re.compile(r"<p>\{\.([a-z0-9-]+)\}</p>\n<(ul|ol|p)>")
+LINK_CLASS = re.compile(r'<a href="([^"]*)">([^<]*)</a>\{\.([a-z0-9-]+)\}')
+ICON = '<img src="icon.png" width="160" height="160" alt="The Downtimer app icon">'
+# Exit codes, ascending in the order a run can first reach them.
+EXIT_SOURCE = 1
+EXIT_STALE = 2
+
+
+class SourceError(Exception):
+    """docs/landing.md lacks a part the splash page's layout needs."""
 
 
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--root", default=REPO_ROOT, help="the checkout whose docs are read")
     parser.add_argument(
-        "--check", action="store_true", help="write nothing; exit 1 if a page is stale"
+        "--check", action="store_true", help="write nothing; exit 2 if a page is stale"
     )
     arguments = parser.parse_args(argv)
-    pages = render_pages(arguments.root)
+    try:
+        pages = render_pages(arguments.root)
+    except SourceError as error:
+        print("FATAL: {}".format(error), file=sys.stderr)
+        return EXIT_SOURCE
     stale = stale_pages(arguments.root, pages)
     if arguments.check:
         for page in stale:
@@ -64,10 +93,83 @@ def render_pages(root: str) -> Dict[str, str]:
     for document, page in SITE_PAGES:
         with open(os.path.join(root, document)) as handle:
             markdown = handle.read()
+        if page == HOME_PAGE:
+            # The empty name maps to the page itself, so a link to `#updates` stays a link.
+            pages[os.path.join(SITE_DIRECTORY, page)] = landing_html(markdown, {**links, "": ""})
+            continue
         title = help_book.plain_text(markdown.split("\n", 1)[0].lstrip("#").strip())
         body = help_book.render_markdown(markdown, links, 0)
         pages[os.path.join(SITE_DIRECTORY, page)] = page_html(title, body, document)
     return pages
+
+
+def landing_html(markdown: str, links: Dict[str, str]) -> str:
+    """The splash page from docs/landing.md: front matter, the `#` heading and its tagline, the
+    `>` disclosure, the `## Heading {#id}` sections, and the footer after a `---` line."""
+    found = FRONT_MATTER.match(markdown)
+    if found is None:
+        raise SourceError("{} does not open with --- front matter".format(LANDING_DOCUMENT))
+    # A dict comprehension of each `name: value` line, the value without the quotes YAML allows.
+    fields = {
+        name.strip(): value.strip().strip('"')
+        for name, _, value in (line.partition(":") for line in found.group(1).split("\n"))
+    }
+    missing = [name for name in FRONT_MATTER_FIELDS if not fields.get(name)]
+    if missing:
+        raise SourceError("{}'s front matter has no {}".format(LANDING_DOCUMENT, missing))
+    content = COMMENT.sub("", markdown[found.end() :])
+    main_text, _, footer = content.partition(FOOTER_RULE)
+    # Split at each `## ` line, kept: the hero, then each heading followed by its text.
+    hero, *sections = re.split(r"^(## .*)$", main_text, flags=re.M)
+    name_line, *hero_lines = hero.strip().split("\n")
+    if help_book.heading_level(name_line) != 1:
+        raise SourceError("{} has no # heading before its sections".format(LANDING_DOCUMENT))
+    tagline = " ".join(line.strip() for line in hero_lines if not line.startswith(">"))
+    quoted = "\n".join(line[1:].strip() for line in hero_lines if line.startswith(">"))
+    disclosure = help_book.render_markdown(quoted, links, 0)
+    if not disclosure.startswith("<p><strong>"):
+        raise SourceError("{}'s > disclosure does not open with bold text".format(LANDING_DOCUMENT))
+    disclosure = disclosure.replace("<strong>", '<strong id="disclosure-heading">', 1)
+    rendered: List[str] = []
+    # Pairs of each section's heading line and its text, from alternate items of the split.
+    for heading, text in zip(sections[0::2], sections[1::2]):
+        marked = SECTION_HEADING.match(heading)
+        if marked is None:
+            raise SourceError("{!r} in {} has no {{#id}}".format(heading, LANDING_DOCUMENT))
+        title, anchor = marked.groups()
+        rendered.append(
+            '<section id="{0}" aria-labelledby="{0}-heading">\n<h2 id="{0}-heading">{1}</h2>\n'
+            "{2}\n</section>".format(
+                anchor, help_book.inline(title, links), help_book.render_markdown(text, links, 0)
+            )
+        )
+    page = (
+        '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        '<meta http-equiv="Content-Security-Policy" content="{policy}">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        '<meta name="color-scheme" content="light dark">\n'
+        '<meta name="description" content="{description}">\n'
+        "<title>{title}</title>\n"
+        '<link rel="stylesheet" href="{style}">\n</head>\n<body>\n'
+        '<header class="hero">\n{icon}\n<h1>{name}</h1>\n<p class="tagline">{tagline}</p>\n'
+        "</header>\n<main>\n"
+        '<aside class="disclosure" role="note" aria-labelledby="disclosure-heading">\n'
+        "{disclosure}\n</aside>\n{sections}\n</main>\n<footer>\n{footer}\n</footer>\n"
+        "</body>\n</html>\n"
+    ).format(
+        policy=CONTENT_SECURITY_POLICY,
+        description=html.escape(fields["description"]),
+        title=html.escape(fields["title"]),
+        style=STYLESHEET,
+        icon=ICON,
+        name=help_book.inline(name_line.lstrip("#").strip(), links),
+        tagline=help_book.inline(tagline.strip(), links),
+        disclosure=disclosure,
+        sections="\n".join(rendered),
+        footer=help_book.render_markdown(footer, links, 0),
+    )
+    page = BLOCK_CLASS.sub(r'<\2 class="\1">', page)
+    return LINK_CLASS.sub(r'<a class="\3" href="\1">\2</a>', page)
 
 
 def stale_pages(root: str, pages: Dict[str, str]) -> List[str]:

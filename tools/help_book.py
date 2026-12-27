@@ -426,7 +426,9 @@ def link_html(label: str, target: str, links: Dict[str, str]) -> str:
     if re.match(r"^(https?|mailto):", target):
         return '<a href="{}">{}</a>'.format(html.escape(target), label)
     path, _, fragment = target.partition("#")
-    page = links.get(os.path.basename(path)) if path else None
+    # A link to `#anchor` looks up the empty name, which only a caller that maps "" to its own
+    # page has (tools/site_pages.py's splash page), so the book drops such a link as before.
+    page = links.get(os.path.basename(path))
     if page is None:
         return label
     return '<a href="{}{}">{}</a>'.format(page, "#" + fragment if fragment else "", label)
