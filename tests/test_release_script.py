@@ -1647,7 +1647,7 @@ class DryRun(ReleaseFixture):
         self.assertEqual(len(hdiutil), 2, hdiutil)
         self.assertEqual(
             hdiutil[0],
-            "hdiutil create -fs APFS -format ULFO -volname Downtimer -srcfolder {} {}".format(
+            "hdiutil create -fs APFS -format ULMO -volname Downtimer -srcfolder {} {}".format(
                 self.release_path("dmg-root"), dmg
             ),
         )

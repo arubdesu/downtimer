@@ -4,6 +4,8 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [Unreleased]
 
+- The disk image is LZMA-compressed (`ULMO`) in place of LZFSE (`ULFO`), so the first download is about 9 MB in place of 13 MB. It opens on macOS 10.15 and later, under Downtimer's floor of macOS 13.
+
 ## [0.1.0+20261227.1320] - 2026-12-27
 
 - The nightly build `0.1.0 (20261227.1320)`.

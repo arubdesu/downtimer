@@ -84,7 +84,7 @@ sequenceDiagram
     end
     R->>R: ditto -c -k --keepParent, Downtimer-version-build.zip (22)
     opt unless --no-dmg
-        R->>H: hdiutil create -fs APFS -format ULFO (23)
+        R->>H: hdiutil create -fs APFS -format ULMO (23)
         R->>H: hdiutil verify (24)
         alt --dry-run
             R->>H: codesign --sign - (25)

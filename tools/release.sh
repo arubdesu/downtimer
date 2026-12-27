@@ -997,9 +997,10 @@ ditto -c -k --keepParent "${APP}" "${RELEASE_ZIP}" \
     || fatal "${EXIT_RELEASE_ZIP}" "ditto could not zip the stapled ${APP}"
 echo "$(stamp) ${RELEASE_ZIP}"
 
-# The disk image for a first download: the stapled app beside a link to /Applications. ULFO is
-# LZFSE, readable from macOS 10.11, under the app's floor of 13. Signed, then notarized and
-# stapled on its own, since its ticket is not the app's. The feed never names it.
+# The disk image for a first download: the stapled app beside a link to /Applications. ULMO is
+# LZMA, readable from macOS 10.15, under the app's floor of 13, and about 30% smaller than ULFO.
+# Signed, then notarized and stapled on its own, since its ticket is not the app's. The feed
+# never names it.
 RELEASE_DMG=""
 if [ "${DMG}" = 1 ]; then
     RELEASE_DMG="${RELEASE_DIR}/${RELEASE_NAME}.dmg"
@@ -1007,7 +1008,7 @@ if [ "${DMG}" = 1 ]; then
     { mkdir -p "${DMG_ROOT}" && ditto "${APP}" "${DMG_ROOT}/Downtimer.app" \
         && ln -s /Applications "${DMG_ROOT}/Applications"; } \
         || fatal "${EXIT_DMG_CREATE}" "could not stage ${DMG_ROOT}"
-    hdiutil create -fs APFS -format ULFO -volname Downtimer -srcfolder "${DMG_ROOT}" "${RELEASE_DMG}" \
+    hdiutil create -fs APFS -format ULMO -volname Downtimer -srcfolder "${DMG_ROOT}" "${RELEASE_DMG}" \
         || fatal "${EXIT_DMG_CREATE}" "hdiutil could not create ${RELEASE_DMG}"
     rm -rf "${DMG_ROOT}"
     hdiutil verify "${RELEASE_DMG}" || fatal "${EXIT_DMG_VERIFY}" "${RELEASE_DMG} does not verify"
