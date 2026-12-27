@@ -80,10 +80,14 @@ footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--rule);
   margin: 0.5rem 0; border: 1px solid var(--rule); border-radius: 0.6rem;
 }
 /* The guide holds long paths and URLs: its text and code break anywhere, so a 390 px screen does not
-   scroll sideways. A table cell's words break only when one alone overflows: `anywhere` lets a
-   column shrink to one letter a line, since every letter becomes a place to break. A code span in
-   a cell still breaks anywhere, so a long host or path does not widen its column. A table wider
-   than the screen scrolls on its own, as a <pre> block does. */
+   scroll sideways. A table cell's words, code spans included, break only when one alone overflows:
+   `anywhere` lets a column shrink to one letter a line, since every letter becomes a place to break.
+   tools/site_pages.py gives a code span longer than 12 characters a <wbr> before each `.` and `/`
+   and after each `_`, so a long host or path breaks between its parts, and wraps a code span and
+   the punctuation after it in .nowrap-tail, so a comma never starts a line; the span's own text
+   still wraps. A table wider than the screen scrolls on its own, as a <pre> block does. */
 .document p, .document li, .document code { overflow-wrap: anywhere; }
-.document td, .document th { overflow-wrap: break-word; }
+.document td, .document th, .document td code, .document th code { overflow-wrap: break-word; }
+.nowrap-tail { white-space: nowrap; }
+.nowrap-tail code { white-space: normal; }
 .document table { display: block; max-width: 100%; overflow-x: auto; }

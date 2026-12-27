@@ -50,6 +50,11 @@ BLOCK_CLASS = re.compile(r"<p>\{\.([a-z0-9-]+)\}</p>\n<(ul|ol|p)>")
 LINK_CLASS = re.compile(r'<a href="([^"]*)">([^<]*)</a>\{\.([a-z0-9-]+)\}')
 # The <img> help_book.image_html renders, which sized_images gives the file's width and height.
 UNSIZED_IMAGE = re.compile(r'<img src="([^"]*)" alt="([^"]*)" loading="lazy">')
+# A code span outside a <pre>, then any punctuation that follows it, which breakable_code keeps on
+# the span's last line.
+CODE_SPAN = re.compile(r"(?<!<pre>)<code>(.*?)</code>([,.;:)]*)")
+# A code span longer than this gets places to break; a shorter one fits the narrowest column.
+BREAKABLE_LENGTH = 12
 DOCUMENT_TO_SITE = "../site/"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # JPEG start-of-frame markers, which hold the size; C4, C8 and CC are other segments.
@@ -119,9 +124,30 @@ def render_pages(root: str) -> Dict[str, str]:
             pages[os.path.join(SITE_DIRECTORY, page)] = landing_html(markdown, {**links, "": ""})
             continue
         title = help_book.plain_text(markdown.split("\n", 1)[0].lstrip("#").strip())
-        body = sized_images(help_book.render_markdown(markdown, links, 0), root, document)
+        body = breakable_code(
+            sized_images(help_book.render_markdown(markdown, links, 0), root, document)
+        )
         pages[os.path.join(SITE_DIRECTORY, page)] = page_html(title, body, document)
     return pages
+
+
+def breakable_code(body: str) -> str:
+    """Each code span outside a <pre> with a <wbr> before each `.` and `/` and after each `_` when
+    it is longer than BREAKABLE_LENGTH, none at either end, so a long host or path breaks between
+    its parts, not at any letter. The span is already escaped, and no entity holds a `.`, `/` or
+    `_`, so no <wbr> lands inside one, and a <wbr> adds no character to what is copied. Punctuation
+    right after a span goes with it into a `nowrap-tail` <span>, so a comma never starts a line."""
+
+    def broken(found: "re.Match[str]") -> str:
+        code, tail = found.groups()
+        if len(html.unescape(code)) > BREAKABLE_LENGTH:
+            code = re.sub(r"(?<=.)([./])(?=.)", r"<wbr>\1", code)
+            code = re.sub(r"_(?=.)", "_<wbr>", code)
+        if not tail:
+            return "<code>{}</code>".format(code)
+        return '<span class="nowrap-tail"><code>{}</code>{}</span>'.format(code, tail)
+
+    return CODE_SPAN.sub(broken, body)
 
 
 def sized_images(body: str, root: str, document: str) -> str:

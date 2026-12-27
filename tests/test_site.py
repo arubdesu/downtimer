@@ -472,11 +472,13 @@ class TheGuideFitsANarrowScreen(unittest.TestCase):
     guide's text and code spans break anywhere, so a long path or URL does not make a phone scroll
     sideways (measured 772 px wide on a 390 px screen without it). Table cells break a word only
     when it overflows, because `anywhere` lets a column shrink to one letter a line, and a table
-    wider than the screen scrolls on its own. It checks that the declarations are there, not that
-    they win the cascade or that the page then fits: no browser runs here."""
+    wider than the screen scrolls on its own. A code span in a cell breaks as the cell's words do,
+    by a rule more specific than `.document code`, and `.nowrap-tail` keeps the punctuation after
+    a code span on its line while the span's own text still wraps. It checks that the declarations
+    are there, not that they win the cascade or that the page then fits: no browser runs here."""
 
     WRAPPED = (".document p", ".document li", ".document code")
-    CELLS = (".document td", ".document th")
+    CELLS = (".document td", ".document th", ".document td code", ".document th code")
 
     def declared(self, declaration: str) -> Set[str]:
         """Each selector of a rule in style.css that has the declaration, comments removed."""
@@ -510,6 +512,63 @@ class TheGuideFitsANarrowScreen(unittest.TestCase):
             with self.subTest(selector=selector):
                 self.assertIn(selector, wrapped)
         self.assertIn(".document table", self.declared(r"overflow-x:\s*auto"))
+
+    def test_punctuation_stays_with_its_code_span(self) -> None:
+        self.assertIn(".nowrap-tail", self.declared(r"white-space:\s*nowrap"))
+        self.assertIn(".nowrap-tail code", self.declared(r"white-space:\s*normal"))
+
+
+class LongCodeSpansBreakBetweenParts(unittest.TestCase):
+    """site_pages.breakable_code gives a long code span a <wbr> before each `.` and `/` and after
+    each `_`, after escaping, and keeps punctuation after a span in a `.nowrap-tail` <span>. The
+    Help book renders with help_book alone, so it gets neither."""
+
+    def rendered(self, markdown: str) -> str:
+        return site_pages.breakable_code(site_pages.help_book.inline(markdown, {}))
+
+    def test_a_long_host_breaks_before_each_dot(self) -> None:
+        self.assertEqual(
+            self.rendered("`data.services.jetbrains.com`"),
+            "<code>data<wbr>.services<wbr>.jetbrains<wbr>.com</code>",
+        )
+
+    def test_underscores_slashes_and_ends(self) -> None:
+        self.assertEqual(
+            self.rendered("`NVM_NODEJS_ORG_MIRROR` and `/usr/local/bin/` and `git version 2.`"),
+            "<code>NVM_<wbr>NODEJS_<wbr>ORG_<wbr>MIRROR</code> and "
+            "<code>/usr<wbr>/local<wbr>/bin/</code> and <code>git version 2.</code>",
+        )
+
+    def test_a_short_span_is_left_alone(self) -> None:
+        self.assertEqual(self.rendered("`slack.com` a"), "<code>slack.com</code> a")
+
+    def test_no_wbr_inside_an_entity_and_copied_text_is_unchanged(self) -> None:
+        source = "a_b.c && \"d\" <e/f> 'g'"
+        rendered = self.rendered("`{}`".format(source))
+        self.assertNotRegex(rendered, r"&[#\w]*<wbr>")
+        code = re.search(r"<code>(.*)</code>", rendered)
+        assert code is not None
+        self.assertEqual(html.unescape(code.group(1).replace("<wbr>", "")), source)
+
+    def test_punctuation_after_a_span_stays_on_its_line(self) -> None:
+        self.assertEqual(
+            self.rendered("`slack.com`, `central.github.com`."),
+            '<span class="nowrap-tail"><code>slack.com</code>,</span> '
+            '<span class="nowrap-tail"><code>central<wbr>.github<wbr>.com</code>.</span>',
+        )
+
+    def test_a_pre_block_is_left_alone(self) -> None:
+        body = "<pre><code>sudo installer -pkg x.pkg, -target /</code></pre>"
+        self.assertEqual(site_pages.breakable_code(body), body)
+
+    def test_the_help_book_gets_neither(self) -> None:
+        with open(os.path.join(REPO_ROOT, "docs", "getting-started.md")) as handle:
+            body = site_pages.help_book.render_markdown(handle.read(), {}, 0)
+        self.assertNotIn("<wbr>", body)
+        self.assertNotIn("nowrap-tail", body)
+        with open(os.path.join(SITE, "getting-started.html")) as handle:
+            page = handle.read()
+        self.assertIn("<code>data<wbr>.services<wbr>.jetbrains<wbr>.com</code>", page)
 
 
 class TheHeaders(unittest.TestCase):
