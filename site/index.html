@@ -49,7 +49,15 @@
 </section>
 <section id="before-you-install" aria-labelledby="before-you-install-heading">
 <h2 id="before-you-install-heading">Before you install</h2>
-<p>Downtimer assumes you want a Mac admin's view of maintaining and writing software on your Mac, under the assumption you trust sysadmins to know how. In the Unix spirit of doing one thing well, it relies on other tools: with all of them set up, it checks your whole software supply chain, and without them it confirms the things that are easy to detect. The background checks need MacAdmins Python 3.15, other advanced checks needs osquery and the macadmins/osquery-extension, the Third-party relies heavily on AutoPkg, and the Git light needs git from the Command Line Tools (which is best installed a particular documented way). <a href="getting-started.html">Getting started</a> covers each of these in order, so you can get fully set up right away, then expects Downtimer in the <code>~/Applications</code> folder (under your home folder).</p>
+<p>Downtimer assumes you want a Mac admin's view of maintaining and writing software on your Mac, under the assumption you trust sysadmins to know how. In the Unix spirit of doing one thing well, it relies on other tools: with all of them set up, it checks your whole software supply chain, and without them it confirms the things that are easy to detect. The tools, in the order Setup installs them:</p>
+<ol>
+<li>the Command Line Tools, whose git the Git light and AutoPkg's recipe repos need (which is best installed a particular documented way)</li>
+<li>AutoPkg, which the Third-party relies heavily on</li>
+<li>MacAdmins Python 3.15, which the background checks need</li>
+<li>osquery, which other advanced checks needs</li>
+<li>the macadmins/osquery-extension, which other advanced checks needs with osquery</li>
+</ol>
+<p>Until every tool is present, the menu bar menu shows <em>Setup — N tools to add</em>, with a step for each missing tool that opens its download page or copies its install command, and Settings → Setup shows the same steps. <a href="getting-started.html">Getting started</a> covers each of these in order, so you can get fully set up right away, then expects Downtimer in the <code>~/Applications</code> folder (under your home folder).</p>
 </section>
 <section id="updates" aria-labelledby="updates-heading">
 <h2 id="updates-heading">Updates</h2>
@@ -62,6 +70,10 @@
 <section id="source" aria-labelledby="source-heading">
 <h2 id="source-heading">Source code</h2>
 <p>The source is on GitHub: <a href="https://github.com/arubdesu/downtimer">github.com/arubdesu/downtimer</a>.</p>
+</section>
+<section id="feedback" aria-labelledby="feedback-heading">
+<h2 id="feedback-heading">Feedback</h2>
+<p>Tell me what works, what breaks and what confuses you: open an issue at <a href="https://github.com/arubdesu/downtimer/issues">github.com/arubdesu/downtimer/issues</a>, or message me, @allister, on the <a href="https://www.macadmins.org">MacAdmins Slack</a>.</p>
 </section>
 </main>
 <footer>

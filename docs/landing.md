@@ -48,7 +48,15 @@ Each light answers yes or no, and fails only for something you can act on. Its R
 
 ## Before you install {#before-you-install}
 
-Downtimer assumes you want a Mac admin's view of maintaining and writing software on your Mac, under the assumption you trust sysadmins to know how. In the Unix spirit of doing one thing well, it relies on other tools: with all of them set up, it checks your whole software supply chain, and without them it confirms the things that are easy to detect. The background checks need MacAdmins Python 3.15, other advanced checks needs osquery and the macadmins/osquery-extension, the Third-party relies heavily on AutoPkg, and the Git light needs git from the Command Line Tools (which is best installed a particular documented way). [Getting started](getting-started.md) covers each of these in order, so you can get fully set up right away, then expects Downtimer in the `~/Applications` folder (under your home folder).
+Downtimer assumes you want a Mac admin's view of maintaining and writing software on your Mac, under the assumption you trust sysadmins to know how. In the Unix spirit of doing one thing well, it relies on other tools: with all of them set up, it checks your whole software supply chain, and without them it confirms the things that are easy to detect. The tools, in the order Setup installs them:
+
+1. the Command Line Tools, whose git the Git light and AutoPkg's recipe repos need (which is best installed a particular documented way)
+2. AutoPkg, which the Third-party relies heavily on
+3. MacAdmins Python 3.15, which the background checks need
+4. osquery, which other advanced checks needs
+5. the macadmins/osquery-extension, which other advanced checks needs with osquery
+
+Until every tool is present, the menu bar menu shows *Setup — N tools to add*, with a step for each missing tool that opens its download page or copies its install command, and Settings → Setup shows the same steps. [Getting started](getting-started.md) covers each of these in order, so you can get fully set up right away, then expects Downtimer in the `~/Applications` folder (under your home folder).
 
 ## Updates {#updates}
 
@@ -61,6 +69,10 @@ Downtimer's own code sends no file and no check result anywhere: no analytics, n
 ## Source code {#source}
 
 The source is on GitHub: [github.com/arubdesu/downtimer](https://github.com/arubdesu/downtimer).
+
+## Feedback {#feedback}
+
+Tell me what works, what breaks and what confuses you: open an issue at [github.com/arubdesu/downtimer/issues](https://github.com/arubdesu/downtimer/issues), or message me, @allister, on the [MacAdmins Slack](https://www.macadmins.org).
 
 ---
 

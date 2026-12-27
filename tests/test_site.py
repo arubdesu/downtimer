@@ -104,6 +104,9 @@ SOURCE_LINKS = {
     "https://github.com/arubdesu/downtimer",
     "https://github.com/arubdesu",
     SECURITY_POLICY,
+    # Where testers send feedback: issues, or the MacAdmins Slack.
+    "https://github.com/arubdesu/downtimer/issues",
+    "https://www.macadmins.org",
 }
 SECURITY_TXT = os.path.join(SITE, ".well-known", "security.txt")
 GETTING_STARTED = os.path.join(REPO_ROOT, "docs", "getting-started.md")
@@ -112,7 +115,7 @@ PRIVACY_ANCHOR = "getting-started.html#what-downtimer-reads-stores-and-sends"
 
 
 class ThePagesLoadNothingFromElsewhere(unittest.TestCase):
-    def test_the_splash_page_links_out_only_to_the_download_and_the_source(self) -> None:
+    def test_the_splash_page_links_out_only_to_the_download_the_source_and_feedback(self) -> None:
         page = Page(os.path.join(SITE, "index.html"))
         external = [url for tag, name, url in page.urls if EXTERNAL.match(url)]
         self.assertIn(DOWNLOAD_URL, external)
@@ -264,6 +267,7 @@ class TheRenderedPagesMatchTheirSources(unittest.TestCase):
                 "updates",
                 "privacy",
                 "source",
+                "feedback",
             ],
         )
 
