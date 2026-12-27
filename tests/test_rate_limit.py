@@ -10,6 +10,7 @@ Every autopkg answer here is scripted per argv; nothing reaches the network or t
 """
 
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -813,7 +814,7 @@ class ASecondRunOfALight(unittest.TestCase):
                     ]
                 )
         self.assertEqual(code, downtimer.EXIT_ALREADY_RUNNING)
-        self.assertEqual(sorted(os.listdir(self.support)), ["run-thirdparty.lock"])
+        self.assertEqual(sorted(os.listdir(self.support)), ["checks.lock", "run-thirdparty.lock"])
 
     def test_the_already_running_status_is_outside_the_fatal_ladder(self) -> None:
         fatal = [
@@ -840,6 +841,100 @@ class ASecondRunOfALight(unittest.TestCase):
             self.assertEqual(list(checks), [])
         with artifacts.run_lock(self.support, "thirdparty") as afterwards:
             self.assertEqual(afterwards, "")
+
+
+class AnUpdateSwapAndAWaitingRun(unittest.TestCase):
+    """The checks lock, held shared from before the start delay, and the replaced-bundle stop."""
+
+    def setUp(self) -> None:
+        self.support = tempfile.mkdtemp(prefix="downtimer-checks-lock-")
+        self.addCleanup(shutil.rmtree, self.support)
+        self.status_path = os.path.join(self.support, "status.json")
+        self.lock_path = os.path.join(self.support, artifacts.CHECKS_LOCK_FILENAME)
+        self.ran: List[str] = []
+
+    def swap_could_take_it(self) -> bool:
+        """What the app's install asks: the checks lock exclusively, without waiting."""
+        handle = os.open(self.lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+        finally:
+            os.close(handle)
+
+    def lands(self, light_key: str, config: Dict[str, Any], bootstrap: bool) -> dtcommon.Light:
+        self.ran.append(light_key)
+        return dtcommon.make_light(light_key, light_key, True, "fine", [])
+
+    def main(self, *patches: ContextManager[Any]) -> int:
+        loaded: Dict[str, Any] = {"status_path": self.status_path}
+        stubs: List[ContextManager[Any]] = [
+            unittest.mock.patch.object(dtcommon, "open_log_file", return_value=None),
+            unittest.mock.patch.object(dtconfig, "load_config", return_value=(loaded, "")),
+            unittest.mock.patch.object(
+                dependencies, "running_interpreter_is_approved", return_value=(True, "fixture")
+            ),
+            unittest.mock.patch.object(downtimer, "run_one_check", self.lands),
+            unittest.mock.patch.object(downtimer, "publish_pass", return_value=([], None)),
+            unittest.mock.patch.object(downtimer, "record_process"),
+            unittest.mock.patch.object(downtimer.churn, "record", return_value=""),
+            contextlib.redirect_stdout(io.StringIO()),
+        ]
+        with contextlib.ExitStack() as stack:
+            for stub in stubs + list(patches):
+                stack.enter_context(stub)
+            argv = ["downtimer.py", "--splay", "60", "--only", "thirdparty"]
+            return downtimer.main(argv + ["--status", self.status_path])
+
+    def test_the_lights_processes_share_it(self) -> None:
+        with artifacts.checks_lock(self.support) as first:
+            with artifacts.checks_lock(self.support) as second:
+                self.assertEqual((first, second), (True, True))
+                self.assertFalse(self.swap_could_take_it())
+        self.assertTrue(self.swap_could_take_it(), "released when the block ends")
+
+    def test_it_is_held_through_the_start_delay(self) -> None:
+        during_delay: List[bool] = []
+
+        def delay(maximum_seconds: int, label: str) -> float:
+            during_delay.append(self.swap_could_take_it())
+            return 0.0
+
+        code = self.main(unittest.mock.patch.object(dtcommon, "splay_and_wait", delay))
+        self.assertEqual(code, 0)
+        self.assertEqual(during_delay, [False], "a swap during the delay was possible")
+        self.assertEqual(self.ran, ["thirdparty"])
+        self.assertTrue(self.swap_could_take_it(), "released when the run ends")
+
+    def test_a_run_starting_during_a_swap_does_nothing(self) -> None:
+        handle = os.open(self.lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+        self.addCleanup(os.close, handle)
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        code = self.main(unittest.mock.patch.object(dtcommon, "splay_and_wait", return_value=0.0))
+        self.assertEqual(code, downtimer.EXIT_ALREADY_RUNNING)
+        self.assertEqual(self.ran, [])
+
+    def test_a_bundle_replaced_in_the_start_delay_stops_before_the_light_runs(self) -> None:
+        # A rollback does not wait for the checks lock: the run notices under its run lock.
+        replaced: List[bool] = [False]
+
+        def delay(maximum_seconds: int, label: str) -> float:
+            replaced[0] = True
+            return 0.0
+
+        code = self.main(
+            unittest.mock.patch.object(dtcommon, "splay_and_wait", delay),
+            unittest.mock.patch.object(downtimer, "replaced_since_start", lambda: replaced[0]),
+        )
+        self.assertEqual(code, downtimer.EXIT_ALREADY_RUNNING)
+        self.assertEqual(self.ran, [])
+        with artifacts.run_lock(self.support, "thirdparty") as holder:
+            self.assertEqual(holder, "", "the run lock was released")
+
+    def test_the_file_the_process_started_from_is_unchanged_in_a_test(self) -> None:
+        self.assertFalse(downtimer.replaced_since_start())
 
 
 if __name__ == "__main__":

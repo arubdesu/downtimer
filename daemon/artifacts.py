@@ -78,6 +78,53 @@ def state_lock(status_path: str) -> Generator[str, None, None]:
                 os.close(handle)
 
 
+# Beside status.json, held shared by every daemon process from before its start delay until it
+# exits (`checks_lock`), and taken exclusively by the app for an update's swap.
+CHECKS_LOCK_FILENAME = "checks.lock"
+
+
+@contextlib.contextmanager
+def checks_lock(support_dir: str) -> Generator[bool, None, None]:
+    """Hold the checks lock shared for the block; yields False when an update's swap holds it.
+
+    A run lock is taken only once a light starts, after the start delay of up to 30 minutes, and
+    Python imports a module when it is first needed. An update that swapped the bundle while a
+    scheduled run slept replaced the code under a process that went on to import the rest of the
+    daemon from the new build. The app's install takes this lock exclusively, without waiting
+    (`UpdateRunLocks` in UpdateStaging.swift), so it waits for every process here, asleep or
+    running. Shared, so the three lights' processes never wait on each other.
+
+    `flock`, non-blocking, for `run_lock`'s reasons. A descriptor Python opens is not inherited by
+    a child, so a check's children never hold it past the run. A lock file that cannot be opened
+    yields True and the run goes on unlocked, logged, as `run_lock` does. No support directory,
+    which only a test's bare config has, likewise.
+    """
+    if not support_dir:
+        yield True
+        return
+    lock_path = os.path.join(support_dir, CHECKS_LOCK_FILENAME)
+    try:
+        handle = os.open(lock_path, os.O_CREAT | os.O_RDWR, FILE_MODE)
+    except OSError as open_error:
+        dtcommon.log("checks lock unavailable, running unlocked: {}".format(open_error))
+        yield True
+        return
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError as busy:
+            if busy.errno not in (errno.EWOULDBLOCK, errno.EAGAIN):
+                dtcommon.log("checks lock unavailable, running unlocked: {}".format(busy))
+                yield True
+                return
+            yield False
+            return
+        yield True
+    finally:
+        # Closing the descriptor is what releases a flock.
+        os.close(handle)
+
+
 # One light's run lock, beside status.json. `<light>` is the light's key.
 RUN_LOCK_TEMPLATE = "run-{}.lock"
 # The run locks this process holds, by lock path, which `holds_run_lock` answers from. flock

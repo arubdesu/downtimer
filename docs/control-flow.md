@@ -96,15 +96,21 @@ flowchart TD
   IOK -->|"no"| E2["exit 2<br/>EXIT_UNSUPPORTED_INTERPRETER"]
   IOK -->|"yes"| DIR{"status parent writable?"}
   DIR -->|"no"| E3["exit 3<br/>EXIT_STATUS_DIR_UNWRITABLE"]
-  DIR -->|"yes"| WAIT{{"SPLAY"}}
+  DIR -->|"yes"| CLOCK{"artifacts.checks_lock<br/>shared non-blocking flock on checks.lock,<br/>held until exit, through the start delay"}
+  CLOCK -->|"an update's swap holds it"| E75["exit 75<br/>EXIT_ALREADY_RUNNING<br/>next run starts from the new build"]
+  CLOCK -->|"taken"| REPL{"replaced_since_start?<br/>downtimer.py no longer the<br/>file this process started from"}
+  REPL -->|"yes"| E75
+  REPL -->|"no"| WAIT{{"SPLAY"}}
   WAIT --> CHECKS["iter_checks<br/>walks LIGHT_ORDER and *yields*<br/>each light as it finishes;<br/>times it and stamps duration_seconds"]
 
   CHECKS --> RUNLOCK{"artifacts.run_lock<br/>non-blocking flock on the light's<br/>own run lock, held until published"}
   RUNLOCK -->|"another process holds it"| BUSY["log: already running (pid, since);<br/>this run did nothing - no check,<br/>no progress cleared, no publish"]
   BUSY --> MORE
-  RUNLOCK -->|"taken"| L1["check_apple"]
-  RUNLOCK -->|"taken"| L2["check_git"]
-  RUNLOCK -->|"taken"| L3["check_autopkg"]
+  RUNLOCK -->|"taken"| REPL2{"replaced_since_start?<br/>a rollback swapped the bundle<br/>during the start delay"}
+  REPL2 -->|"yes: BundleReplaced,<br/>run lock released"| E75
+  REPL2 -->|"no"| L1["check_apple"]
+  REPL2 -->|"no"| L2["check_git"]
+  REPL2 -->|"no"| L3["check_autopkg"]
   L1 --> WRAP["run_one_check wrapper<br/>an exception becomes that<br/>light's red, not a dead run"]
   L2 --> WRAP
   L3 --> WRAP
@@ -610,16 +616,16 @@ flowchart LR
     logged12["dtconfig.py"]
     logged13["jetbrains_toolbox.py"]
     logged14["pin_reports.py"]
-    logged15["build_caches.py"]
-    logged16["downtimer.py"]
+    logged15["downtimer.py"]
+    logged16["build_caches.py"]
     logged17["app_usage.py"]
     logged18["github_forks.py"]
     logged19["download_versions.py"]
     logged20["osquery_client.py"]
     logged21["cask_hints.py"]
-    logged22["download_gate.py"]
-    logged23["nvm_mirror.py"]
-    logged24["artifacts.py"]
+    logged22["artifacts.py"]
+    logged23["download_gate.py"]
+    logged24["nvm_mirror.py"]
     logged25["footprint_store.py"]
     logged26["snoozes.py"]
     logged27["ssh_multiplex.py"]
@@ -679,7 +685,7 @@ flowchart LR
 | `resolutions.py` | 6871 | 11 | **0** |
 | `checks_git.py` | 5506 | 9 | 6 |
 | `checks_autopkg.py` | 3896 | 11 | 27 |
-| `cli_tools.py` | 3146 | 18 | **0** |
+| `cli_tools.py` | 3175 | 18 | **0** |
 | `checks_apple.py` | 2323 | 10 | 2 |
 | `resolvers_git.py` | 2104 | 2 | **0** |
 | `pkg_receipts.py` | 1626 | 2 | **0** |
@@ -699,8 +705,8 @@ flowchart LR
 | `dtconfig.py` | 835 | 5 | **0** |
 | `jetbrains_toolbox.py` | 835 | 6 | **0** |
 | `pin_reports.py` | 805 | 3 | **0** |
+| `downtimer.py` | 793 | 30 | **0** |
 | `build_caches.py` | 732 | 1 | **0** |
-| `downtimer.py` | 732 | 28 | **0** |
 | `recipe_feeds.py` | 708 | 0 | **0** |
 | `app_usage.py` | 699 | 2 | **0** |
 | `binary_version.py` | 673 | 0 | **0** |
@@ -712,10 +718,10 @@ flowchart LR
 | `coverage_report.py` | 517 | 0 | **0** |
 | `cask_hints.py` | 506 | 4 | **0** |
 | `staged_updates.py` | 502 | 0 | **0** |
+| `artifacts.py` | 497 | 8 | **0** |
 | `categories.py` | 480 | 0 | **0** |
 | `download_gate.py` | 477 | 2 | **0** |
 | `nvm_mirror.py` | 464 | 1 | **0** |
-| `artifacts.py` | 450 | 6 | **0** |
 | `footprint_store.py` | 447 | 4 | **0** |
 | `text_keys.py` | 447 | 0 | **0** |
 | `snoozes.py` | 446 | 9 | **0** |
@@ -730,7 +736,7 @@ flowchart LR
 | `app_provenance.py` | 336 | 0 | **0** |
 | `override_download.py` | 316 | 0 | **0** |
 | `pin_audits.py` | 305 | 2 | **0** |
-| `cache_locations.py` | 290 | 1 | **0** |
+| `cache_locations.py` | 293 | 1 | **0** |
 | `churn.py` | 277 | 0 | **0** |
 | `mounted_dmg.py` | 249 | 3 | **0** |
 | `cooldown.py` | 242 | 0 | **0** |
