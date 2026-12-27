@@ -200,8 +200,8 @@ class TheSplashPageSaysItWasWrittenByAI(unittest.TestCase):
         sentences = re.split(r"(?<=[.!?])\s+", " ".join(body.split()))
         # The exceptions are pinned whole, so a person's part cannot grow by a rewrite.
         self.assertIn(
-            "The exceptions are the app icon (by the wife) and every design and QA decision, which a"
-            " human person made",
+            "The exceptions are the app icon (by the wife) and every design and QA decision,"
+            " which a human person made",
             " ".join(sentences),
         )
         # One sentence says the code was made by AI: the word "code", a verb of making before
