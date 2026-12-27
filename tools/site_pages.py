@@ -54,7 +54,21 @@ DOCUMENT_TO_SITE = "../site/"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # JPEG start-of-frame markers, which hold the size; C4, C8 and CC are other segments.
 JPEG_FRAMES = set(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
-ICON = '<img src="icon.png" width="160" height="160" alt="The Downtimer app icon">'
+# The hero's icon: Icon Composer's dark render in dark mode, the light one otherwise.
+ICON = (
+    '<picture>\n<source srcset="icon-dark.png" media="(prefers-color-scheme: dark)">\n'
+    '<img src="icon.png" width="160" height="160" alt="The Downtimer app icon">\n</picture>'
+)
+# Every page's icons: the plain favicon for a browser that ignores `media`, then one for each
+# scheme, which a browser that reads `media` prefers as the later match, and the touch icon.
+HEAD_ICONS = (
+    '<link rel="icon" type="image/png" sizes="64x64" href="favicon.png">\n'
+    '<link rel="icon" type="image/png" sizes="64x64" href="favicon.png"'
+    ' media="(prefers-color-scheme: light)">\n'
+    '<link rel="icon" type="image/png" sizes="64x64" href="favicon-dark.png"'
+    ' media="(prefers-color-scheme: dark)">\n'
+    '<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">\n'
+)
 # Exit codes, ascending in the order a run can first reach them.
 EXIT_SOURCE = 1
 EXIT_STALE = 2
@@ -197,7 +211,7 @@ def landing_html(markdown: str, links: Dict[str, str]) -> str:
         '<meta name="color-scheme" content="light dark">\n'
         '<meta name="description" content="{description}">\n'
         "<title>{title}</title>\n"
-        '<link rel="stylesheet" href="{style}">\n</head>\n<body>\n'
+        '{icons}<link rel="stylesheet" href="{style}">\n</head>\n<body>\n'
         '<header class="hero">\n{icon}\n<h1>{name}</h1>\n<p class="tagline">{tagline}</p>\n'
         "</header>\n<main>\n"
         '<aside class="disclosure" role="note" aria-labelledby="disclosure-heading">\n'
@@ -209,6 +223,7 @@ def landing_html(markdown: str, links: Dict[str, str]) -> str:
         title=html.escape(fields["title"]),
         style=STYLESHEET,
         icon=ICON,
+        icons=HEAD_ICONS,
         name=help_book.inline(name_line.lstrip("#").strip(), links),
         tagline=help_book.inline(tagline.strip(), links),
         disclosure=disclosure,
@@ -240,7 +255,7 @@ def page_html(title: str, body: str, document: str) -> str:
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         '<meta name="color-scheme" content="light dark">\n'
         "<title>{title} - Downtimer</title>\n"
-        '<link rel="stylesheet" href="{style}">\n</head>\n<body class="document">\n'
+        '{icons}<link rel="stylesheet" href="{style}">\n</head>\n<body class="document">\n'
         '<header><nav aria-label="Site"><a href="{home}">Downtimer</a></nav></header>\n'
         "<main>\n{body}\n</main>\n"
         "<footer><p>Rendered from <code>{document}</code> in the "
@@ -252,6 +267,7 @@ def page_html(title: str, body: str, document: str) -> str:
         title=html.escape(title),
         style=STYLESHEET,
         home=HOME_PAGE,
+        icons=HEAD_ICONS,
         body=body,
         document=html.escape(document),
     )

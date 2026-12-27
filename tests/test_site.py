@@ -247,6 +247,70 @@ class TheLocalReferencesResolve(unittest.TestCase):
             self.assertTrue((attributes.get("alt") or "").strip(), attributes)
 
 
+class TheIconsMatchTheColorScheme(unittest.TestCase):
+    """The hero shows Icon Composer's dark render in dark mode, and every page names a favicon for
+    each scheme, one with no `media` for a browser that ignores it, and Apple's touch icon."""
+
+    def test_the_hero_icon_has_a_dark_source_of_the_same_size(self) -> None:
+        page = Page(os.path.join(SITE, "index.html"))
+        tags = [tag for tag, attributes in page.tags]
+        self.assertIn("picture", tags)
+        sources = [attributes for tag, attributes in page.tags if tag == "source"]
+        self.assertEqual(
+            sources, [{"srcset": "icon-dark.png", "media": "(prefers-color-scheme: dark)"}]
+        )
+        # The <img> after the <source>, the fallback a browser in light mode shows.
+        fallback = page.tags[tags.index("source") + 1]
+        self.assertEqual(fallback[0], "img")
+        self.assertEqual(fallback[1].get("src"), "icon.png")
+        self.assertEqual(fallback[1].get("width"), fallback[1].get("height"))
+        light = site_pages.image_size(os.path.join(SITE, "icon.png"))
+        self.assertEqual(site_pages.image_size(os.path.join(SITE, "icon-dark.png")), light)
+
+    def test_every_page_names_a_favicon_for_each_scheme_and_a_touch_icon(self) -> None:
+        for name in site_pages_on_disk():
+            with self.subTest(page=name):
+                page = Page(os.path.join(SITE, name))
+                links = [attributes for tag, attributes in page.tags if tag == "link"]
+                icons = {
+                    (attributes.get("href"), attributes.get("media"))
+                    for attributes in links
+                    if attributes.get("rel") == "icon"
+                }
+                self.assertEqual(
+                    icons,
+                    {
+                        ("favicon.png", None),
+                        ("favicon.png", "(prefers-color-scheme: light)"),
+                        ("favicon-dark.png", "(prefers-color-scheme: dark)"),
+                    },
+                )
+                touch = [
+                    attributes.get("href")
+                    for attributes in links
+                    if attributes.get("rel") == "apple-touch-icon"
+                ]
+                self.assertEqual(touch, ["apple-touch-icon.png"])
+
+    def test_each_icon_is_a_png_of_the_size_its_link_names(self) -> None:
+        for name in site_pages_on_disk():
+            page = Page(os.path.join(SITE, name))
+            for tag, attributes in page.tags:
+                if tag != "link" or attributes.get("rel") not in ("icon", "apple-touch-icon"):
+                    continue
+                with self.subTest(page=name, href=attributes.get("href")):
+                    path = os.path.join(SITE, str(attributes.get("href")))
+                    with open(path, "rb") as handle:
+                        self.assertEqual(handle.read(8), site_pages.PNG_SIGNATURE)
+                    width, height = site_pages.image_size(path)
+                    self.assertEqual(attributes.get("sizes"), "{}x{}".format(width, height))
+
+    def test_favicon_ico_is_an_icon_file(self) -> None:
+        # A browser asks for /favicon.ico whatever the page names; the ICO header is 0, 1.
+        with open(os.path.join(SITE, "favicon.ico"), "rb") as handle:
+            self.assertEqual(handle.read(4), b"\x00\x00\x01\x00")
+
+
 class TheRenderedPagesMatchTheirSources(unittest.TestCase):
     def test_every_rendered_page_is_what_its_source_renders_to(self) -> None:
         pages = site_pages.render_pages(REPO_ROOT)
@@ -405,27 +469,47 @@ def luminance(color: str) -> float:
 
 class TheGuideFitsANarrowScreen(unittest.TestCase):
     """The rendered guide links style.css under `body.document`, and that stylesheet lets the
-    guide's text, table cells and code spans break anywhere, so a long path or URL does not make
-    a phone scroll sideways (measured 772 px wide on a 390 px screen without it). It checks that
-    the declaration is there, not that it wins the cascade or that the page then fits: no browser
-    runs here."""
+    guide's text and code spans break anywhere, so a long path or URL does not make a phone scroll
+    sideways (measured 772 px wide on a 390 px screen without it). Table cells break a word only
+    when it overflows, because `anywhere` lets a column shrink to one letter a line, and a table
+    wider than the screen scrolls on its own. It checks that the declarations are there, not that
+    they win the cascade or that the page then fits: no browser runs here."""
 
-    WRAPPED = (".document p", ".document li", ".document td", ".document th", ".document code")
+    WRAPPED = (".document p", ".document li", ".document code")
+    CELLS = (".document td", ".document th")
+
+    def declared(self, declaration: str) -> Set[str]:
+        """Each selector of a rule in style.css that has the declaration, comments removed."""
+        with open(os.path.join(SITE, "style.css")) as handle:
+            css = re.sub(r"/\*.*?\*/", "", handle.read(), flags=re.S)
+        found: Set[str] = set()
+        pattern = r"(^|;)\s*{}\s*(;|$)".format(declaration)
+        for selectors, body in re.findall(r"([^{}]+)\{([^}]*)\}", css):
+            if re.search(pattern, body.strip()):
+                found.update(" ".join(selector.split()) for selector in selectors.split(","))
+        return found
 
     def test_the_guide_text_breaks_anywhere(self) -> None:
         with open(os.path.join(SITE, "getting-started.html")) as handle:
             page = handle.read()
         self.assertIn('<link rel="stylesheet" href="style.css">', page)
         self.assertIn('<body class="document">', page)
-        with open(os.path.join(SITE, "style.css")) as handle:
-            css = re.sub(r"/\*.*?\*/", "", handle.read(), flags=re.S)
-        wrapped: Set[str] = set()
-        for selectors, body in re.findall(r"([^{}]+)\{([^}]*)\}", css):
-            if re.search(r"(^|;)\s*overflow-wrap:\s*anywhere\s*(;|$)", body.strip()):
-                wrapped.update(selector.strip() for selector in selectors.split(","))
+        wrapped = self.declared(r"overflow-wrap:\s*anywhere")
         for selector in self.WRAPPED:
             with self.subTest(selector=selector):
                 self.assertIn(selector, wrapped)
+
+    def test_no_table_cell_breaks_anywhere(self) -> None:
+        # A selector whose last element is a td or th: `table td`, `.document th:first-child`.
+        cell = re.compile(r"(^|[\s>+~])(td|th)(?![\w-])[^\s>+~]*$")
+        for selector in sorted(self.declared(r"overflow-wrap:\s*anywhere")):
+            with self.subTest(selector=selector):
+                self.assertIsNone(cell.search(selector))
+        wrapped = self.declared(r"overflow-wrap:\s*break-word")
+        for selector in self.CELLS:
+            with self.subTest(selector=selector):
+                self.assertIn(selector, wrapped)
+        self.assertIn(".document table", self.declared(r"overflow-x:\s*auto"))
 
 
 class TheHeaders(unittest.TestCase):

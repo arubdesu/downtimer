@@ -7,11 +7,18 @@
 <meta name="color-scheme" content="light dark">
 <meta name="description" content="Downtimer is a macOS menu bar app that says whether your Mac is current and hands you the command that closes each gap.">
 <title>Downtimer: Does your Mac need updates?</title>
+<link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
+<link rel="icon" type="image/png" sizes="64x64" href="favicon.png" media="(prefers-color-scheme: light)">
+<link rel="icon" type="image/png" sizes="64x64" href="favicon-dark.png" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="hero">
+<picture>
+<source srcset="icon-dark.png" media="(prefers-color-scheme: dark)">
 <img src="icon.png" width="160" height="160" alt="The Downtimer app icon">
+</picture>
 <h1>Downtimer</h1>
 <p class="tagline">Does your Mac need updates? Lights in the menu bar answer, and hand you the command(s) that close each gap.</p>
 </header>

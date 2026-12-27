@@ -79,6 +79,11 @@ footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--rule);
   display: block; width: auto; height: auto; max-width: min(100%, 26rem); max-height: 24rem;
   margin: 0.5rem 0; border: 1px solid var(--rule); border-radius: 0.6rem;
 }
-/* The guide's tables hold long paths and URLs: let them break anywhere, so a 390 px screen does not
-   scroll sideways. A <pre> block still scrolls on its own. */
-.document p, .document li, .document td, .document th, .document code { overflow-wrap: anywhere; }
+/* The guide holds long paths and URLs: its text and code break anywhere, so a 390 px screen does not
+   scroll sideways. A table cell's words break only when one alone overflows: `anywhere` lets a
+   column shrink to one letter a line, since every letter becomes a place to break. A code span in
+   a cell still breaks anywhere, so a long host or path does not widen its column. A table wider
+   than the screen scrolls on its own, as a <pre> block does. */
+.document p, .document li, .document code { overflow-wrap: anywhere; }
+.document td, .document th { overflow-wrap: break-word; }
+.document table { display: block; max-width: 100%; overflow-x: auto; }
