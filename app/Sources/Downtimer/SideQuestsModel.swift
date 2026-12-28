@@ -26,9 +26,9 @@ final class SideQuestsModel: ObservableObject {
                 Task { @MainActor in work() }
             }
         }
-        var copyToPasteboard: (String) -> Void = { command in
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(command, forType: .string)
+        /// The command, and whether it has a credential in it (`CopiedCommand.write`).
+        var copyToPasteboard: (String, Bool) -> Void = { command, withCredential in
+            CopiedCommand.write(command, withCredential: withCredential, to: NSPasteboard.general)
         }
         /// Where *Copy Command* reads a credential its command's placeholder stands for.
         var mirrorCredentials: MirrorCredentialStore = KeychainMirrorCredential()
@@ -232,14 +232,17 @@ final class SideQuestsModel: ObservableObject {
         guard let shown = landedEntry?.command, !shown.isEmpty else { return }
         copyRefusal = ""
         let command: String
+        let withCredential: Bool
         switch CommandCredential.filled(shown, from: environment.mirrorCredentials) {
         case .command(let filled):
-            command = filled
+            (command, withCredential) = (filled, false)
+        case .withCredential(let filled):
+            (command, withCredential) = (filled, true)
         case .refused(let notice):
             copyRefusal = notice
             return
         }
-        environment.copyToPasteboard(command)
+        environment.copyToPasteboard(command, withCredential)
         copied = true
         environment.after(1.2) { [weak self] in self?.copied = false }
     }

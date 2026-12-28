@@ -1,0 +1,25 @@
+name: Idea or confusing thing
+description: A first impression, a confusing word or screen, or something you wish Downtimer did.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Short is fine. Everything you type here is public.
+  - type: textarea
+    id: trying
+    attributes:
+      label: What were you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: saw
+    attributes:
+      label: What did you see?
+      description: The words, the screen, or what you expected to find and did not. A screenshot helps. Crop out repository names, host names and paths you do not want public.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Downtimer version (optional)
+      description: The Version line in About Downtimer.

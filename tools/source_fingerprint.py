@@ -32,6 +32,8 @@ BUNDLED_PATTERNS = (
     # The Help book's sources and its generator: build.sh renders them into the bundle.
     "docs/work-mac.md",
     "docs/help/*.md",
+    # The images a Help page shows, which the generator copies into the book.
+    "docs/help/images/**",
     "tools/help_book.py",
     "docs/resolution-ranking.md",
     "tools/resolution_ranking.py",

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Security
 
@@ -106,7 +107,11 @@ enum CommandCredential {
     }
 
     enum Filled: Equatable {
+        /// A command with no credential in it.
         case command(String)
+        /// The command with the keychain's credential in place of the placeholder, which
+        /// `CopiedCommand.write` marks concealed and for this Mac only.
+        case withCredential(String)
         case refused(String)
     }
 
@@ -133,6 +138,37 @@ enum CommandCredential {
         }
         guard let credential, !credential.isEmpty else { return .refused(missingNotice) }
         let quoted = credential.replacingOccurrences(of: "'", with: "'\\''")
-        return .command(command.replacingOccurrences(of: placeholder, with: quoted))
+        return .withCredential(command.replacingOccurrences(of: placeholder, with: quoted))
+    }
+}
+
+/// The calls `CopiedCommand.write` makes, so a test can record them in place of the clipboard.
+protocol PasteboardWriting: AnyObject {
+    @discardableResult
+    func prepareForNewContents(with options: NSPasteboard.ContentsOptions) -> Int
+    @discardableResult
+    func setString(_ string: String, forType dataType: NSPasteboard.PasteboardType) -> Bool
+    @discardableResult
+    func setData(_ data: Data?, forType dataType: NSPasteboard.PasteboardType) -> Bool
+}
+
+extension NSPasteboard: PasteboardWriting {}
+
+/// A copied command on the clipboard. One with a credential in it is marked so it stays on this
+/// Mac and out of clipboard history: `currentHostOnly` keeps it from Universal Clipboard, and the
+/// nspasteboard.org markers ask clipboard history apps not to show (`ConcealedType`) or keep
+/// (`TransientType`) it. A history app that ignores the markers still keeps it.
+enum CopiedCommand {
+    static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+
+    /// Replaces the clipboard's contents with `command` as plain text, marked when
+    /// `withCredential` is true.
+    static func write(_ command: String, withCredential: Bool, to pasteboard: PasteboardWriting) {
+        pasteboard.prepareForNewContents(with: withCredential ? .currentHostOnly : [])
+        pasteboard.setString(command, forType: .string)
+        guard withCredential else { return }
+        pasteboard.setData(Data(), forType: concealedType)
+        pasteboard.setData(Data(), forType: transientType)
     }
 }

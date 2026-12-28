@@ -14,12 +14,19 @@ struct UpdateFeedItem: Equatable {
     let url: URL
     let length: Int
     let edSignature: String
+    /// The build's changelog section, from the item's `<description>`, as plain text; nil when the
+    /// feed has none. Shown as text and never rendered as HTML or Markdown, so nothing in it can
+    /// link or run anything. Older builds ignore the element.
+    var notes: String? = nil
 }
 
 enum UpdateFeed {
     static let sparkleNamespace = "http://www.andymatuschak.org/xml-namespaces/sparkle"
     /// A feed is a few kilobytes; anything past this is not one, and is not parsed.
     static let maximumFeedBytes = 1_048_576
+    /// The most characters of an item's notes kept: a changelog section is a few kilobytes, and a
+    /// longer one is cut with an ellipsis rather than fill the window.
+    static let maximumNotesCharacters = 20_000
 
     enum ParseError: Error, Equatable {
         case tooLarge(Int)
@@ -76,8 +83,17 @@ enum UpdateFeed {
             minimumSystemVersion: fields["minimumSystemVersion"],
             url: url,
             length: length,
-            edSignature: signature
+            edSignature: signature,
+            notes: notes(fields["description"])
         ))
+    }
+
+    /// The description as plain text: trimmed, nil when empty, cut at `maximumNotesCharacters`.
+    static func notes(_ text: String?) -> String? {
+        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty
+        else { return nil }
+        guard text.count > maximumNotesCharacters else { return text }
+        return String(text.prefix(maximumNotesCharacters - 1)) + "…"
     }
 
     enum Selection: Equatable {
@@ -179,6 +195,11 @@ private final class FeedReader: NSObject, XMLParserDelegate {
         text += string
     }
 
+    /// `tools/release_feed.py` writes the notes as CDATA, which arrives here and not as characters.
+    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+        text += String(decoding: CDATABlock, as: UTF8.self)
+    }
+
     func parser(
         _ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?,
         qualifiedName qName: String?
@@ -195,6 +216,9 @@ private final class FeedReader: NSObject, XMLParserDelegate {
         switch elementName {
         case "title" where !sparkle, "pubDate" where !sparkle:
             current?[elementName] = value
+        case "description" where !sparkle:
+            // The item's own only, a direct child as RSS puts it.
+            if open.last == "item" { current?[elementName] = value }
         case "version", "shortVersionString", "minimumSystemVersion":
             if sparkle { current?[elementName] = value }
         default:

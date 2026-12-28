@@ -127,17 +127,17 @@ Notes:
 
 #### How a tester learns what an update brings
 
-**Where you see this:** the only manual check is *Check for Updates* in the Resolutions window's title bar while Option is held, and the only sign of an update is *Restart to Update* in that same title bar. A look a minute after launch and every 24 hours downloads a newer build at once and says nothing anywhere else.
+**Where you see this:** *Check for Updates…* in the application menu, and in the Resolutions window's title bar while Option is held, opens a window that names a newer build, its date and its changelog notes, with *Install* and *Not Now*, before anything downloads. The look a minute after launch and every 24 hours still downloads a newer build at once, and its only sign is *Restart to Update* in the Resolutions window's title bar.
 
-**The problem:** you asked for *Check for Updates…* in the application menu, and a window that names the build, its date and its changelog notes before anything installs. Still open: whether the automatic looks keep staging a build without asking.
+**The problem:** whether the automatic looks keep downloading a build without asking, or ask first as the menu item does.
 
 **Background:** [the to-do for *Check for Updates* in the application menu](design-blockage-and-todos.md#t63--put-check-for-updates-in-the-application-menu-and-name-the-build-before-installing-it), [How updates arrive](getting-started.md#how-updates-arrive), [The experimental self-updater](app.md#the-experimental-self-updater).
 
 **Why this rank:** testers on the nightly channel meet an update within a day, and they can only report what a build changed when they can see which build it is.
 
-- [ ] (recommended) Automatic looks keep downloading and checking a newer build as today. *Restart to Update* opens the new window first, naming the build, its date and its notes, with *Restart Now* and *Not Now*. The menu item's look opens the same window.
+- [ ] (recommended) Automatic looks keep downloading and checking a newer build as today. *Restart to Update* opens the update window first, naming the build, its date and its notes, with *Restart to Update* and *Not Now*.
 - [ ] Automatic looks download nothing: they put *Update available* with the build's version at the top of the status menu, which opens the window, and the build downloads only on *Install*.
-- [ ] Automatic looks stay as today, and only the menu item's look asks first.
+- [ ] Automatic looks stay as today, and only *Check for Updates…* asks first, as it does now.
 
 Notes:
 
@@ -433,13 +433,10 @@ Each was answered and has no build yet. None needs a decision.
 - **[*Run … light* on a heading whose re-check can only answer unknown](design-blockage-and-todos.md#t49--every-finding-heading-can-be-re-checked-and-its-outcome-line-says-what-changed)**, such as *Apple updates* or *Munki-managed*.
 - **[Dimmed *not checked* headings](design-blockage-and-todos.md#t4--make-what-cannot-be-measured-visible-in-the-window)** for scope-check folders not scanned, apps whose signing could not be read, and categories not checked. The *CLI tools* one is built.
 - **[Side quests' leftovers](design-blockage-and-todos.md#t3--side-quests-split-the-window-into-main-quests-side-quests-and-checked):** *Re-check This* in the Side Quests panel, the menu's wording for side quests, and the wheel's brief.
-- **[The Help pages' look](design-blockage-and-todos.md#t5--replace-helps-coming-soon-with-a-help-book-that-works-offline):** headings set apart from the text, images and a background.
 - **[Translatable descriptions](design-blockage-and-todos.md#t18--the-daemons-text-is-english-prose-the-app-cannot-translate):** keys for descriptions, command notes, light summaries and verification rows, as titles and failure reasons have.
 - **[Dead scripts listed, failing nothing](design-blockage-and-todos.md#t57--remove-executable-code-whose-interpreter-is-gone):** the list itself, once its command and scope above are answered.
 - **[The hook-tool processor in arubdesu-recipes](design-blockage-and-todos.md#t35--absorb-an-external-pre-commit-tool-check-and-fan-version-discovery-into-processors)** that reports each pre-commit hook tool's upstream release.
-- **[*Check for Updates…* in the application menu](design-blockage-and-todos.md#t63--put-check-for-updates-in-the-application-menu-and-name-the-build-before-installing-it)**, with the window that names a build before it installs. The open part is the question above.
 - **[The latest URLs on the page, and no root copies](decisions.md#171-the-root-downtimerdmg-stays-uploaded-with-every-disk-image):** once a route sends `/releases/latest/*`, `/Downtimer.pkg` and `/Downtimer.dmg` on `upd8s.downtimer.jp.net` to `workers/latest-redirect` and `curl -sI` shows the 302, the page and the guide link `/releases/latest/Downtimer.pkg` and `.dmg`, `tools/release.sh` stops uploading the root `Downtimer.pkg` and `Downtimer.dmg`, and you delete those two objects. How the Worker is served is still yours, in [decision 170](decisions.md#170-a-latest-url-is-a-302-a-worker-answers-from-releaseslatestjson-and-how-it-is-served-waits-on-the-operator).
-- **[No cookie from the updater](design-blockage-and-todos.md#t60--send-no-cookie-from-the-updater)** and **[a copied command with a credential marked concealed](design-blockage-and-todos.md#t62--copy-a-command-with-a-credential-as-concealed-and-for-this-mac-only)**, review findings with one fix each.
 
 ## Where it stands
 

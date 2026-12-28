@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 @testable import Downtimer
@@ -41,7 +42,7 @@ final class MirrorCredentialTests: XCTestCase {
         )
         XCTAssertEqual(
             filled,
-            .command(
+            .withCredential(
                 Self.command.replacingOccurrences(
                     of: CommandCredential.placeholder, with: "token:\(Self.secret)"
                 )
@@ -52,7 +53,7 @@ final class MirrorCredentialTests: XCTestCase {
     func testAQuoteInTheCredentialStaysInsideItsArgument() {
         let filled = CommandCredential.filled("echo '\(CommandCredential.placeholder)'",
                                               from: FakeMirrorCredentials("a'b"))
-        XCTAssertEqual(filled, .command("echo 'a'\\''b'"))
+        XCTAssertEqual(filled, .withCredential("echo 'a'\\''b'"))
     }
 
     func testTheCopyRefusesWhenTheKeychainIsUnreadable() {
@@ -78,5 +79,60 @@ final class MirrorCredentialTests: XCTestCase {
             CommandCredential.filled("autopkg run Go.install", from: refusing),
             .command("autopkg run Go.install")
         )
+    }
+
+    /// T62: a command with a credential in it is written for this Mac only, with the
+    /// nspasteboard.org concealed and transient markers. One without is plain text alone.
+    func testACopiedCredentialIsConcealedAndForThisMacOnly() {
+        let pasteboard = RecordingPasteboard()
+        CopiedCommand.write("echo 'secret'", withCredential: true, to: pasteboard)
+        XCTAssertEqual(pasteboard.options, [.currentHostOnly])
+        XCTAssertEqual(pasteboard.types, [
+            .string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"),
+            NSPasteboard.PasteboardType("org.nspasteboard.TransientType"),
+        ])
+        XCTAssertEqual(pasteboard.strings, ["echo 'secret'"])
+
+        let plain = RecordingPasteboard()
+        CopiedCommand.write("autopkg run Go.install", withCredential: false, to: plain)
+        XCTAssertEqual(plain.options, [[]])
+        XCTAssertEqual(plain.types, [.string])
+        XCTAssertEqual(plain.strings, ["autopkg run Go.install"])
+    }
+
+    /// The same calls on a real pasteboard of its own, never the general one, read back.
+    func testTheMarkersReadBackFromAPasteboard() {
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("downtimer-test-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        CopiedCommand.write("echo 'secret'", withCredential: true, to: pasteboard)
+        XCTAssertEqual(pasteboard.string(forType: .string), "echo 'secret'")
+        let types = pasteboard.types ?? []
+        XCTAssertTrue(types.contains(CopiedCommand.concealedType), "\(types)")
+        XCTAssertTrue(types.contains(CopiedCommand.transientType), "\(types)")
+    }
+}
+
+/// Records what `CopiedCommand.write` asks of a pasteboard.
+final class RecordingPasteboard: PasteboardWriting {
+    var options: [NSPasteboard.ContentsOptions] = []
+    var types: [NSPasteboard.PasteboardType] = []
+    var strings: [String] = []
+
+    func prepareForNewContents(with options: NSPasteboard.ContentsOptions) -> Int {
+        self.options.append(options)
+        types = []
+        strings = []
+        return 0
+    }
+
+    func setString(_ string: String, forType dataType: NSPasteboard.PasteboardType) -> Bool {
+        strings.append(string)
+        types.append(dataType)
+        return true
+    }
+
+    func setData(_ data: Data?, forType dataType: NSPasteboard.PasteboardType) -> Bool {
+        types.append(dataType)
+        return true
     }
 }

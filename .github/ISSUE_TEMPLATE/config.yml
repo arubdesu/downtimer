@@ -1,0 +1,10 @@
+# Blank issues stay allowed: a tester whose report fits neither form should still be able to send it,
+# and the forms ask for nothing a blank issue could not hold.
+blank_issues_enabled: true
+contact_links:
+  - name: Message @allister on the MacAdmins Slack
+    url: https://www.macadmins.org
+    about: Join the MacAdmins Slack, then send a direct message to @allister.
+  - name: Report a security problem privately
+    url: https://github.com/arubdesu/downtimer/security/advisories/new
+    about: Do not open a public issue for a security problem. SECURITY.md describes what to include.

@@ -50,6 +50,24 @@ struct UpdatePreferences: Equatable {
     }
 }
 
+/// What a look asked for by a person found: *Check for Updates…* in the application menu, or in
+/// the Resolutions window's title bar while Option is held. Its window shows it.
+enum UpdateLookAnswer: Equatable {
+    /// A newer build this Mac can take. `staged` is true when it is downloaded and checked
+    /// already, by an earlier look, so the window offers the restart and not *Install*.
+    case newer(UpdateFeedItem, staged: Bool)
+    /// The build *Install* staged, downloaded and checked, waiting for the restart.
+    case staged(StagedRecord)
+    /// Nothing newer: the running build is the newest this Mac can take. The updater's reason,
+    /// such as "no newer build" or "build 20270101.0900 needs macOS 27.0".
+    case newest(String)
+    /// The updater does nothing here, and why: `UpdatePreferences.refusal`, as "turned off" or
+    /// "no UpdateFeedURL is set", or `ownershipRefusal`'s reason for a copy it cannot swap.
+    case off(String)
+    /// The look did not finish, or the feed or the build was refused, and why.
+    case failed(String)
+}
+
 /// The state a title-bar slot reads, and the restart behind it.
 ///
 /// `isStaged` is true only while a verified build newer than this one waits in `staged/` and the
@@ -59,6 +77,8 @@ struct UpdatePreferences: Equatable {
 final class UpdateOffer: ObservableObject {
     @Published private(set) var isStaged = false
     @Published private(set) var stagedVersion: String?
+    /// The staged build's number, beside `stagedVersion`, so a window can tell which build it is.
+    @Published private(set) var stagedBuild: String?
     /// True while this copy is root-owned on a Mac nobody manages and the one-time offer to hand
     /// it to the user is unanswered; the title bar's slot offers it while this is true.
     @Published private(set) var handoverOffered = false
@@ -70,6 +90,9 @@ final class UpdateOffer: ObservableObject {
     @Published private(set) var isChecking = false
     /// Callers that asked for a look while one ran, resumed when it ends.
     private var checkWaiters: [CheckedContinuation<Void, Never>] = []
+    /// The look *Check for Updates…* runs, while it runs, so the menu item and the title bar's
+    /// button share one look and one answer.
+    private var askedLook: Task<UpdateLookAnswer, Never>?
 
     /// A daily look: a release is rare, and a staged build waits for a click anyway.
     static let checkInterval: TimeInterval = 24 * 60 * 60
@@ -286,10 +309,12 @@ final class UpdateOffer: ObservableObject {
         else {
             isStaged = false
             stagedVersion = nil
+            stagedBuild = nil
             return
         }
         isStaged = true
         stagedVersion = record.shortVersion
+        stagedBuild = record.build
     }
 
     /// The first look a minute after launch, then daily. Nothing is scheduled when the preferences
@@ -324,20 +349,58 @@ final class UpdateOffer: ObservableObject {
             await withCheckedContinuation { checkWaiters.append($0) }
             return
         }
+        await exclusiveLook(downloads: true)
+    }
+
+    /// The look *Check for Updates…* asks for, from the application menu or the title bar's
+    /// button alike. It downloads nothing: a newer build is named, and staged only on *Install*
+    /// (`installAsked`). A second ask while it runs starts nothing and gets the same answer. A
+    /// scheduled look running when it is asked ends first, and this one runs after it.
+    func lookAskedFor() async -> UpdateLookAnswer {
+        if let askedLook { return await askedLook.value }
+        let task = Task { @MainActor () -> UpdateLookAnswer in
+            let answer = await self.exclusiveLook(downloads: false)
+            self.askedLook = nil
+            return answer
+        }
+        askedLook = task
+        return await task.value
+    }
+
+    /// What the window's *Install* does: a look that stages the newest build, after any look
+    /// running ends. `.staged` once a build waits for the restart, which may be a newer one than
+    /// the window named if the feed changed in between, else why not.
+    func installAsked() async -> UpdateLookAnswer {
+        await exclusiveLook(downloads: true)
+    }
+
+    /// What the window's *Restart to Update* does: `restart()`, then nil when the new build is
+    /// starting, else the line it recorded, such as "restart waits: the git light is running".
+    func restartAsked() -> String? {
+        restart()
+        return note.hasSuffix("installed; restarting") ? nil : note
+    }
+
+    /// Runs one look once no other runs, then wakes every caller that waited on it.
+    @discardableResult
+    private func exclusiveLook(downloads: Bool) async -> UpdateLookAnswer {
+        while isChecking { await withCheckedContinuation { checkWaiters.append($0) } }
         isChecking = true
-        await look()
+        let answer = await look(downloads: downloads)
         isChecking = false
         let waiting = checkWaiters
         checkWaiters = []
         waiting.forEach { $0.resume() }
+        return answer
     }
 
-    private func look() async {
+    /// `downloads` false names a newer build without fetching it (`UpdateStager.stage`).
+    private func look(downloads: Bool) async -> UpdateLookAnswer {
         // Nothing is staged, withdrawn or deleted while an interrupted install is unfinished:
         // `staged/` may hold the installed version, the only copy a rollback has.
         guard recoverInterruptedInstall() else {
             refresh()
-            return
+            return .failed(note)
         }
         // A rollback whose verdict could not be written holds updates off until it is.
         if let installer, let failure = installer.retryUnrecordedVerdict() {
@@ -349,18 +412,18 @@ final class UpdateOffer: ObservableObject {
             discardStagedBuildIfDisabled()
             record("updater idle: \(refusal)")
             refresh()
-            return
+            return .off(refusal)
         }
         guard let layout, let feedURL = preferences.feedURL, let running = newestBuild
         else {
             record("updater idle: not running from an app bundle")
-            return
+            return .off("not running from an app bundle")
         }
         // Before any download: a copy that cannot be swapped must not have anything staged.
         if let idle = ownershipRefusal(layout) {
             record("updater idle: \(idle)")
             refresh()
-            return
+            return .off(idle)
         }
         let stager = UpdateStager(
             layout: layout, lockDirectory: environment.lockDirectory,
@@ -368,14 +431,26 @@ final class UpdateOffer: ObservableObject {
             signing: environment.signing, transport: environment.transport,
             unpack: environment.unpack
         )
-        switch await stager.stage(feedURL: feedURL) {
+        let outcome = await stager.stage(feedURL: feedURL, downloads: downloads)
+        switch outcome {
         case .staged(let staged): record("build \(staged.build) is staged")
+        case .available(let item):
+            record("available: build \(item.build) (\(item.shortVersion)), not downloaded")
         case .current(let why): record("current: \(why)")
         case .refused(let why): record("refused: \(why)")
         case .failed(let why): record("failed: \(why)")
         }
         refresh()
         if isStaged && preferences.autoRestart { scheduleAutoRestart() }
+        switch outcome {
+        case .staged(let staged):
+            // Staged but not offered: a health check is in flight, or the build was withdrawn.
+            return isStaged && stagedBuild == staged.build
+                ? .staged(staged) : .failed("build \(staged.build) is staged and not offered yet")
+        case .available(let item): return .newer(item, staged: isStaged && stagedBuild == item.build)
+        case .current(let why): return .newest(why)
+        case .refused(let why), .failed(let why): return .failed(why)
+        }
     }
 
     /// Nil when this user owns the installed copy, else why nothing is staged. A root-owned copy

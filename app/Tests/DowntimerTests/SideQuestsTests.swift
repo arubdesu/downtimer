@@ -287,7 +287,7 @@ final class SideQuestsModelTests: XCTestCase {
 
     private func model(
         report: Data? = SideQuestFixtures.reportData(SideQuestFixtures.mixed),
-        reduceMotion: Bool, roll: Double = 0, copied: @escaping (String) -> Void = { _ in }
+        reduceMotion: Bool, roll: Double = 0, copied: @escaping (String, Bool) -> Void = { _, _ in }
     ) throws -> SideQuestsModel {
         let ranking = try SideQuestFixtures.ranking()
         var environment = SideQuestsModel.Environment()
@@ -382,10 +382,15 @@ final class SideQuestsModelTests: XCTestCase {
 
     func testTheCopyButtonCopiesTheSelectedEntrysCommand() throws {
         var copied: [String] = []
-        let built = try model(reduceMotion: true, copied: { copied.append($0) })
+        var withCredential: [Bool] = []
+        let built = try model(reduceMotion: true, copied: {
+            copied.append($0)
+            withCredential.append($1)
+        })
         built.spinWheel()
         built.copyCommand()
         XCTAssertEqual(copied, ["autopkg run Go.install"])
+        XCTAssertEqual(withCredential, [false], "no credential in it, so plain text")
     }
 
     func testAnUnreadableReportSaysSoAndLandsNowhere() throws {

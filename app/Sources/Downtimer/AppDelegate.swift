@@ -66,6 +66,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // never deallocated while visible.
     private let settingsWindow = SettingsWindow()
     private let aboutWindow = AboutWindow()
+    private let updateCheckWindow = UpdateCheckWindow()
+    /// The update window's state, kept while the window is closed so a download started there
+    /// is still shown when it opens again.
+    private lazy var updateCheck = UpdateCheckModel(
+        running: BuildIdentity.main,
+        look: { [weak self] in
+            await self?.updateOffer?.lookAskedFor() ?? .off("the updater is not running")
+        },
+        install: { [weak self] in
+            await self?.updateOffer?.installAsked() ?? .off("the updater is not running")
+        },
+        restart: { [weak self] in self?.updateOffer?.restartAsked() ?? "the updater is not running" }
+    )
     private let resolutionWindow = ResolutionWindow()
     private let sideQuestsWindow = SideQuestsWindow()
 
@@ -155,11 +168,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         checkingWatch = offer.$isChecking.sink { [weak self] checking in
             MainActor.assumeIsolated { self?.resolutionWindow.stagedUpdate.checking = checking }
         }
-        // The same `check()` the minute-after-launch and daily looks call, which joins a look
-        // already running rather than start a second.
+        // The application menu's *Check for Updates…* look: it opens the window naming what it
+        // found, and the slot keeps its spinner and short answer.
         resolutionWindow.checkForUpdates = { [weak self, weak offer] in
-            guard let offer, let staged = self?.resolutionWindow.stagedUpdate else { return }
-            staged.checkNow(look: { await offer.check() }, note: { offer.note })
+            guard let self, let offer else { return }
+            self.resolutionWindow.stagedUpdate.checkNow(
+                look: { [weak self] in await self?.lookForUpdates() }, note: { offer.note }
+            )
         }
 
         let menubarStatus = registerAgents()
@@ -980,7 +995,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `Contents/Resources/Downtimer.help`. A build without the book, such as `swift run`, gets
     /// the system's own "Help isn't available" alert. The target is injected so a test checks the
     /// wiring without touching `NSApp`.
-    static func aboutAndHelpMenuItems(target: AnyObject?, helpTarget: AnyObject?) -> [NSMenuItem] {
+    ///
+    /// *Report an Issue…* follows Help, as in the application menu's Help menu: most people use
+    /// this menu and never open a window, so the bug report form has to be reachable from here.
+    static func aboutAndHelpMenuItems(
+        target: AnyObject?, helpTarget: AnyObject?, reportTarget: AnyObject? = nil
+    ) -> [NSMenuItem] {
         let about = NSMenuItem(
             title: localized("About Downtimer"), action: #selector(showAbout), keyEquivalent: ""
         )
@@ -990,7 +1010,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keyEquivalent: ""
         )
         help.target = helpTarget
-        return [about, help]
+        let report = NSMenuItem(
+            title: localized("Report an Issue…"),
+            action: #selector(IssueReporter.reportIssue(_:)), keyEquivalent: ""
+        )
+        // `IssueReporter.shared` here and not as the default: a default argument is evaluated
+        // outside the main actor.
+        report.target = reportTarget ?? IssueReporter.shared
+        return [about, help, report]
     }
 
     /// The build's local date as one disabled row, for a menu with no status header to put it
@@ -1027,6 +1054,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             identity: BuildIdentity.main, icon: NSApp.applicationIconImage, now: Date(),
             updates: updateOffer?.note
         )
+    }
+
+    /// *Check for Updates…* in the application menu. Not private: `MainMenu` targets it.
+    @objc func checkForUpdates() {
+        Task { @MainActor in await lookForUpdates() }
+    }
+
+    /// Opens the update window and runs the shared look into it (`UpdateOffer.lookAskedFor`), for
+    /// the menu item and the title bar's button alike; returns once the look answered.
+    func lookForUpdates() async {
+        MainMenu.beginWindowedSession()
+        updateCheckWindow.show(updateCheck)
+        await updateCheck.look()
     }
 
     @objc private func quit() {

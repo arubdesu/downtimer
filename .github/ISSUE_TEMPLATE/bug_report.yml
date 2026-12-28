@@ -1,0 +1,62 @@
+# Downtimer's Help > Report an Issue… opens this form with `version` and `macos` filled in
+# (IssueReport.swift). tests/test_issue_forms.py holds the template name and those ids to the app's.
+name: Bug report
+description: Something in Downtimer is wrong, broken or does not match what it says.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing Downtimer. Everything you type here is public. For a security problem, do not use this form: report it privately as [SECURITY.md](https://github.com/arubdesu/downtimer/blob/main/SECURITY.md) describes.
+  - type: input
+    id: version
+    attributes:
+      label: Downtimer version and build
+      description: "Help > Report an Issue… fills this in. Otherwise, open About Downtimer from the menu bar square's menu and copy the Version line, or copy the menu's top line, such as \"Checked 3m ago · build Dec 26, 10 AM\"."
+      placeholder: 0.1.0 (abc1234), build 20261227.1320
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: Help > Report an Issue… fills this in. Otherwise, Apple menu > About This Mac.
+      placeholder: macOS 15.2 (24C101), arm64
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed Downtimer
+      description: The choice Installer offered.
+      options:
+        - Install for me only (~/Applications)
+        - Install for all users of this computer (/Applications)
+        - From the disk image
+        - I don't know
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Which square, and which Resolutions category or row
+      description: "The square (Apple, Git or third-party), or the menu row, or the Resolutions window's category and row. Leave it empty if it is none of these."
+      placeholder: Third-party square, Resolutions > Updates > Firefox
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, and what you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: Screenshot (optional)
+      description: Drag an image here. It is public, so first crop out or cover repository names, host names, user names and paths you do not want others to see.
