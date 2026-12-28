@@ -26,7 +26,7 @@ Does your Mac need updates? Lights in the menu bar answer, and hand you the comm
 {.facts}
 
 - Requires SOME command line savvy, and a Mac with Apple silicon and macOS 13 or later.
-- Nightly channel: the download is the newest disk image polling new versions (max once daily) on the nightly channel, signed with Allister Banks's Developer ID and notarized by Apple.
+- Nightly channel: this download is the current version in a DMG, which polls for new versions (max once daily) on the unstable channel, signed with Allister Banks's Developer ID and notarized.
 - Updates arrive inside the app (see [Updates](#updates)).
 
 ## What it does {#what-it-does}
@@ -44,7 +44,7 @@ Its Resolutions window gives a command that either closes each gap or helps you 
 ## What it never does {#never}
 
 - It never installs, updates or removes software on your Mac, and never runs a command it suggests.
-- It never fails a light for something you can't be expected to know how to act on. (We may iterate on this to make more things blocking as better resolutions become usable.) It does suggest many optional things, and entices you 'spending time with the website' as the Django banner used to say on logout.
+- It never fails a light for something you can't be expected to know how to act on. (We may iterate on this to make more things blocking as better resolutions become usable.) It does suggest many optional things, and entices you to 'spend time with the website' (well, app) as the Django banner used to say on logout.
 - It never suggests updating or removing software that an organization manages with Munki.
 - It never updates itself without your action or if not allowed: a new build waits for *Restart to Update* unless you want COMPLETE yolo/haysus-take-the-wheel mode `UpdateAutoRestart` (experimental), and you can turn updates off.
 
@@ -54,7 +54,7 @@ Downtimer assumes you want a Mac admin's view of maintaining (and git-managing) 
 
 1. the Command Line Tools, whose git the Git light and AutoPkg's recipe repos need (the installation of which is best installed a particular documented way for app efficiency if you have a lot of git operations)
 2. AutoPkg, which the Third-party light relies heavily on
-3. MacAdmins Python 3.15, which the daemonized background checks and osquery's queries need
+3. MacAdmins Python 3.15, which the daemonized background checks and osqueriess need
 4. osquery, and macadmins/osquery-extension which basic and advanced checks needs (including coming-eventually coverage for 'full' supply-chain moving parts)
 
 Until every tool is present, the menu bar menu shows *Setup — N tools to add*, with a step for each missing tool that opens its download page or copies its install command, and the Settings → Setup prefs tab shows the same parts. [Getting started](getting-started.md) covers each of these in order, so you can get fully set up right away, we also recommend Downtimer to be in the `~/Applications` folder (under your home folder).
