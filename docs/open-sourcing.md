@@ -29,6 +29,7 @@ Every outstanding contribution to another project lives here: bug reports, patch
 | D4 | hjuutilainen-recipes | Kaleidoscope reads the old v3 Sparkle feed | issue or PR | not started |
 | D5 | jaharmi-recipes | Secretive has only a deprecated `.install` | PR | not started |
 | D6 | kevinmcox-recipes | `Tart.download` asks `github_repo: cirruslabs/tart`, which works only through GitHub's redirect since the repo moved to `openai/tart` | PR | not started |
+| D7 | autopkg/novaksam-recipes | `HandBrake/` and `Handbrake/` are two folders that differ only in case | PR | not started |
 | E1 | `future` (PyPI) | Invalid escape sequences in 1.0.0's backports | bug | not started |
 
 ## A. autopkg/autopkg
@@ -207,6 +208,10 @@ Moved from to-do T37, which now points here.
 ### D5 · Secretive has only a deprecated `.install`
 
 **Status:** not started. jaharmi's Secretive `.install` is deprecated and redirects to a repo that ships `download`, `munki` and `pkg` only, so the contribution is an `.install` child of the surviving download (decision *A deprecated recipe is not a reachable one*). The org index also lists `com.github.jaharmi.install.Secretive` without the `download.Secretive` it parents onto, an index gap rather than an issue.
+
+### D7 · novaksam-recipes tracks `HandBrake/` beside `Handbrake/`
+
+**Status:** not started. `Handbrake/` holds `HandBrake.png` and the deprecated `Handbrake.jss.recipe` (since 2015). `HandBrake/` holds only `Handbrake.jamf.recipe`, added in f2bd5bc on 2022-10-25. A case-insensitive APFS volume, the macOS default, stores both as one folder, so a clone there has files git can match only with `core.ignorecase=true`, and any tool that reads the checkout case-exactly sees them as untracked. Downtimer did until it learned to count such case twins apart (the 2026-12-28 amendment to [*Submodule history is removed only after every submodule was read and holds nothing, and what each holds is named*](decisions.md#175-submodule-history-is-removed-only-after-every-submodule-was-read-and-holds-nothing-and-what-each-holds-is-named)). On a case-sensitive checkout the Jamf recipe's `SELF_SERVICE_ICON` (`%NAME%.png`) has no icon beside it, which is probably a second effect, not checked. The PR is one `git mv HandBrake/Handbrake.jamf.recipe Handbrake/`.
 
 **Recurring, not an item:** an `.install` recipe made with Recipe Robot and sent as a PR is the workflow in task *Create missing `.install` overrides* and decision *The window audits; recipe authoring is handed to Recipe Robot*.
 
