@@ -185,7 +185,7 @@ final class BuildIdentityTests: XCTestCase {
 
     func testTheStatusMenuOffersAboutBeforeHelp() {
         let items = AppDelegate.aboutAndHelpMenuItems(target: target, helpTarget: helpTarget)
-        XCTAssertEqual(items.map(\.title), ["About Downtimer", "Help"])
+        XCTAssertEqual(items.map(\.title), ["About Downtimer", "Help", "Report an Issue…"])
         XCTAssertEqual(items.first?.action, #selector(AppDelegate.showAbout))
         XCTAssertTrue(items.first?.target === target, "an untargeted item is grayed out")
     }
@@ -193,9 +193,9 @@ final class BuildIdentityTests: XCTestCase {
     /// Help opens the bundled Help book through `NSApplication.showHelp(_:)`, not an alert. The
     /// app passes `NSApp` as the help target; a stand-in here, because a test must not touch it.
     func testTheStatusMenuHelpOpensTheHelpBook() {
-        let help = AppDelegate.aboutAndHelpMenuItems(target: target, helpTarget: helpTarget).last
-        XCTAssertEqual(help?.action, #selector(NSApplication.showHelp(_:)))
-        XCTAssertTrue(help?.target === helpTarget, "an untargeted item is grayed out")
+        let help = AppDelegate.aboutAndHelpMenuItems(target: target, helpTarget: helpTarget)[1]
+        XCTAssertEqual(help.action, #selector(NSApplication.showHelp(_:)))
+        XCTAssertTrue(help.target === helpTarget, "an untargeted item is grayed out")
     }
 
     func testTheAppMenuAboutOpensTheFingerprintedPanel() {

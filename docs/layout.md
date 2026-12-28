@@ -123,6 +123,7 @@ app/…/FindingPane.swift       what the pane says about a row, for both windows
 app/…/DetailScrollView.swift  the Resolutions pane's detail: height follows its text, fade on overflow
 app/…/Walkthrough.swift       a row's (i) walkthrough, from the bundled tasks document
 app/…/HelpBook.swift          the (i) popover's Open in Help: a walkthrough key to its Help page
+app/…/IssueReport.swift       Help > Report an Issue…: the bug report form's URL with version and macOS
 app/…/SideQuests.swift       the side-quests wheel: what is on it, grouping by path, weights, sudo
 app/…/SideQuestsModel.swift  the Side Quests window's state: spin, landing, the panel's actions
 app/…/SideQuestsView.swift   the Side Quests window, in SwiftUI: its layout and the detail panel
