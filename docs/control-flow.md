@@ -485,13 +485,13 @@ flowchart TD
 
 Exit codes are **0 cleared, 1 still open, 2 could not tell**, and the third is the one that matters. Collapsing "I could not check" into "cleared" would report a gap closed on the strength of not having looked.
 
-**The sort is the menubar's ordering.** The window renders the array as given, so `cheapest_first` decides what a spare twenty minutes lands on rather than the order the resolvers happen to be defined in. Each row has a `tier` — 1 one command, 2 one command then read it, 3 a decision per item, 4 needs a decision nobody has made or new code — and the window sorts again on load, because trusting the file's order for the one thing that is entirely about order would be careless.
+**The sort is the menubar's ordering.** The window renders the array as given, so `cheapest_first` decides what a spare twenty minutes lands on rather than the order the resolvers happen to be defined in. Each finding has a `tier` — 1 one command, 2 one command then read it, 3 a decision per item, 4 needs a decision nobody has made or new code — and the window sorts again on load, because trusting the file's order for the one thing that is entirely about order would be careless.
 
-Anything derived from `git-repos.json` is checked against disk first. That record describes the light's **last run**, and its most load-bearing claim — that a repo exists — stops being true the moment somebody acts on the report. An age threshold does not catch it: six checkouts were removed twenty minutes after a run and a freshness window still called the record current.
+Anything derived from `git-repos.json` is checked against disk first. That record describes the light's **last run**, and its most load-bearing claim — that a repo exists — stops being true as soon as somebody acts on the report. An age threshold does not catch it: six checkouts were removed twenty minutes after a run and a freshness window still called the record current.
 
-**A re-check and a scheduled light write the same two documents.** The lights run from LaunchAgents and the re-check runs from a button, in a different process, so the two can overlap — and both are read-modify-write cycles over `status.json` and `resolutions.json`. Atomic rename makes each write indivisible; it does nothing about two writers that each read the document, change their own part and publish, where the second rename discards the first writer's work. Both paths take `status.json.lock` around the whole cycle, read included.
+**A re-check and a scheduled light write the same two documents.** The lights run from LaunchAgents and the re-check runs from a button, in a different process, so the two can overlap — and both are read-modify-write cycles over `status.json` and `resolutions.json`. Atomic rename makes each write indivisible; it does nothing about two writers that each read the document, change their own part and write it back, where the second rename discards the first writer's work. Both paths take `status.json.lock` around the whole cycle, read included.
 
-**The lock cannot cover the re-check's measurement, and that is the part that goes stale.** Re-deriving a category walks the disk and, for git, re-inspects repositories; holding the shared lock across that would block every scheduled light for as long as it takes. So the documents are fingerprinted by inode, mtime and size either side of the measurement. If anything republished in between, the measurement describes a machine that no longer exists — publishing it would delete a finding the scan had just written and then promote the light for having deleted it — so the measurement is taken again against what landed. Twice, and then the re-check reports *could not verify* rather than merging into something that will not hold still.
+**The lock cannot cover the re-check's measurement, and that is the part that goes stale.** Re-deriving a category walks the disk and, for git, re-inspects repositories; holding the shared lock across that would block every scheduled light for as long as it takes. So the documents are fingerprinted by inode, mtime and size either side of the measurement. If anything rewrote either document in between, the measurement describes a disk that no longer exists — writing it would delete a finding the scan had just written and then promote the light for having deleted it — so the measurement is taken again against what landed. Twice, and then the re-check reports *could not verify* rather than merging into something that will not hold still.
 
 ```mermaid
 sequenceDiagram
@@ -518,9 +518,9 @@ sequenceDiagram
     Recheck->>Lock: release
 ```
 
-**A re-check that cannot take the lock publishes nothing.** It reports *could not verify* instead, which is a state the button already has a word for. The fingerprint narrows the window; only the lock closes it, because without mutual exclusion a scheduled light can publish in the instant between the comparison and the write — and the re-check would then merge over it, delete a blocking row and promote the light for having deleted it. The scheduled daemon treats the same failure as fatal, and the earlier reasoning here, that refusing would cost a verdict, had it backwards: refusing costs a message, proceeding risks a false green.
+**A re-check that cannot take the lock writes nothing.** It reports *could not verify* instead, which is a state the button already has a word for. The fingerprint narrows the window; only the lock closes it, because without mutual exclusion a scheduled light can write its result in the instant between the comparison and the write — and the re-check would then merge over it, delete a blocking row and promote the light for having deleted it. The scheduled daemon treats the same failure as fatal, and the earlier reasoning here, that refusing would cost a verdict, had it backwards: refusing costs a message, proceeding risks a false green.
 
-Where a fix needs a credential or sudo, the row says so and includes the command for a human to run deliberately. Destructive fixes — switching a branch, deleting an app — have **no** command at all; see the automation verdicts in [common-downtime-tasks.md](common-downtime-tasks.md), which grade *safety* where `tier` grades *effort*.
+Where a fix needs a credential or sudo, the finding says so and includes the command for a human to run deliberately. Destructive fixes — switching a branch, deleting an app — have **no** command at all; see the automation verdicts in [common-downtime-tasks.md](common-downtime-tasks.md), which grade *safety* where `tier` grades *effort*.
 
 ## The menubar app
 
@@ -583,7 +583,7 @@ flowchart TD
   class ALERT fatal
 ```
 
-The seen-store is the app's own file, never the daemon's. Identity is `light + category + item name + path` rather than the finding's title, because titles interpolate their own counts — closing one of three unused apps would rename the row and make the two survivors read as new. It is a snapshot, not a ledger: fingerprints absent from the current report are dropped, so a finding that vanishes and returns counts as new. Being told twice about a flicker is the right direction to be wrong in, and it bounds the file by what is wrong now rather than by history.
+The seen-store is the app's own file, never the daemon's. Identity is `light + category + item name + path` rather than the finding's title, because titles interpolate their own counts — closing one of three unused apps would rename the finding and make the two survivors read as new. It is a snapshot, not a ledger: fingerprints absent from the current report are dropped, so a finding that vanishes and returns counts as new. Being told twice about a flicker is the right direction to be wrong in, and it bounds the file by what is wrong now rather than by history.
 
 Recording happens on submenu open and on opening the Resolutions window, never on `refresh` — that fires on the 60-second poll and on every support-directory write, so recording there would mean nothing was ever new. The store write does land in the watched directory, costing one extra repaint per record; `refresh` performs no writes, so it terminates.
 
@@ -784,7 +784,7 @@ Validated with the palette checker against **both** the light (`#fcfcfb`) and da
 
 ## Addendum: where the time goes
 
-Measured on this machine, **2026-09-02**. Every figure below includes the command that produced it, because a performance number nobody can re-derive stops being evidence and becomes folklore.
+Measured on this Mac, **2026-09-02**. Every figure below includes the command that produced it, because a performance number nobody can re-derive stops being evidence and becomes folklore.
 
 ### The three checks, across every run on disk
 
@@ -807,11 +807,11 @@ The medians are the number to plan around; the maxima are two specific incidents
 
 **thirdparty 269.9s is not explained, and cannot be.** The log for that run contains exactly three lines: the check starting, the search index loading from cache, and the verdict 4.5 minutes later. The index was already warm, so that is not it. Nothing else was recorded.
 
-It recurred on **2026-09-21** with enough around it to name a suspect: 112.4s total, of which `autopkg: cli tools` was 96.6s and printed nothing for the whole of it — the same silence, one stage further in. That stage contains the inventory and one `autopkg run --check` per uncached tool, and every upstream figure in the cache had the same fetch minute, so the whole cohort had expired at once. The lever taken was not to make it faster: the per-tool windows are now splayed so a cohort cannot form, and both `--check` loops publish a count per completed item, so a run like it says *7 of 18* instead of nothing. The stage is now two, `autopkg: cli inventory` and `autopkg: cli upstream`, and the second names how many tools it asked over the network, how many of those came back empty, and how many the cache answered.
+It recurred on **2026-09-21** with enough around it to name a suspect: 112.4s total, of which `autopkg: cli tools` was 96.6s and printed nothing for the whole of it — the same silence, one stage further in. That stage contains the inventory and one `autopkg run --check` per uncached tool, and every upstream figure in the cache had the same fetch minute, so the whole cohort had expired at once. The lever taken was not to make it faster: the per-tool windows are now splayed so a cohort cannot form, and both `--check` loops report a count per completed item, so a run like it says *7 of 18* instead of nothing. The stage is now two, `autopkg: cli inventory` and `autopkg: cli upstream`, and the second names how many tools it asked over the network, how many of those came back empty, and how many the cache answered.
 
 ### After the concurrency work, 2026-09-09
 
-A full pass was measured at **65.6s** with nothing visible in the menubar until the end. Lights are now published as each finishes, a menu full scan launches one process per light, and three stages fan out over `dtcommon.in_parallel`.
+A full pass was measured at **65.6s** with nothing visible in the menubar until the end. Each light is now written as it finishes, a menu full scan launches one process per light, and three stages fan out over `dtcommon.in_parallel`.
 
 | Light | Before | After | What changed |
 | --- | --- | --- | --- |
@@ -881,7 +881,7 @@ Three things fall out of it that the per-check totals could not show:
 downtimer.py --only thirdparty --no-splay --status "$(mktemp -d)/status.json"
 ```
 
-The git figure is from the menu row itself rather than a scripted run — `2026-09-02T09:12:35Z check 2/3 git: 9.3s`. Seeding a scratch status path is what keeps a measurement from disturbing the live menubar state, and running `--only apple` or `--only thirdparty` is what keeps it from touching `~/Documents`.
+The git figure is from a run the menu started rather than a scripted run — `2026-09-02T09:12:35Z check 2/3 git: 9.3s`. Seeding a scratch status path is what keeps a measurement from disturbing the live menubar state, and running `--only apple` or `--only thirdparty` is what keeps it from touching `~/Documents`.
 
 ### Component costs
 
@@ -924,9 +924,9 @@ What is worth recording is *where* the cost falls, measured **2026-09-21**, beca
 | XCTest | ~0.2s execution | see below for why there is no wall-clock figure |
 | whole `run-tests.sh` | **~16s** | the suites are under ten seconds of it; the rest is ruff, ty, mypy and the documentation audit |
 
-`run-tests.sh` is the figure to quote, because it is the one a developer experiences and the only one that covers the lint, type and documentation passes as well. It was 2.7s when it ran three gates instead of eight.
+`run-tests.sh` is the figure to quote, because it is the one a developer experiences and the only one that covers the lint, type and documentation passes as well. It was 2.7s when it ran three checks instead of eight.
 
-The suite runs under managed_python3 alone, the only interpreter the daemon runs under; *The suite runs under managed_python3 alone* in `docs/decisions.md` records why `/usr/bin/python3` stopped being a gate and what that costs.
+The suite runs under managed_python3 alone, the only interpreter the daemon runs under; *The suite runs under managed_python3 alone* in `docs/decisions.md` records why `/usr/bin/python3` stopped being an interpreter the suite runs under and what that costs.
 
 `swift test` is given no standalone wall-clock figure, and the reason is an open question rather than a decision. Run inside `run-tests.sh` — which invokes exactly `swift test --package-path app -Xswiftc -warnings-as-errors` and nothing else — the whole script finishes in about sixteen seconds. Run as the same command from a measurement harness, it took 378s and then 380s twice more. A full debug build of this package is about 2s, so the gap is neither compilation nor the tests, and lock contention does not explain the sequential repeats either. **Unexplained.** Until it is understood, the trustworthy figures are `run-tests.sh`'s wall clock and XCTest's own execution time.
 

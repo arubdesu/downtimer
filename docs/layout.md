@@ -1,6 +1,6 @@
 # Layout
 
-Where each source module and document lives, and what it holds. The [README](../README.md) indexes the documents by question.
+Where each source module and document lives, and what it contains. The [README](../README.md) indexes the documents by question.
 
 ```text
 daemon/dtcommon.py        subprocess, concurrency, UTC, preferences, splay, retries
@@ -105,7 +105,7 @@ app/…/TerminalChoice.swift     which terminal Open in Terminal hands a checkou
 app/…/SetupView.swift          the Setup tab, in SwiftUI: tools, Advanced, the Git locations
 app/…/SetupModel.swift         the Setup tab's state: GitLightEnabled, GitRoots, GitSSHMultiplex, collapse
 app/…/DependenciesView.swift   the Dependencies tab, in SwiftUI: how it reads
-app/…/DependenciesModel.swift  the Dependencies tab's state: lock, gates, writes, preflight
+app/…/DependenciesModel.swift  the Dependencies tab's state: lock, path checks, writes, preflight
 app/…/NodeMirrorModel.swift    the nvm mirror field: verified write, redacted display, layer
 app/…/MirrorCredential.swift   the mirror credential: keychain item, masked display, filled copy
 app/…/FileKeychainAccessList.swift  the item's access list: deprecated calls, warning-free
@@ -165,7 +165,7 @@ docs/support-files.md     the support directory's files, and the JSON contracts 
 docs/closing-gaps.md      how each gap is closed, and the command each row hands over
 docs/exit-codes.md        the exit code map of the daemon and its other entry points
 docs/build-and-delivery.md  building, signing, packaging, publishing an update, the test VMs
-docs/development.md       each gate alone, and the pre-commit chain
+docs/development.md       each check alone, and the pre-commit chain
 docs/ux-status.md         what the interface supports today, and its direction
 docs/icon-design-brief.md the brief for whoever draws the app icon
 docs/design-blockage-and-todos.md    what is left to build
@@ -212,16 +212,16 @@ packaging/product-requirements.plist  swiftpkg's and the release's Installer req
 packaging/payload/        the install layout verbatim: one staged app, nothing else
 build.sh                  builds build/Downtimer.app
 notarize.sh               submits and staples a signed package
-run-tests.sh              every gate at once: pinned tools, ruff, ty and mypy (tests
+run-tests.sh              every check at once: pinned tools, ruff, ty and mypy (tests
                           included), unittest on managed_python3, docs audit, swift test
                           with every warning an error
 dev-requirements.txt      the pinned tools and imports run-tests.sh checks the venv against
-.pre-commit-config.yaml   the commit-time chain: the gates' checkers on the files a commit touches
+.pre-commit-config.yaml   the commit-time chain: run-tests.sh's checkers on the files a commit touches
 LICENSE                   MIT; build.sh copies it into the bundle
 third-party/thrift/       Apache Thrift 0.24.0's LICENSE and NOTICE; build.sh copies both into the bundle
 README.md                 what downtimer is, how to install it, and the index of every other document
 AGENTS.md                 the rules for anyone changing or reviewing the code
-CONTRIBUTING.md           orientation for a contributor: purpose, setup, the gate, a change
+CONTRIBUTING.md           orientation for a contributor: purpose, setup, run-tests.sh, a change
 SECURITY.md               how to report a security problem privately, and what is supported
 CHANGELOG.md              what changed in each release, updated by hand before each one
 tests/                    stdlib unittest under host_guard; no test dependency at all

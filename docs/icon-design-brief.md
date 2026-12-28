@@ -12,7 +12,7 @@ The people using it look after Macs, their own or other people's, and are comfor
 
 ## What the icon has to do
 
-Two essays shape this brief, both by Louie Mantia.
+Two essays inform this brief, both by Louie Mantia.
 
 - [*Icons are not logos*](https://lmnt.me/blog/icons-are-not-logos.html): a logo identifies a brand, but an icon describes what the app does. "The role of an icon is to describe." The icon is seen far more often in the Dock and Finder than anywhere a logo would be, so it should be designed for that. Do not put the app's name, or a letter from it, in the icon: the name is already printed underneath. Brand can travel through color and form rather than through a wordmark.
 - [*Refined clarity*](https://lmnt.me/blog/refined-clarity.html): an element should be distinct by its shape, not only by its color or position. When something lost its characteristic shape, "a level of ambiguity that is unnecessary" came in. Thin, low-contrast detail and meaning conveyed by translucency or blur are what that essay argues against.
@@ -40,7 +40,7 @@ These are deliberately different, so the first round of sketches can rule some o
 
 ### A · The time card
 
-A rounded card, like an old punch-in time card, with three square slots across it. In the slots, the menubar's convention: two hollow, or one filled to show work waiting. It says "checking in during your time off" and keeps the three-square idea without being the menubar icon blown up. The silhouette, a card with three square holes, holds at 16 pixels.
+A rounded card, like an old punch-in time card, with three square slots across it. In the slots, the menubar's convention: two hollow, or one filled to show work waiting. It says "checking in during your time off" and keeps the three-square idea without being the menubar icon blown up. The silhouette, a card with three square holes, still reads at 16 pixels.
 
 ### B · Tools down
 

@@ -8,14 +8,14 @@ A managed Mac has software somebody else is responsible for: an MDM, munki, an i
 
 ### Software munki or the MDM manages
 
-Munki's own state on the Mac decides what is managed: the resolved manifest, the catalog and the installed items. Nobody keeps a list (decision *Software somebody else manages is out of scope, and the machine says which*). A managed app is classified `munki_managed` before any recipe is considered (decision *Provenance is classified before recipes*), so it is not a finding, not a coverage gap, and no AutoPkg command is offered for it. Munki's patching is trusted: downtimer does not compare a munki-managed app against upstream.
+Munki's own state on the Mac decides what is managed: the resolved manifest, the catalog and the installed items. Nobody keeps a list (decision *Software somebody else manages is out of scope, and the Mac says which*). A managed app is classified `munki_managed` before any recipe is considered (decision *Provenance is classified before recipes*), so it is not a finding, not a coverage gap, and no AutoPkg command is offered for it. Munki's patching is trusted: downtimer does not compare a munki-managed app against upstream.
 
 The same ownership reaches software that is not an app in a scanned folder:
 
 - **Package receipts.** A package whose id is in the `receipts` of an item munki enforces is exempt, as is a package any catalog item lists, a package the MDM installed, a package whose files an MDM-installed package also laid down, and a package whose id family (everything before its last dot) one enforced item lists three or more of, a leftover component of that item (decision *A package receipt is read through the light's osquery session, and munki's packages are munki's*; `daemon/pkg_receipts.py`).
 - **CLI tools, wherever they live.** A tool is munki's when munki's report names it, when the catalog declares its file or that file's enclosing `.app`, or when its file is in the bill of materials of a package an enforced item lists. A tool inside an app bundle takes that app's owner (decision *A tool takes its app's owner, and a recipe naming its receipt's package outranks its name*; `cli_tools.take_app_owner`, `munki_managed.files_from_enforced_packages`). Such a tool is matched to no recipe and asked nothing upstream.
 
-When the catalog cannot be read, which is common because munki's catalog directory is `root:admin 0750`, downtimer records the ownership as unknown, not as "munki manages none of these". The same holds when any one catalog cannot be read, because the others are not every package munki enforces; what the catalogs that did read name stays munki's. A catalog with a malformed `receipts` entry counts as not read in full, with its valid package ids kept. No other package is exempted, none may block, and none is handed a command, an update or a `pkgutil --forget`, until every catalog can be read; a command-line tool no readable catalog names is offered no AutoPkg recipe either. That is rule 2: an absent exemption source is not evidence that nobody manages the software.
+When the catalog cannot be read, which is common because munki's catalog directory is `root:admin 0750`, downtimer records the ownership as unknown, not as "munki manages none of these". The same applies when any one catalog cannot be read, because the others are not every package munki enforces; what the catalogs that did read name stays munki's. A catalog with a malformed `receipts` entry counts as not read in full, with its valid package ids kept. No other package is exempted, none may block, and none is handed a command, an update or a `pkgutil --forget`, until every catalog can be read; a command-line tool no readable catalog names is offered no AutoPkg recipe either. That is rule 2: a munki catalog that cannot be read is not evidence that nobody manages the software.
 
 ### Tools an internal bootstrap package installs
 
@@ -25,7 +25,7 @@ A receipt's version stands for a tool only when the binary's signature does not 
 
 ### Apps the organization's signing team builds
 
-`AutopkgInHouseTeamIDs` lists the Developer ID Team IDs whose apps are built in-house. It is empty by default, so nothing is classified as in-house until it is set. An app signed by a listed team is classified `in_house` (`daemon/app_provenance.py`): it is not compared against an upstream, because there is no upstream release to compare against, and it is reported as *built here*. A CLI tool inside such an app takes the same owner and says "it is built in-house, so there is no upstream to compare". An ad-hoc or unsigned bundle is also *built here, unsigned*, whatever this setting contains (decision *A reassurance row is a claim, and states the evidence it has*).
+`AutopkgInHouseTeamIDs` lists the Developer ID Team IDs whose apps are built in-house. It is empty by default, so nothing is classified as in-house until it is set. An app signed by a team in this list is classified `in_house` (`daemon/app_provenance.py`): it is not compared against an upstream, because there is no upstream release to compare against, and it is reported as *built here*. A CLI tool inside such an app takes the same owner and says "it is built in-house, so there is no upstream to compare". An ad-hoc or unsigned bundle is also *built here, unsigned*, whatever this setting contains (decision *A confirmation is a claim, and states the evidence it has*).
 
 To find the Team ID, read it from one of the organization's apps:
 
@@ -45,15 +45,15 @@ Without it, the organization's own apps fall through to the recipe pipeline and 
 
 ### An internal package mirror
 
-An organization that routes Node through an approved mirror forbids downloads from nodejs.org, so a command built on nodejs.org's figure fights that rule. The mirror is the `NvmNodejsOrgMirror` setting, else `NVM_NODEJS_ORG_MIRROR` as the operator's login shell exports it (`daemon/nvm_mirror.py`). With a mirror named, node's figure is the newest release on the installed line that the mirror's `index.tab` lists for this Mac, the install command sets `NVM_NODEJS_ORG_MIRROR` for that one install, and nodejs.org's figure stays on the row beside it (decision *A discrepancy against what a recipe would resolve is flagged; a command that fights the operator's chosen mechanism is not offered*). With none named, the row says so, and `nvm install` would download from nodejs.org.
+An organization that routes Node through an approved mirror forbids downloads from nodejs.org, so a command built on nodejs.org's figure fights that rule. The mirror is the `NvmNodejsOrgMirror` setting, else `NVM_NODEJS_ORG_MIRROR` as the operator's login shell exports it (`daemon/nvm_mirror.py`). With a mirror named, node's figure is the newest release on the installed line that the mirror's `index.tab` lists for this Mac, the install command sets `NVM_NODEJS_ORG_MIRROR` for that one install, and nodejs.org's figure stays on the finding beside it (decision *A discrepancy against what a recipe would resolve is flagged; a command that fights the operator's chosen mechanism is not offered*). With none named, the finding says so, and `nvm install` would download from nodejs.org.
 
-The Settings window's *nvm download mirror* field writes the setting only after the daemon has fetched the mirror's index (`dependencies.py --verify-mirror`), which receives the URL on stdin rather than argv and redacts its answer. The row's install command is the one place a token in the URL is written out (decision *The Settings window writes only what the daemon can verify before it is written*).
+The Settings window's *nvm download mirror* field writes the setting only after the daemon has fetched the mirror's index (`dependencies.py --verify-mirror`), which receives the URL on stdin rather than argv and redacts its answer. The finding's install command is the one place a token in the URL is written out (decision *The Settings window writes only what the daemon can verify before it is written*).
 
 ### Endpoint security and disk images
 
 A few apps publish a `.dmg` whose version nothing but the image itself states. `AutopkgMountDiskImagesForVersions` attaches such an image read-only to read that version, and it is **off by default** (decision *A disk image is mounted to read its version only when the operator turns it on*; `daemon/mounted_dmg.py`). It is off because a scheduled check runs as *Downtimer Checks*, and whether reading a mounted volume makes macOS ask that background identity for removable-volume access was not measured; an unexpected dialog from a background agent is the failure the app must not produce. On a Mac with endpoint security that inspects disk images, a mount can also stall or be refused.
 
-If it is turned on and a mount fails, the version reads unknown, the row quotes what hdiutil or the file system said, and the light does not fail for it. A timeout names scanning software as one cause; `Operation not permitted` is named as a refusal by macOS or by security software on this Mac. A refusal, a stall or a denied read stops mounting for the rest of the pass, so a stalling scanner costs one timeout per pass. Santa is not named as a cause, because its removable-media blocking does not evaluate a disk image's virtual device.
+If it is turned on and a mount fails, the version reads unknown, the finding quotes what hdiutil or the file system said, and the light does not fail for it. A timeout names scanning software as one cause; `Operation not permitted` is named as a refusal by macOS or by security software on this Mac. A refusal, a stall or a denied read stops mounting for the rest of the pass, so a stalling scanner costs one timeout per pass. Santa is not named as a cause, because its removable-media blocking does not evaluate a disk image's virtual device.
 
 ### TLS inspection
 
@@ -85,7 +85,7 @@ These are the settings that describe the organization rather than the operator, 
 | `UpdateFeedURL` | the organization's own feed, when it publishes downtimer itself; empty, the default, makes no request |
 | `GitSSHMultiplex` | false where a policy forbids a reusable SSH connection: each SSH ask then signs in on its own, and Settings shows the checkbox disabled (decision *A run shares one SSH login per host*) |
 | `AutopkgMountDiskImagesForVersions` | on only after the first scheduled light 3 run has been watched on one Mac, and its endpoint security allows the mount |
-| `AutopkgScannerReportPath` | where the organization's own AutoPkg scanner processor, run with the organization's VirusTotal or ReversingLabs key, writes its verdicts by sha256; downtimer reads the report offline and never holds the key, and a release the report does not name reads as unknown (decision *A release's cooldown counts from when downtimer first saw it*) |
+| `AutopkgScannerReportPath` | where the organization's own AutoPkg scanner processor, run with the organization's VirusTotal or ReversingLabs key, writes its verdicts by sha256; downtimer reads the report offline and never has the key, and a release the report does not name reads as unknown (decision *A release's cooldown counts from when downtimer first saw it*) |
 
 The operator keeps the settings that describe their own work: `GitRoots`, `GitIgnoreRepos`, `GitOwnRemotes`, `AutopkgCliTools` and the thresholds. The full list of keys is in the settings table in [configuration.md](configuration.md).
 
@@ -101,7 +101,7 @@ The operator keeps the settings that describe their own work: `GitRoots`, `GitIg
 
 - An AutoPkg command for anything munki, the MDM, the App Store, macOS, JetBrains Toolbox or the organization's signing team keeps current. A `make-override` for a munki-managed tool is a command that fights munki.
 - Replacing a tool that an internal bootstrap package installed.
-- A `.munki` recipe as a substitute for a `.install` one: the munki repo belongs to whoever runs it, not to the operator of this Mac (decision *Software somebody else manages is out of scope, and the machine says which*).
+- A `.munki` recipe as a substitute for a `.install` one: the munki repo belongs to whoever runs it, not to the operator of this Mac (decision *Software somebody else manages is out of scope, and the Mac says which*).
 - A download from nodejs.org when a mirror is named.
 - A diagnosis of the inspecting proxy, or any change to the Mac's trust settings.
 - Anything run on the operator's behalf. Downtimer hands over commands; it never runs them (decision *Nothing destructive is ever run for you*).

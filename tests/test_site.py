@@ -884,7 +884,7 @@ class ThePrivacySectionNamesEveryHost(unittest.TestCase):
             "Slack's update feed is asked with this Mac's Darwin version,",
             "your git remotes are asked with your own credentials,",
             "your Node.js mirror is asked with its token, if its URL has one,",
-            "AutoPkg's requests to `api.github.com` carry your GitHub token, if you made one,",
+            "AutoPkg's requests to `api.github.com` send your GitHub token, if you made one,",
             "`git fetch`, if you turn it on, sends the IDs of commits your repositories have.",
             "Its one request to a server its developer runs is the update check",
         ):
@@ -913,7 +913,7 @@ class ThePrivacySectionNamesEveryHost(unittest.TestCase):
             "It also runs command-line tools to read their versions, and what such a tool reads or"
             " sends is the tool's.",
             "except that Slack's update feed is asked with this Mac's Darwin version, and a"
-            " request that needs a credential you set up carries it: your git remotes, your"
+            " request that needs a credential you set up sends it: your git remotes, your"
             " Node.js mirror and AutoPkg's requests to GitHub.",
             "a credential helper or askpass program a repository's own settings name runs if its"
             " remote asks to log in, among other requests/actions it can be configured to make",
@@ -935,7 +935,7 @@ class ThePrivacySectionNamesEveryHost(unittest.TestCase):
             "and so can a command-line tool it runs to read its version",
             "each request that compares versions names only what it asks about (except Slack's"
             " feed, asked with the Darwin version, and a request that needs a credential you set"
-            " up, which carries it: git remotes, a Node.js mirror and AutoPkg's requests to"
+            " up, which sends it: git remotes, a Node.js mirror and AutoPkg's requests to"
             " GitHub)",
             "its one request to its developer's server is the daily update check",
         ):

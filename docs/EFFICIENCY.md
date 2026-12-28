@@ -86,7 +86,7 @@ Green needs nothing but the standard library. Blue needs pyobjc, which is where 
 
 ## osquery: where it wins and where it does not
 
-**The case for it is real and worth stating first.** It is C rather than an interpreter, it is already deployed on the fleet, it gives one uniform query interface over sources that otherwise need four different readers, and — the argument that actually decides several rows below — it does not need `managed_python3` or pyobjc to be present. A tool that must keep working when the managed interpreter is missing cannot lean on pyobjc for anything load-bearing.
+**The case for it is real and worth stating first.** It is C rather than an interpreter, it is already deployed on the fleet, it gives one uniform query interface over data that otherwise needs four different readers, and — the argument that actually decides several rows below — it does not need `managed_python3` or pyobjc to be present. A tool that must keep working when the managed interpreter is missing cannot lean on pyobjc for anything load-bearing.
 
 That argument is strongest for anything needing an Objective-C API and weakest for anything the standard library already reads, because `plistlib`, `sqlite3`, `os.walk` and `os.stat` are present in **any** Python 3, including `/usr/bin/python3`. For those, "osquery works when pyobjc doesn't" is not a differentiator.
 
@@ -120,13 +120,13 @@ So the honest position is that the table would replace the cheaper half of the w
 
 **The uncomfortable one is the SOFA row.** Light 1 queries `sofa_security_release_info` and `sofa_unpatched_cves` through the macadmins extension *and* separately downloads the 280K SOFA feed by curl for the XProtect comparison. The extension's tables are derived from that same feed. We are paying for an extension to parse a document we already have on disk. This is a candidate, not a conclusion: the tables encode build-to-train mapping and CVE de-duplication that would have to be reproduced exactly, and reproducing it *approximately* would be worse than the current cost. It needs verification before it becomes work.
 
-**What dropping osquery would actually save**, if every row above were resolved: the 3.2s session spawn per light that opens one, and a hard dependency on both `osqueryi` and the macadmins extension being installed and healthy — a dependency that can fail and take a light with it. What it would cost: the uniform interface, and a native-code reader on a machine where the managed interpreter is absent.
+**What dropping osquery would actually save**, if every row above were resolved: the 3.2s session spawn per light that opens one, and a hard dependency on both `osqueryi` and the macadmins extension being installed and healthy — a dependency that can fail and take a light with it. What it would cost: the uniform interface, and a native-code reader on a Mac where the managed interpreter is absent.
 
 **The honest verdict is per row, not per dependency.** Three of the seven need nothing but the standard library and are pure overhead as they stand. The rest are a real trade.
 
 ## autopkg: not inefficient, but easy to use inefficiently
 
-Measured on this machine:
+Measured on this Mac:
 
 | | Time |
 | --- | --- |
@@ -140,7 +140,7 @@ Three things follow, and only the first was obvious.
 
 **Startup is not the cost.** At 0.25s, amortizing it is pointless — which is why batching six recipes into one invocation measured *worse* than six concurrent invocations. autopkg runs them serially, so the per-recipe network wait dominates and batching serializes what concurrency overlaps. It also collapses per-recipe attribution in the report. Rejected on measurement.
 
-**The recipe map is a cliff, not a slope.** `_dirs_equal_prefs` in the `autopkg` binary consults the O(1) recipe map only when the caller's override dirs match the preference baseline in normalized order. Miss it and every lookup — including each parent in the chain — becomes an on-disk scan of every override dir and every configured repo. Passing this machine's two configured override dirs instead of the one that contained the targets cost **12.4s per invocation, six times per pass**. Fixed by naming only the directory that contains each target; see `override_dirs_for`.
+**The recipe map is a cliff, not a slope.** `_dirs_equal_prefs` in the `autopkg` binary consults the O(1) recipe map only when the caller's override dirs match the preference baseline in normalized order. Miss it and every lookup — including each parent in the chain — becomes an on-disk scan of every override dir and every configured repo. Passing this Mac's two configured override dirs instead of the one that contained the targets cost **12.4s per invocation, six times per pass**. Fixed by naming only the directory that contains each target; see `override_dirs_for`.
 
 **What is left is genuinely autopkg's, and it is network latency.** After the fix, light 3's recipe stage is 9.3s and one vendor's server accounts for most of it. There is nothing to optimize there that is not "ask fewer times", which is what the convergence windows in decision 36 are for.
 
@@ -150,7 +150,7 @@ Three things follow, and only the first was obvious.
 
 `osquery-extensions/` contains Python tables for Terraform provider pins and home toolchains, and a Go implementation of the same two tables, not yet upstream, covers the same ground. Decision *The Python and Go extensions stay redundant, deliberately* keeps both, and the reasoning there is about coupling rather than speed. This is the speed half.
 
-Measured on this machine, 13 lock files under a `~/Documents` that is 13,643 directories after pruning:
+Measured on this Mac, 13 lock files under a `~/Documents` that is 13,643 directories after pruning:
 
 | | Rows | Cost |
 | --- | --- | --- |
@@ -196,7 +196,7 @@ Where Swift would genuinely win is code that reads **local macOS state** through
 
 ## Test and iteration time
 
-Measured 2026-10-22 on this Mac while two other changes were in progress beside it (load average 3 to 4), so the figures compare with each other, not with an idle machine. Each module ran alone: `PYTHONPATH=daemon:tests /usr/local/bin/managed_python3 -m unittest <module>`.
+Measured 2026-10-22 on this Mac while two other changes were in progress beside it (load average 3 to 4), so the figures compare with each other, not with an idle Mac. Each module ran alone: `PYTHONPATH=daemon:tests /usr/local/bin/managed_python3 -m unittest <module>`.
 
 | Module | Before | Real git | Plus templates |
 | --- | --- | --- | --- |
@@ -212,25 +212,25 @@ The whole contract, `./run-tests.sh`, went from 153s to 92s. Each interpreter's 
 
 **The suite is bound by starting git.** One full run with `subprocess.Popen` counted per module and program: 2,708 direct `git` spawns, 2,706 of them in those four modules, which took 134 of the suite's 141s. Every other module together started 40 processes. Both levers are in the fixtures, not in the daemon.
 
-**The real binary, not the shim.** `/usr/bin/git` is the xcrun shim: it finds the active developer directory and then executes the git inside it, so each call costs about twice what the binary does (median 29.9ms against 14.9ms over 30 runs). `tests/git_binary.py` asks `xcrun -f git` once per test process and uses `/usr/bin/git` when xcrun is missing, fails, takes more than 10s, or names something that is not an executable file. Fixtures run it, and each daemon entry point a test drives gets it through `tool_paths`, so the scene's rule that only git may reach a subprocess still holds.
+**The real binary, not the shim.** `/usr/bin/git` is the xcrun shim: it finds the active developer directory and then executes the git inside it, so each call costs about twice what the binary does (median 29.9ms against 14.9ms over 30 runs). `tests/git_binary.py` asks `xcrun -f git` once per test process and uses `/usr/bin/git` when xcrun is missing, fails, takes more than 10s, or names something that is not an executable file. Fixtures run it, and each daemon entry point a test drives gets it through `tool_paths`, so the scene's rule that only git may reach a subprocess still applies.
 
-**Templates, copied per test.** With `tests/fixture_templates.py`, a class builds each repository shape once, when a test first asks for it, and each test gets its own `shutil.copytree` of it. No test receives the template, and nothing writes to it after the build. The trap is the absolute paths git records during a build: a copied remote URL still names the template's remote. So each builder points every URL at the copy's own repository with `git remote set-url`. A URL left behind fails loudly instead of sharing a remote, because it names the `.partial` directory the build ran in, which no longer exists. Three checks, all run:
+**Templates, copied per test.** With `tests/fixture_templates.py`, a class builds each kind of repository once, when a test first asks for it, and each test gets its own `shutil.copytree` of it. No test receives the template, and nothing writes to it after the build. The trap is the absolute paths git records during a build: a copied remote URL still names the template's remote. So each builder points every URL at the copy's own repository with `git remote set-url`. A URL left behind fails loudly instead of sharing a remote, because it names the `.partial` directory the build ran in, which no longer exists. Three checks, all run:
 
 - A fresh build and a copy, compared on refs, symbolic refs, local config with the root masked, porcelain v2 status, log structure, object counts and the daemon's own `inspect_repo` record, are identical for all three builders. Only object ids differ, because commit timestamps differ.
 - With every `remote set-url` skipped, 37 tests fail.
 - Three runs with the test methods shuffled inside each class, and one with all tests shuffled across classes, each pass all 210 tests.
 
-Left alone on purpose: `advance_remote` and `advance_project`, which change a remote for one test; the operator's half of a re-check, where `run_item_command` gives the row's command to `sh`, which finds `git` on `PATH` as the operator's shell would; and `test_git_and_pins`, which starts no git.
+Left alone on purpose: `advance_remote` and `advance_project`, which change a remote for one test; the operator's half of a re-check, where `run_item_command` gives the item's command to `sh`, which finds `git` on `PATH` as the operator's shell would; and `test_git_and_pins`, which starts no git.
 
 **The daemon's git: measured, not shipped.** If the light resolved the real binary once per run, every git call it makes would cost about half as much:
 
 | Measurement | Shim | Real git |
 | --- | --- | --- |
-| Ten daemon-shaped calls against one repo, median of 30 | 336ms | 167ms |
+| Ten calls like the daemon's against one repo, median of 30 | 336ms | 167ms |
 | `check_git` over 80 throwaway repos with no cached tips, median of 5 | 28.6s | 15.8s |
 | `xcrun -f git`, the cost of asking, median of 30 | — | 17ms |
 
-On the walk `control-flow.md` records, 79 repos in 1.1s of wall clock, that is about half a second per scheduled run and about 150ms for a one-repo re-check. Four conditions had to hold, and two do not hold cleanly:
+On the walk `control-flow.md` records, 79 repos in 1.1s of wall clock, that is about half a second per scheduled run and about 150ms for a one-repo re-check. Four conditions had to be true, and two are not cleanly true:
 
 - **The signature pin covers the binary that runs: met, and better than today.** The preflight verifies `/usr/bin/git`, which is root-owned on the system volume and signed by `macOS Software Signing`. The binary that the shim executes is `/Applications/Xcode.app/Contents/Developer/usr/bin/git`, owned by the operator's account, signed by `Software Signing` with team `59GAB85EFG`, and no check reads it. Both satisfy `anchor apple`.
 - **An operator's `tool_paths` override still wins: met**, if the lookup runs only when no override is set.
@@ -239,7 +239,7 @@ On the walk `control-flow.md` records, 79 repos in 1.1s of wall clock, that is a
 
 The shim also adds `SDKROOT`, `CPATH`, `LIBRARY_PATH` and `MANPATH` to git's environment, and so to its hooks, filters and `ssh`. Nothing here depends on them, but losing them is a change in behavior, not only in speed.
 
-**Parallel gates and worker processes: shipped 2026-10-29.** The contract was 115s to 137s and became 26s to 29s; with the launches below removed it is 16s to 17s. Every gate starts at once, and each interpreter's suite is spread over guarded workers by `host_guard --jobs`, one test class at a time, six by default. Measured on this Mac at load average 6 to 12, with the old and new scripts alternated so load fell on both alike:
+**Parallel checks and worker processes: shipped 2026-10-29.** The contract was 115s to 137s and became 26s to 29s; with the launches below removed it is 16s to 17s. Every check starts at once, and each interpreter's suite is spread over guarded workers by `host_guard --jobs`, one test class at a time, six by default. Measured on this Mac at load average 6 to 12, with the old and new scripts alternated so load fell on both alike:
 
 | Run | Old `run-tests.sh` | New |
 | --- | --- | --- |
@@ -251,7 +251,7 @@ All seven runs passed, 1,350 tests under each interpreter. Five green runs of th
 
 Where the time went before, from one serial run timed per test under `host_guard`: 103s in all, 94s of it in five modules — `test_project_upstream` 26.1s, `test_upstream_state` 23.6s, `test_recheck_guarantee` 20.0s, `test_github_forks` 16.3s, `test_git_light_rows` 7.4s. The slowest class took 7.8s, and that is the floor any split by class can reach. Counted per module, those five start about 3,300 processes, roughly a quarter of them the fixtures and three quarters the daemon's own git calls against the fixtures; one test of a fork's upstream starts about 76.
 
-**Process launch is the floor, and more workers do not lower it.** Measured with a thread pool launching processes back to back: one at a time, `/usr/bin/true` takes 11 to 15ms and git about 15ms. With four or eight at once, both level off at about 120 a second, which is roughly 8ms each. The ceiling is the same for `/usr/bin/true` as for git, so it is not git's cost; launches on this Mac pass through endpoint-security clients, and that is the likeliest cause, though it is inferred, not measured. Run alone, one interpreter's suite took 101s with one worker, 58s with two, and 46s to 51s with three, six or twelve. Inside the contract, with every other gate running beside it, each interpreter finished in 26s. **Why the suite is faster inside the contract than alone is unexplained.** It held across five contract runs and three standalone ones, and the likeliest explanation, the CPU clocking up under the heavier combined load, has not been checked. Three workers is the default because more measured no better, and `UNITTEST_JOBS` overrides it.
+**Process launch is the floor, and more workers do not lower it.** Measured with a thread pool launching processes back to back: one at a time, `/usr/bin/true` takes 11 to 15ms and git about 15ms. With four or eight at once, both level off at about 120 a second, which is roughly 8ms each. The ceiling is the same for `/usr/bin/true` as for git, so it is not git's cost; launches on this Mac pass through endpoint-security clients, and that is the likeliest cause, though it is inferred, not measured. Run alone, one interpreter's suite took 101s with one worker, 58s with two, and 46s to 51s with three, six or twelve. Inside the contract, with every other check running beside it, each interpreter finished in 26s. **Why the suite is faster inside the contract than alone is unexplained.** It held across five contract runs and three standalone ones, and the likeliest explanation, the CPU clocking up under the heavier combined load, has not been checked. Three workers is the default because more measured no better, and `UNITTEST_JOBS` overrides it.
 
 What lowers the floor is fewer launches. Three changes do it, measured with a census that wraps `subprocess.Popen` and records every launch with its test and the daemon function that asked (a throwaway script, run under plain `python -m unittest` so nothing is refused):
 
@@ -307,9 +307,9 @@ Then compare the two files, for example with `set(json.load(...))` on each and t
 
 Six is the default: eight is within the noise of six, and twelve is no better. Serially, the five modules take 63s under `managed_python3` and the slowest class 4.4s (`ALiveTipDecidesBehind`), so the run at six workers is limited by the launch rate, not by one class.
 
-**The 3.9 run is gone.** Since *The suite runs under managed_python3 alone*, `run-tests.sh` runs the suite once, under `managed_python3`, and the git-heavy split above no longer exists. Measured on 2026-12-14 with `/usr/bin/time -p ./run-tests.sh`, the contract with both runs took 25.4s wall, 41.6s user and 53.9s sys (1,900 tests under 3.9.6 in 10.1s beside 2,210 under 3.15.1 in 25.0s), and with one run 23.3s wall, 36.7s user and 48.3s sys (2,208 tests in 23.0s). The wall time barely moves because the managed run was already the slowest gate; the saving is the CPU the second run spent. Six workers is unchanged and not re-measured alone.
+**The 3.9 run is gone.** Since *The suite runs under managed_python3 alone*, `run-tests.sh` runs the suite once, under `managed_python3`, and the git-heavy split above no longer exists. Measured on 2026-12-14 with `/usr/bin/time -p ./run-tests.sh`, the contract with both runs took 25.4s wall, 41.6s user and 53.9s sys (1,900 tests under 3.9.6 in 10.1s beside 2,210 under 3.15.1 in 25.0s), and with one run 23.3s wall, 36.7s user and 48.3s sys (2,208 tests in 23.0s). The wall time barely moves because the managed run was already the slowest check; the saving is the CPU the second run spent. Six workers is unchanged and not re-measured alone.
 
-**One status call per inspection: shipped 2026-12-15.** `tree_status` runs `git status --porcelain=v2 --branch -z` once and reads the branch, `branch.ab`'s behind and ahead, the dirty paths and, until 2026-12-25, the submodules with modified content from it (it now passes `--ignore-submodules=dirty`, which prints no submodule's content, and the submodule walk reads what a submodule holds: decision [175](decisions.md#175-submodule-history-is-removed-only-after-every-submodule-was-read-and-holds-nothing-and-what-each-holds-is-named)), where `current_branch`, `upstream_divergence` and a v1 status ran apart and a second, v2 status ran wherever `.gitmodules` exists. An inspection starts two fewer processes, nine of the eleven the lead counted, and three fewer where `.gitmodules` exists. `OneStatusReadsWhatThreeReadsDid` asks both ways against real git for a level branch, ahead and behind at once, `status.aheadBehind=false` (it hides counts only from non-porcelain formats), no upstream, a gone upstream ref, a local branch as upstream, an unborn branch and a detached HEAD, and each came out the same. The old reads stay as the fallback where status exits non-zero, a torn index, since HEAD and its upstream still read there. Counted with the census wrapper over plain `python -m unittest discover` (serial, unguarded, 36 of the same host-reading failures both times): 5,672 launches before and 5,249 after, with nine new tests included; v1 status 245 and `rev-parse --abbrev-ref HEAD` 246 became one v2 status 256 and 9 fallback or test reads, and `rev-list --left-right --count` fell from 367 to 130, the rest being `compare_with_tip` and the post-fetch re-count. Wall time was not compared: eleven other worktrees ran their gates at once (load average 13 to 17), and `/usr/bin/time -p ./run-tests.sh` took 51.2s and then 21.3s there, its suite 50.5s and 21.1s for 2,258 tests, against 23.3s for 2,208 tests measured alone on 2026-12-14 before the change. The remaining fixture launches, about 1,060, are mostly one `git remote set-url` per copied repository and the five launches `advance_remote` makes per test; templating across classes would share state between worker processes, which the suite forbids.
+**One status call per inspection: shipped 2026-12-15.** `tree_status` runs `git status --porcelain=v2 --branch -z` once and reads the branch, `branch.ab`'s behind and ahead, the dirty paths and, until 2026-12-25, the submodules with modified content from it (it now passes `--ignore-submodules=dirty`, which prints no submodule's content, and the submodule walk reads what a submodule contains: decision [175](decisions.md#175-submodule-history-is-removed-only-after-every-submodule-was-read-and-contains-nothing-and-what-each-contains-is-named)), where `current_branch`, `upstream_divergence` and a v1 status ran apart and a second, v2 status ran wherever `.gitmodules` exists. An inspection starts two fewer processes, nine of the eleven the lead counted, and three fewer where `.gitmodules` exists. `OneStatusReadsWhatThreeReadsDid` asks both ways against real git for a level branch, ahead and behind at once, `status.aheadBehind=false` (it hides counts only from non-porcelain formats), no upstream, a gone upstream ref, a local branch as upstream, an unborn branch and a detached HEAD, and each came out the same. The old reads stay as the fallback where status exits non-zero, a torn index, since HEAD and its upstream still read there. Counted with the census wrapper over plain `python -m unittest discover` (serial, unguarded, 36 of the same host-reading failures both times): 5,672 launches before and 5,249 after, with nine new tests included; v1 status 245 and `rev-parse --abbrev-ref HEAD` 246 became one v2 status 256 and 9 fallback or test reads, and `rev-list --left-right --count` fell from 367 to 130, the rest being `compare_with_tip` and the post-fetch re-count. Wall time was not compared: eleven other worktrees ran `run-tests.sh` at once (load average 13 to 17), and `/usr/bin/time -p ./run-tests.sh` took 51.2s and then 21.3s there, its suite 50.5s and 21.1s for 2,258 tests, against 23.3s for 2,208 tests measured alone on 2026-12-14 before the change. The remaining fixture launches, about 1,060, are mostly one `git remote set-url` per copied repository and the five launches `advance_remote` makes per test; templating across classes would share state between worker processes, which the suite forbids.
 
 **Swift is not this lever.** The suite waits on git, and starting git is a subprocess from Swift just as from Python. No macOS framework answers a git question, and reading `.git` directly would be a second implementation of git, the opposite of the framework answer the provenance helper gives. The upstream tests run real git on purpose, because the transport hardening is git's to enforce. The Swift suite is 317 tests in 2.7s. Swift does change time where one framework call replaces a subprocess per item, as the provenance helper did with 86 processes to one, and three such places remain: `mdls` per app in `app_usage` (a threshold below), `du` per directory in the planned residue survey, and `codesign` per dependency in the preflight, 22 to 33ms each here. None is in the suite's hot path, because the tests stub them (10 `codesign` spawns in the whole suite), and none is a large stage of a light run beside `softwareupdate`, the SOFA feed and autopkg's network waits.
 
@@ -323,7 +323,7 @@ The artifacts are ten-odd small documents written by a daemon and read by a menu
 
 ## Thresholds worth revisiting
 
-These are conditions, not plans. Each is recorded in `design-blockage-and-todos.md` so it surfaces when the condition is met rather than when somebody remembers.
+These are conditions, not plans. Each is recorded in `design-blockage-and-todos.md` so somebody sees it when the condition is met rather than when somebody remembers.
 
 - **Three osquery reads are pure overhead today.** If light 1 or light 3 ever needs to open a session it would not otherwise open, swap the `plist` and ATC reads for `plistlib` and `sqlite3` first — they are 1.5ms and 2.8ms of stdlib against a 3.2s spawn.
 - **If the SOFA tables can be derived from the feed already on disk**, the macadmins extension stops being load-bearing for light 1. Verify the semantics before treating this as work.

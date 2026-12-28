@@ -235,8 +235,8 @@ def refused_item(verdict: Verdict) -> resolution_model.ResolutionItem:
     first, and `update-trust-info` as its `retrust_command`, the step after it.
 
     The review stays the command and the re-trust the second step (decision *An override autopkg
-    refuses on trust blocks light 3, and every row that runs it says so*): handed over first, the
-    re-trust would be pasted before the diff it accepts was read.
+    refuses on trust blocks light 3, and every finding that runs it says so*): handed over first,
+    the re-trust would be pasted before the diff it accepts was read.
     """
     name = shell_argument(autopkg_name(verdict))
     made = item(
