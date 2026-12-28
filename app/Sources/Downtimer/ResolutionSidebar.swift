@@ -777,11 +777,13 @@ final class SidebarModel: ObservableObject {
     }
 
     /// Takes the report's data. Verdicts move with it, so every category is recomputed.
+    /// `arrives` false is a title-bar choice redrawing the same report: the folds' arrival waits
+    /// for the next report, so a choice made before the first one cannot decide it from nothing.
     func show(
         resolutions: [Resolution], verifications: [Verification], checked: [String],
         notCompared: [NotCompared] = [],
         palette: IndicatorPalette, showsEmoji: Bool, lightsOff: Set<String> = [],
-        checksOff: [String: String] = [:], snoozes: [SnoozeRecord] = []
+        checksOff: [String: String] = [:], snoozes: [SnoozeRecord] = [], arrives: Bool = true
     ) {
         sections = Self.sections(
             resolutions: resolutions, verifications: verifications, checked: checked,
@@ -790,7 +792,7 @@ final class SidebarModel: ObservableObject {
         snoozed = SnoozedGroup.from(snoozes, lightsOff: lightsOff)
         self.palette = palette
         self.showsEmoji = showsEmoji
-        if foldArrivalPending {
+        if arrives, foldArrivalPending {
             foldsArrivedOpen = Self.foldArrivesOpen(sections)
             foldChoices = [:]
             foldArrivalPending = false

@@ -5,7 +5,8 @@ A CLI tool is compared when both halves are known: the installed version and the
 this the whole of that lived in one details line ("41 version unknown"). This module sorts every
 tool the inventory lists into exactly one place, so the window can state the count and the reason:
 
-- compared: its currency is `current`, `behind` or `other-line`;
+- compared: its currency is `current`, `behind` or `other-line`, or the package that installed it
+  was compared (`THROUGH_PACKAGE`, `pkg_receipts.tools_compared_through_packages`);
 - a reason group, counted as not compared (`REASONS`, in the order they are tried);
 - Apple's own copies, one group marked excluded, which is not a gap;
 - out of scope: a script outside any git checkout or app bundle, counted in one sentence and not
@@ -19,7 +20,7 @@ nothing, so the roll-up costs one 4-byte read per unattributed tool on a report 
 """
 
 import os
-from typing import Any, Dict, List, Mapping, Optional, Sequence, TypedDict
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, TypedDict
 
 import cli_tools
 import download_gate
@@ -39,6 +40,9 @@ REASON_RECIPE_NO_VERSION = "recipe_no_version"
 REASON_REPO_NOT_ADDED = "repo_not_added"
 REASON_VERSIONS_UNMATCHED = "versions_unmatched"
 REASON_NO_RECIPE = "no_recipe"
+# Not a reason: a tool with no comparison of its own whose package the receipt check compared.
+# Counted as compared, and named on the confirmation row while its package is current.
+THROUGH_PACKAGE = "through_package"
 # Where the follow-up list lives and the command that regenerates it. Named in the heading's
 # detail as a pointer: the window copies nothing from a roll-up.
 FOLLOW_UP_DOCUMENT = "docs/coverage-gaps.md"
@@ -229,8 +233,9 @@ def is_untracked_script(tool: Mapping[str, Any]) -> bool:
     return not inside_git_work_tree(resolved)
 
 
-def classify(tool: Mapping[str, Any]) -> str:
-    """The one place a tool goes: "" for compared, "out_of_scope", or a reason key."""
+def classify(tool: Mapping[str, Any], through_packages: Collection[str] = ()) -> str:
+    """The one place a tool goes: "" for compared, `THROUGH_PACKAGE`, "out_of_scope", or a
+    reason key. `through_packages` holds the paths of tools a compared package installed."""
     currency = str(tool.get("currency", ""))
     if currency in COMPARED:
         return ""
@@ -244,6 +249,10 @@ def classify(tool: Mapping[str, Any]) -> str:
         return REASON_APPLE
     if tool.get("owner"):
         return REASON_KEPT_ELSEWHERE
+    # After Apple and the owners, which say who keeps the file current: a compared package is
+    # this tool's comparison only when nothing else is.
+    if str(tool.get("path", "")) in through_packages:
+        return THROUGH_PACKAGE
     if is_untracked_script(tool):
         return "out_of_scope"
     upstream = str(tool.get("upstream_version", ""))
@@ -278,12 +287,20 @@ def item_name(tool: Mapping[str, Any], key: str) -> str:
     return name
 
 
-def rollup(tools: Sequence[Mapping[str, Any]], config: Mapping[str, Any]) -> Optional[Rollup]:
-    """The CLI tools heading, or None when every tool in scope was compared."""
+def rollup(
+    tools: Sequence[Mapping[str, Any]],
+    config: Mapping[str, Any],
+    through_packages: Collection[str] = (),
+) -> Optional[Rollup]:
+    """The CLI tools heading, or None when every tool in scope was compared.
+
+    `through_packages` holds the paths of tools whose package the receipt check compared; they
+    count as compared.
+    """
     flag_on = bool(config.get("autopkg", {}).get("cli_execute_version_flag", False))
     placed: Dict[str, List[Mapping[str, Any]]] = {}
     for tool in sorted(tools, key=lambda entry: str(entry.get("name", "")).lower()):
-        placed.setdefault(classify(tool), []).append(tool)
+        placed.setdefault(classify(tool, through_packages), []).append(tool)
     groups: List[Group] = []
     for fixed in reasons(flag_on):
         members = placed.get(fixed["reason"], [])
@@ -312,21 +329,24 @@ def rollup(tools: Sequence[Mapping[str, Any]], config: Mapping[str, Any]) -> Opt
     count = sum(group["count"] for group in groups if not group["excluded"])
     if not count:
         return None
-    compared = len(placed.get("", []))
+    packaged = len(placed.get(THROUGH_PACKAGE, []))
+    compared = len(placed.get("", [])) + packaged
     out_of_scope = len(placed.get("out_of_scope", []))
     return {
         "category": CATEGORY,
         "light": cli_tools.LIGHT_KEY,
         "title": "{} not compared".format(dtcommon.counted(count, "CLI tool")),
         "count": count,
-        "detail": detail(count, compared, out_of_scope, groups),
+        "detail": detail(count, compared, out_of_scope, groups, packaged),
         "compared": compared,
         "out_of_scope": out_of_scope,
         "groups": groups,
     }
 
 
-def detail(count: int, compared: int, out_of_scope: int, groups: List[Group]) -> str:
+def detail(
+    count: int, compared: int, out_of_scope: int, groups: List[Group], packaged: int = 0
+) -> str:
     """The pane's account: the first sentence states the funnel, the rest where everything is."""
     # A generator over the excluded groups, which is Apple's alone today.
     excluded = sum(group["count"] for group in groups if group["excluded"])
@@ -335,6 +355,15 @@ def detail(count: int, compared: int, out_of_scope: int, groups: List[Group]) ->
         "{} of {} on the search path were compared with their newest release, and these {} "
         "were not, grouped by why.".format(compared, dtcommon.counted(total, "CLI tool"), count)
     ]
+    if packaged:
+        sentences.append(
+            "{} of those compared {} compared through the package that installed {}, under "
+            "Packages.".format(
+                packaged,
+                "was" if packaged == 1 else "were",
+                "it" if packaged == 1 else "them",
+            )
+        )
     if excluded:
         sentences.append("{} of Apple's own are excluded, not a gap.".format(excluded))
     if out_of_scope:

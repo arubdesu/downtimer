@@ -75,6 +75,23 @@ enum ExpertKnowledge {
         !expert && !resolution.blocksLight && requires(resolution, ranking: ranking)
     }
 
+    /// The findings Expert leaves in view: every one `hiddenFromMainWindow` is false for. **The
+    /// one filter every count reads**: the sidebar's verdicts, the window header's category
+    /// count and the status menu's *Resolutions… (n)* and light submenus, so all of them agree
+    /// with what the outline can show. Expert on, nothing is left out.
+    static func shown(
+        _ findings: [Resolution], expert: Bool, ranking: ResolutionRanking? = nil
+    ) -> [Resolution] {
+        findings.filter { !hiddenFromMainWindow($0, expert: expert, ranking: ranking) }
+    }
+
+    /// The Expert switch as saved, for readers outside the window, such as the status menu.
+    static func isOn(in preferences: PreferenceStore = AppIdentity.preferences) -> Bool {
+        AppConfig.flag(
+            AppConfig.expertPreferenceKey, default: AppConfig.defaultExpert, in: preferences
+        )
+    }
+
     /// The findings in `findings` that only a code rule marks, each with the rule: what the code
     /// decides beyond the operator's table, for the report on screen. With no table in the build,
     /// every finding a rule marks is beyond it.

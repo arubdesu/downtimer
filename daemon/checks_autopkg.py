@@ -725,6 +725,9 @@ def check_autopkg(config: Dict[str, Any], bootstrap: bool) -> dtcommon.Light:
             repo_root=RECIPE_REPOS_ROOT,
             gate=gate,
             downloads=downloads,
+            # Each package records which of these it installed, so a tool no recipe compares
+            # is compared through its package's row.
+            tool_paths=[tool["path"] for tool in tools if tool["path"]],
         )
         if receipts and not receipt_error
         else []

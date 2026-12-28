@@ -4,6 +4,8 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [Unreleased]
 
+- The Resolutions sidebar, the window's header and the status menu's *Resolutions… (n)* and light submenus no longer count a finding the Expert switch hides. *CLI tools* read *1 optional* in an orange dashed border on a clean Mac after Setup, though its only finding, an AutoPkg override for AutoPkg itself, was hidden. The header still says how many findings Expert is hiding. With Expert on, all three count those findings, and optional work is still drawn dashed, never with the solid outline of a blocked light.
+- `osqueryi` and `osqueryctl` from Setup's osquery package are no longer listed as *not compared*. A command-line tool with no recipe of its own is compared through the package that installed it, and *N command-line tools at the newest release* names that package, such as *compared through its package, io.osquery.agent*.
 - The updater accepts no cookie and sends none. Before, a cookie its host set with a redirect went with the redirected request.
 - *Copy Command* marks a command with your Node.js mirror's token in it for this Mac only, so Universal Clipboard does not send it to your other devices, and marks it concealed and transient, which asks clipboard history apps not to keep it.
 - The Help pages have a band across the top with the book's name and a link back to the front page, headings set apart from the text, and a white column on a light gray page, with a dark version for dark mode. A Help page can show a screenshot from `docs/help/images/`, which the build copies into the app, and a page naming any other image fails the build.

@@ -232,6 +232,7 @@ class ReceiptCase(unittest.TestCase):
         covered: Optional[Dict[str, Tuple[str, str]]] = None,
         override_stems: Optional[Dict[str, Tuple[str, str]]] = None,
         repo_root: str = "",
+        tool_paths: Tuple[str, ...] = (),
     ) -> Dict[str, pkg_receipts.ReceiptRecord]:
         records = pkg_receipts.survey(
             self.config,
@@ -245,6 +246,7 @@ class ReceiptCase(unittest.TestCase):
             "",
             runner,
             repo_root=repo_root,
+            tool_paths=tool_paths,
         )
         return {record["package_id"]: record for record in records}
 
@@ -908,6 +910,41 @@ class Orphans(ReceiptCase):
         self.assertEqual(record["match"], pkg_receipts.MATCH_KNOWN_ID)
         self.assertEqual(record["recipe"], "DFUBlaster")
         self.assertEqual(record["disposition"], pkg_receipts.DISPOSITION_COMPARED)
+
+    def test_a_package_records_the_inventory_tools_its_payload_lists(self) -> None:
+        # osquery's package lists `usr/local/bin/osqueryi` as the symlink it is, and a link
+        # elsewhere on the search path reaches the listed file through its real path.
+        self.config["autopkg"]["receipt_currency_enabled"] = False
+        # Resolved, as `/` is on a Mac: the temp folder is under the `/var` link to `/private/var`.
+        root = os.path.realpath(self.root)
+        binary = os.path.join(root, "opt/osquery/lib/osquery.app/Contents/MacOS/osqueryd")
+        os.makedirs(os.path.dirname(binary))
+        with open(binary, "wb") as handle:
+            handle.write(b"x")
+        listed_link = os.path.join(root, "usr/local/bin/osqueryi")
+        os.makedirs(os.path.dirname(listed_link))
+        os.symlink(binary, listed_link)
+        elsewhere = os.path.join(root, "home/bin/oq")
+        os.makedirs(os.path.dirname(elsewhere))
+        os.symlink(binary, elsewhere)
+        unrelated = os.path.join(root, "home/bin/jq")
+        with open(unrelated, "wb") as handle:
+            handle.write(b"x")
+        payload = "usr/local/bin/osqueryi\nopt/osquery/lib/osquery.app/Contents/MacOS/osqueryd\n"
+        runner = ScriptedRunner({}, payloads={"io.osquery.agent": payload})
+        record = self.survey(
+            [self.receipt("io.osquery.agent", "5.24.1", root)],
+            runner,
+            tool_paths=(listed_link, elsewhere, unrelated),
+        )["io.osquery.agent"]
+        self.assertEqual(record["tools"], sorted([listed_link, elsewhere]))
+        # A list that will not read names no tool: unread is not an empty payload either way.
+        unread = self.survey(
+            [self.receipt("io.osquery.agent", "5.24.1", root)],
+            ScriptedRunner({}, payloads={"io.osquery.agent": None}),
+            tool_paths=(listed_link,),
+        )["io.osquery.agent"]
+        self.assertEqual(unread["tools"], [])
 
     def orphan_record(self) -> Dict[str, Any]:
         record: Dict[str, Any] = dict(pkg_receipts.new_record(self.receipt(DFU_ID, "4.2.3282")))

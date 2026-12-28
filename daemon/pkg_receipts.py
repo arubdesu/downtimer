@@ -274,6 +274,10 @@ class ReceiptRecord(TypedDict):
     upstream_carried_from_utc: str
     # Where `upstream_version` was read, as cli_tools.CliTool's field of the same name says.
     upstream_source: str
+    # The search-path tools of the CLI inventory whose path or real file this package's payload
+    # lists, by inventory path; [] when the list was not read. A tool no recipe compares is
+    # compared through this package's row instead (`tools_compared_through_packages`).
+    tools: List[str]
 
 
 def read_receipts(
@@ -372,6 +376,7 @@ def survey(
     repo_root: str = "",
     gate: Optional[github_budget.Gate] = None,
     downloads: Optional[download_gate.Gate] = None,
+    tool_paths: Sequence[str] = (),
 ) -> List[ReceiptRecord]:
     """Every receipt through the questions; the network is asked only for the compared ones.
 
@@ -382,7 +387,8 @@ def survey(
     its recipe, locally, and none is compared, so none can block. `repo_root` is where the recipe
     repos are checked out, which is where an `.install`'s chain is read to see which package it
     builds; empty reads none, so every install is unverified. `gate` is light 3's GitHub gate and
-    `downloads` its download gate, which `compare_upstream` hands on.
+    `downloads` its download gate, which `compare_upstream` hands on. `tool_paths` are the CLI
+    inventory's paths: each package whose list is read records the ones it installed in `tools`.
     """
     if not receipts:
         # Nothing to look up, so no recipe repo is walked and no cache is written.
@@ -435,6 +441,7 @@ def survey(
         # Asked of every package nothing else claims, after the recipe match (which spawns
         # nothing) and before any comparison: one `pkgutil` each, 25 of them in 0.53s here.
         listed = payload_files(receipt["package_id"], receipt["location"], runner)
+        record["tools"] = tools_listed(tool_paths, listed or [])
         gone = orphaned_payload(listed) if listed is not None else ""
         if gone and receipt["package_id"] == OWN_PACKAGE_ID:
             record["disposition"] = DISPOSITION_OWN
@@ -547,6 +554,51 @@ def payload_files(package_id: str, location: str, runner: cli_tools.Runner) -> O
         for path in [os.path.normpath(os.path.join(location, line))]
         if not listed_directory(path)
     ]
+
+
+def tools_listed(tool_paths: Sequence[str], listed: List[str]) -> List[str]:
+    """The inventory paths whose own path or real file is in `listed`, a package's payload.
+
+    Both, because `io.osquery.agent` lists `/usr/local/bin/osqueryi` as the symlink it is, and a
+    package can as well list only the file a link on the search path points at.
+    """
+    if not tool_paths or not listed:
+        return []
+    files = set(listed)
+    # A sorted set comprehension over the paths that either spelling of the file matches.
+    return sorted({path for path in tool_paths if path in files or os.path.realpath(path) in files})
+
+
+def tools_compared_through_packages(status_path: str) -> Dict[str, Dict[str, str]]:
+    """{inventory path: the package's id, version and currency} for each tool a package this
+    check compared installed.
+
+    A tool that no recipe compares is compared through its package: `osqueryi` has no recipe of
+    its own, and `io.osquery.agent`, which installed it, is compared through the `osquery`
+    recipe. Only a package with a verdict counts, current or behind, so a package matched by
+    name alone, or one whose ask failed, leaves its tools where they were.
+    """
+    records = sorted(
+        artifacts.rows(records_path(status_path), RECORDS_SCHEMA, "packages"), key=by_id
+    )
+    found: Dict[str, Dict[str, str]] = {}
+    for record in records:
+        currency = str(record.get("currency", ""))
+        if record.get("disposition") != DISPOSITION_COMPARED or currency not in (
+            cli_tools.CURRENCY_CURRENT,
+            cli_tools.CURRENCY_BEHIND,
+        ):
+            continue
+        for path in record.get("tools") or []:
+            found.setdefault(
+                str(path),
+                {
+                    "package_id": str(record.get("package_id", "")),
+                    "version": str(record.get("version", "")),
+                    "currency": currency,
+                },
+            )
+    return found
 
 
 def listed_lines(stdout: str) -> List[str]:
@@ -707,6 +759,7 @@ def new_record(receipt: Receipt) -> ReceiptRecord:
         "upstream_refused": "",
         "upstream_carried_from_utc": "",
         "upstream_source": "",
+        "tools": [],
     }
 
 
