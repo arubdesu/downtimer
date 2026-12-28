@@ -4,8 +4,10 @@
 No page is written as HTML by hand. Each walkthrough in docs/common-downtime-tasks.md becomes a page
 named and anchored by its `**Walkthrough key:**`; docs/help/front-page.md becomes the front page,
 followed by a generated list of every walkthrough; docs/help/lights.md and docs/work-mac.md become
-one page each. `/usr/bin/hiutil` indexes the pages, anchors included, so Help Viewer can search them
-and `NSHelpManager.openHelpAnchor(_:inBook:)` can open one walkthrough by its key.
+one page each. An image a page shows from docs/help/images/ is copied into the book beside the
+pages, and any other image fails the build. `/usr/bin/hiutil` indexes the pages, anchors included,
+so Help Viewer can search them and `NSHelpManager.openHelpAnchor(_:inBook:)` can open one
+walkthrough by its key.
 
 Standard library only, so build.sh runs it under managed_python3 with no venv. The
 Markdown renderer is its own: Python-Markdown, which tools/docs_to_pdf.py uses, renders a fenced
@@ -32,6 +34,11 @@ WORK_MAC_DOCUMENT = os.path.join("docs", "work-mac.md")
 # The Help book's own pages, written for a person using the app rather than one changing it.
 FRONT_PAGE_DOCUMENT = os.path.join("docs", "help", "front-page.md")
 LIGHTS_DOCUMENT = os.path.join("docs", "help", "lights.md")
+# The only folder a page's image may come from, and the folder it is copied to beside the pages.
+IMAGE_FOLDER = os.path.join("docs", "help", "images")
+IMAGE_DIRECTORY = "images"
+# An image's file name, which becomes a path in the book, so anything else is refused.
+IMAGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpe?g|gif)$")
 DEFAULT_OUTPUT = os.path.join(REPO_ROOT, "build", "Downtimer.help")
 # The book's CFBundleIdentifier. The app's Info.plist names the book by this value in
 # CFBundleHelpBookName, and build.sh writes that key, so the two are one contract.
@@ -63,17 +70,35 @@ HEADING = re.compile(r"^(#{1,6}) (.+?)\s*$")
 LIST_ITEM = re.compile(r"^( *)([-*]|\d+\.) +(.*)$")
 # `![alt](source)`, and the <img> tag image_html renders it as.
 IMAGE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
-IMAGE_TAG = re.compile(r'<img src="[^"]*" alt="[^"]*" loading="lazy">')
+IMAGE_TAG = re.compile(r'<img src="([^"]*)" alt="([^"]*)" loading="lazy">')
 TABLE_RULE = re.compile(r"^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$")
-STYLE = """body { font-family: -apple-system, 'Helvetica Neue', sans-serif; font-size: 13px;
-  line-height: 1.45; margin: 16px 24px; color: #1d1d1f; }
-h1 { font-size: 22px; } h2 { font-size: 17px; margin-top: 20px; } h3 { font-size: 14px; }
+# Colors from site/style.css, whose pairs tests/test_site.py holds to 7:1. The page is a light
+# gray behind a white column, with the book's name in a band across the top; dark mode swaps each.
+STYLE = """:root { color-scheme: light dark; --page: #f2f2f4; --column: #ffffff; --text: #1d1d1f;
+  --muted: #4a4a4f; --accent: #1a5670; --band: #1a5670; --band-text: #ffffff; --rule: #d2d2d7;
+  --code: #f2f2f4; --heading-band: #eef4f7; }
+@media (prefers-color-scheme: dark) { :root { --page: #111113; --column: #1c1c1e;
+  --text: #f2f2f7; --muted: #c7c7cc; --accent: #8fd0ea; --band: #1f2a30; --band-text: #8fd0ea;
+  --rule: #48484a; --code: #2c2c2e; --heading-band: #1f2a30; } }
+body { font-family: -apple-system, 'Helvetica Neue', sans-serif; font-size: 13px;
+  line-height: 1.45; margin: 0; background: var(--page); color: var(--text); }
+header { background: var(--band); color: var(--band-text); padding: 10px 24px;
+  font-size: 13px; font-weight: 600; }
+header a { color: var(--band-text); text-decoration: none; }
+header a:hover { text-decoration: underline; }
+main { max-width: 720px; margin: 16px auto 24px; padding: 4px 24px 20px;
+  background: var(--column); border: 1px solid var(--rule); border-radius: 8px; }
+a { color: var(--accent); }
+h1, h2, h3 { line-height: 1.25; }
+h1 { font-size: 22px; padding-bottom: 6px; border-bottom: 2px solid var(--accent); }
+h2 { font-size: 17px; margin: 24px -24px 8px; padding: 5px 24px;
+  background: var(--heading-band); border-left: 4px solid var(--accent); }
+h3 { font-size: 14px; color: var(--muted); }
 code, pre { font-family: Menlo, monospace; font-size: 12px; }
-pre { background: #f2f2f4; padding: 8px; white-space: pre-wrap; }
-table { border-collapse: collapse; } td, th { border: 1px solid #c8c8cc; padding: 3px 6px; }
-th { text-align: left; } nav { font-size: 12px; margin-bottom: 12px; }
-@media (prefers-color-scheme: dark) { body { background: #1e1e1e; color: #e6e6e6; }
-  pre { background: #2c2c2e; } td, th { border-color: #48484a; } a { color: #4aa3ff; } }
+pre { background: var(--code); padding: 8px; white-space: pre-wrap; border-radius: 4px; }
+img { max-width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 6px; }
+table { border-collapse: collapse; } td, th { border: 1px solid var(--rule); padding: 3px 6px; }
+th { text-align: left; }
 """
 # Exit codes, ascending in the order a run can first reach them.
 EXIT_SOURCE = 1
@@ -108,7 +133,10 @@ def main(argv: Sequence[str]) -> int:
     arguments = parser.parse_args(argv)
     try:
         sources = read_sources(arguments.root)
-        keys = build_book(sources, arguments.output, arguments.version, subprocess.run)
+        image_folder = os.path.join(arguments.root, IMAGE_FOLDER)
+        keys = build_book(
+            sources, arguments.output, arguments.version, subprocess.run, image_folder
+        )
     except BookError as error:
         print("FATAL: {}".format(error), file=sys.stderr)
         return error.code
@@ -137,8 +165,11 @@ def read_sources(root: str) -> Dict[str, str]:
     return sources
 
 
-def build_book(sources: Dict[str, str], output: str, version: str, runner: Runner) -> List[str]:
-    """Write the bundle at `output` and return the walkthrough keys it has a page for.
+def build_book(
+    sources: Dict[str, str], output: str, version: str, runner: Runner, image_folder: str = ""
+) -> List[str]:
+    """Write the bundle at `output` and return the walkthrough keys it has a page for. Each image a
+    page shows is copied from `image_folder`, the checkout's docs/help/images, into the book.
 
     Written beside `output` and moved into place once indexed, so a failure leaves no half-built
     book where build.sh copies from. An existing `output` is replaced only when it is this book,
@@ -152,7 +183,7 @@ def build_book(sources: Dict[str, str], output: str, version: str, runner: Runne
         # A page's title is its first line's heading, so a document without one has no title.
         if heading_level(sources[document].split("\n", 1)[0]) != 1:
             raise BookError("{} does not open with a # heading".format(document), EXIT_SOURCE)
-    pages = book_pages(walkthroughs, sources)
+    pages = book_pages(walkthroughs, sources, image_folder)
     partial = output.rstrip("/") + ".partial"
     shutil.rmtree(partial, ignore_errors=True)
     localized = os.path.join(partial, "Contents", "Resources", LOCALIZATION)
@@ -161,6 +192,11 @@ def build_book(sources: Dict[str, str], output: str, version: str, runner: Runne
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(page)
+    for name in shown_images(pages):
+        os.makedirs(os.path.join(localized, IMAGE_DIRECTORY), exist_ok=True)
+        shutil.copyfile(
+            os.path.join(image_folder, name), os.path.join(localized, IMAGE_DIRECTORY, name)
+        )
     with open(os.path.join(partial, "Contents", "Info.plist"), "wb") as handle:
         plistlib.dump(book_info(version), handle)
     keys = [key for key, _ in walkthroughs]
@@ -219,7 +255,9 @@ def heading_level(line: str) -> int:
     return len(found.group(1)) if found else 0
 
 
-def book_pages(walkthroughs: List[Tuple[str, str]], sources: Dict[str, str]) -> Dict[str, str]:
+def book_pages(
+    walkthroughs: List[Tuple[str, str]], sources: Dict[str, str], image_folder: str = ""
+) -> Dict[str, str]:
     """Each page's HTML by its path inside the localized folder, the stylesheet included."""
     pages: Dict[str, str] = {STYLESHEET: STYLE}
     # Links between documents that are both in the book point at the page; any other relative link
@@ -235,15 +273,15 @@ def book_pages(walkthroughs: List[Tuple[str, str]], sources: Dict[str, str]) -> 
         relative = "{}/{}.html".format(WALKTHROUGH_DIRECTORY, key)
         level = heading_level(section.split("\n", 1)[0])
         # The anchor openHelpAnchor resolves: `name` for hiutil's anchor index, `id` for the page.
+        rendered = render_markdown(section, nested_links, level - 1)
         body = '<a name="{0}" id="{0}"></a>\n{1}'.format(
-            key, drop_images(render_markdown(section, nested_links, level - 1))
+            key, book_images(rendered, TASKS_DOCUMENT, "../", image_folder)
         )
         pages[relative] = page_html(title, body, "../")
         contents.append('<li><a href="{}">{}</a></li>'.format(relative, html.escape(title)))
     for document, page in DOCUMENT_PAGES:
         markdown = sources[document]
-        # The book copies no image file, so an image in a source document is left out.
-        body = drop_images(render_markdown(markdown, root_links, 0))
+        body = book_images(render_markdown(markdown, root_links, 0), document, "", image_folder)
         if page != ACCESS_PAGE:
             title = plain_text(markdown.split("\n", 1)[0].lstrip("#").strip())
             pages[page] = page_html(title, body, "")
@@ -435,15 +473,49 @@ def inline(text: str, links: Dict[str, str]) -> str:
 
 def image_html(alt: str, source: str) -> str:
     """`![alt](source)` as an <img>, with no size: tools/site_pages.py adds the size from the file,
-    and the Help book, which copies no image, drops it."""
+    and book_images points it at the book's copy."""
     return '<img src="{}" alt="{}" loading="lazy">'.format(
         html.escape(source, quote=True), html.escape(alt, quote=True)
     )
 
 
-def drop_images(rendered: str) -> str:
-    """HTML without its <img> tags, and without a paragraph left empty by removing one."""
-    return re.sub(r"<p>(\s*)</p>\n?", "", IMAGE_TAG.sub("", rendered))
+def book_images(rendered: str, document: str, to_root: str, image_folder: str) -> str:
+    """Each <img> pointed at the book's images/ folder. Its source names the file from `document`,
+    as GitHub shows it, and must be a PNG, JPEG or GIF directly in docs/help/images that exists
+    in `image_folder`. A remote, absolute or missing image is exit 1, so no page shows a hole."""
+
+    def pointed(found: "re.Match[str]") -> str:
+        source = html.unescape(found.group(1))
+        named = os.path.normpath(os.path.join(os.path.dirname(document), source))
+        name = os.path.basename(named)
+        if (
+            re.match(r"^[a-z][a-z0-9+.-]*:|^/", source, re.I)
+            or os.path.dirname(named) != IMAGE_FOLDER
+            or not IMAGE_NAME.match(name)
+        ):
+            raise BookError(
+                "{} shows {}, and the Help book takes only a PNG, JPEG or GIF in {}".format(
+                    document, source, IMAGE_FOLDER
+                ),
+                EXIT_SOURCE,
+            )
+        if not image_folder or not os.path.isfile(os.path.join(image_folder, name)):
+            missing = "{} shows {}, which does not exist".format(document, source)
+            raise BookError(missing, EXIT_SOURCE)
+        return '<img src="{}{}/{}" alt="{}" loading="lazy">'.format(
+            to_root, IMAGE_DIRECTORY, html.escape(name, quote=True), found.group(2)
+        )
+
+    return IMAGE_TAG.sub(pointed, rendered)
+
+
+def shown_images(pages: Dict[str, str]) -> List[str]:
+    """The file name of every image any page shows, each once."""
+    # A set comprehension over every page's <img> tags, each kept as its source's file name.
+    names = {
+        os.path.basename(source) for page in pages.values() for source, _ in IMAGE_TAG.findall(page)
+    }
+    return sorted(names)
 
 
 def link_html(label: str, target: str, links: Dict[str, str]) -> str:
@@ -466,25 +538,24 @@ def page_html(title: str, body: str, to_root: str, front_page: bool = False) -> 
         if front_page
         else ""
     )
-    navigation = (
-        ""
+    # The band across the top names the book, and on every page but the front one links to it.
+    band = (
+        html.escape(BOOK_TITLE)
         if front_page
-        else '<nav><a href="{}{}">{}</a></nav>\n'.format(
-            to_root, ACCESS_PAGE, html.escape(BOOK_TITLE)
-        )
+        else '<a href="{}{}">{}</a>'.format(to_root, ACCESS_PAGE, html.escape(BOOK_TITLE))
     )
     return (
         '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         "<title>{title}</title>\n{apple_title}"
         '<meta name="robots" content="anchors">\n'
-        '<link rel="stylesheet" href="{root}{style}">\n</head>\n<body>\n{nav}{body}\n</body>\n'
-        "</html>\n"
+        '<link rel="stylesheet" href="{root}{style}">\n</head>\n<body>\n'
+        "<header>{band}</header>\n<main>\n{body}\n</main>\n</body>\n</html>\n"
     ).format(
         title=html.escape(title),
         apple_title=apple_title,
         root=to_root,
         style=STYLESHEET,
-        nav=navigation,
+        band=band,
         body=body,
     )
 

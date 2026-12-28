@@ -399,9 +399,15 @@ class TheImagesRender(unittest.TestCase):
         self.assertIn('<a href="https://example.com">b</a>', rendered)
         self.assertNotIn("!", rendered)
 
-    def test_the_help_book_drops_an_image_and_its_paragraph(self) -> None:
-        body = site_pages.help_book.render_markdown("text\n\n![a](x.png)\n\nmore", {}, 0)
-        self.assertEqual(site_pages.help_book.drop_images(body), "<p>text</p>\n<p>more</p>")
+    def test_the_help_book_points_the_same_image_at_its_own_copy(self) -> None:
+        # One renderer for both: the site sizes the <img>, the book repoints it at images/.
+        body = site_pages.help_book.render_markdown("text\n\n![a](images/square.png)", {}, 0)
+        folder = os.path.join(REPO_ROOT, "tests", "fixtures", "help-images")
+        document = os.path.join("docs", "help", "lights.md")
+        self.assertEqual(
+            site_pages.help_book.book_images(body, document, "../", folder),
+            '<p>text</p>\n<p><img src="../images/square.png" alt="a" loading="lazy"></p>',
+        )
 
     def test_a_png_and_a_jpeg_get_their_size_and_a_path_from_site(self) -> None:
         directory = tempfile.mkdtemp(prefix="site-image-test.")
