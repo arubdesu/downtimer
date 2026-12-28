@@ -29,7 +29,7 @@ import termios
 import time
 import unittest
 import xml.etree.ElementTree as ElementTree
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools")
@@ -120,7 +120,7 @@ CHANGELOG = """# Changelog
 [0.1.0]: https://example.invalid/first.dmg
 """.format(NIGHTLY_NOTES, FIRST_NOTES)
 # Each fake appends one line, its name and arguments, to $FAKE_LOG.
-FAKE_HEADER = '#!/bin/bash\nprintf "%s" "$(basename "$0")" >>"${FAKE_LOG}"\n'
+FAKE_HEADER = '#!/bin/bash\nprintf "%s" "${0##*/}" >>"${FAKE_LOG}"\n'
 FAKE_HEADER += 'printf " %s" "$@" >>"${FAKE_LOG}"\necho >>"${FAKE_LOG}"\n'
 LEAK_CHECK = (
     "for name in GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN; do\n"
@@ -140,7 +140,7 @@ exec /bin/date "$@"
     # for a Ctrl-C, on any path containing $FAKE_RM_SLOW.
     "rm": """case "${FAKE_RM_SLOW:-}" in
     ?*) case " $* " in
-            *"${FAKE_RM_SLOW}"*) echo "fake rm: waiting" >/dev/tty; sleep 8 ;;
+            *"${FAKE_RM_SLOW}"*) echo "fake rm: waiting" >/dev/tty; /bin/sleep 8 ;;
         esac ;;
 esac
 case "${FAKE_RM_FAIL:-}" in
@@ -166,6 +166,8 @@ exec /bin/mv "$@"
 esac
 exec /usr/bin/mktemp "$@"
 """,
+    # The wait between two tries at GitHub, recorded beside the log and not waited out.
+    "sleep": 'echo "$*" >>"${FAKE_LOG}.sleeps"\n',
     # The real git, refusing anything that would ask or change a remote (a fetch could prompt for
     # credentials): the script reads its own checkout alone, and GitHub through gh.
     "git": """[ -z "${FAKE_GIT_FAIL:-}" ] || { echo "fatal: not a git repository" >&2; exit 128; }
@@ -319,7 +321,7 @@ slow() {
     [ -z "${FAKE_GH_SLOW_ARMED:-}" ] || [ -e "${FAKE_ORIGIN}.armed" ] || return 0
     touch "${FAKE_ORIGIN}.waiting"
     echo "fake gh: waiting in $1" >/dev/tty
-    sleep 8
+    /bin/sleep 8
 }
 [ "$*" != --version ] || { echo "gh version 2.108.0 (fixture)"; exit 0; }
 [ "${GH_HOST:-}" = github.com ] || { echo "fake gh: GH_HOST is '${GH_HOST:-}'" >&2; exit 96; }
@@ -508,6 +510,36 @@ case "$1" in
 esac
 """.replace("@GIT@", GIT),
 }
+# The fakes that are the real program unless a test sets one of these, so they are on PATH only
+# for a run that sets one: a release runs these programs dozens of times, and a fake in front of
+# one is a second process each time. `date` has no setting and is put there by `moves_clock`.
+STAND_INS: Dict[str, Tuple[str, ...]] = {
+    "date": (),
+    "rm": ("FAKE_RM_FAIL", "FAKE_RM_SLOW"),
+    "mv": ("FAKE_MV_FAIL",),
+    "mktemp": ("FAKE_MKTEMP_FAIL",),
+}
+# Read by every bash a run starts, through BASH_ENV: `dirname` and `date` answered inside the shell,
+# because a release starts them over forty times and each start is a process. `date` says when the
+# run began, and is left out of a run whose test moves the clock. Anything unusual goes to the
+# real program.
+SHELL_DIRNAME = """dirname() {
+    case "$#$1" in
+        1/*/ | 1*//*) command dirname "$@" ;;
+        1/*/*) printf '%s\\n' "${1%/*}" ;;
+        *) command dirname "$@" ;;
+    esac
+}
+"""
+SHELL_DATE = """date() {{
+    case "$*" in
+        "-u +%s") echo {epoch} ;;
+        "-u +%Y-%m-%dT%H:%M:%SZ") echo {now:%Y-%m-%dT%H:%M:%SZ} ;;
+        "-u +%Y%m%d%H%M%S") echo {now:%Y%m%d%H%M%S} ;;
+        *) command date "$@" ;;
+    esac
+}}
+"""
 # Fixture repositories are built and inspected with no global or system git config, so the
 # developer's identity, signing, hooks and templates never reach them.
 GIT_ENVIRONMENT = {
@@ -538,6 +570,19 @@ def write_executable(path: str, text: str) -> None:
     os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
 
 
+def run_git(arguments: Sequence[str], cwd: str, home: str) -> str:
+    finished = subprocess.run(
+        [GIT, *arguments],
+        cwd=cwd,
+        env={**GIT_ENVIRONMENT, "HOME": home, "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    return finished.stdout.strip()
+
+
 class ReleaseFixture(unittest.TestCase):
     """A checkout holding the real release.sh and release_feed.py, a fake build.sh and fakes.
 
@@ -545,59 +590,85 @@ class ReleaseFixture(unittest.TestCase):
     answers for as GitHub, so GitHub's main contains the commit the run builds.
     """
 
+    # Set by a test that moves the clock, so its runs ask the fake `date`.
+    moves_clock = False
+    template: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        """The checkout, its origin and the fakes, built once per class and copied by each test.
+
+        Building them costs seven git launches, and macOS checks every newly written program the
+        first time it runs, about 26ms each, so the tests link to one set of fakes instead of
+        writing twenty."""
+        super().setUpClass()
+        cls.template = os.path.realpath(tempfile.mkdtemp(prefix="release-script-template."))
+        cls.addClassCleanup(shutil.rmtree, cls.template)
+        root = os.path.join(cls.template, "repo")
+        for tool in ("release.sh", "release_feed.py", "source_fingerprint.py"):
+            target = os.path.join(root, "tools", tool)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copy2(os.path.join(REPO_ROOT, "tools", tool), target)
+        write_executable(os.path.join(root, "build.sh"), FAKE_BUILD)
+        # The munkipkg project the package's settings are read from, as the checkout has it, with
+        # the fake build's version, so bumping the real APP_VERSION does not fail every test here.
+        os.makedirs(os.path.join(root, "packaging"))
+        with open(os.path.join(REPO_ROOT, "packaging", "build-info.plist"), "rb") as handle:
+            build_info = plistlib.load(handle)
+        build_info["version"] = "0.1.0"
+        with open(os.path.join(root, "packaging", "build-info.plist"), "wb") as handle:
+            plistlib.dump(build_info, handle)
+        with open(os.path.join(root, "CHANGELOG.md"), "w") as handle:
+            handle.write(CHANGELOG)
+        # What the fake build writes, ignored as the real checkout ignores build/; a file as well,
+        # since one test puts a file where the folder goes.
+        with open(os.path.join(root, ".gitignore"), "w") as handle:
+            handle.write("build\nbuild-env.txt\n")
+        origin = os.path.join(cls.template, "origin.git")
+        for arguments in (
+            ("init", "--quiet", "--template=", "--initial-branch=main"),
+            ("add", "--all"),
+            ("commit", "--quiet", "-m", "the fixture"),
+            ("init", "--quiet", "--template=", "--bare", origin),
+            ("remote", "add", "origin", origin),
+            ("push", "--quiet", "origin", "main"),
+        ):
+            run_git(arguments, root, cls.template)
+        # The empty --template leaves this out with git's sample hooks; tests write its exclude.
+        os.mkdir(os.path.join(root, ".git", "info"))
+        for name, body in FAKES.items():
+            # Every fake but gh records a GH_TOKEN it was handed, which only gh may see.
+            leak = "" if name == "gh" else LEAK_CHECK
+            # These run often and decide nothing a test reads from the log.
+            quiet = name in STAND_INS or name == "sleep"
+            header = "#!/bin/bash\n" if quiet else FAKE_HEADER
+            folder = os.path.join("stand-ins", name) if name in STAND_INS else "fakes"
+            path = os.path.join(cls.template, folder, name)
+            write_executable(path, header + leak + body)
+            # Shared by the class's tests, which may remove their link and never write through it.
+            os.chmod(path, 0o555)
+
     def setUp(self) -> None:
         self.directory = os.path.realpath(tempfile.mkdtemp(prefix="release-script-test."))
         self.addCleanup(shutil.rmtree, self.directory)
         self.root = os.path.join(self.directory, "repo")
-        for tool in ("release.sh", "release_feed.py", "source_fingerprint.py"):
-            target = os.path.join(self.root, "tools", tool)
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            shutil.copy2(os.path.join(REPO_ROOT, "tools", tool), target)
-        write_executable(os.path.join(self.root, "build.sh"), FAKE_BUILD)
-        # The munkipkg project the package's settings are read from, as the checkout has it, with
-        # the fake build's version, so bumping the real APP_VERSION does not fail every test here.
-        os.makedirs(os.path.join(self.root, "packaging"))
-        with open(os.path.join(REPO_ROOT, "packaging", "build-info.plist"), "rb") as handle:
-            build_info = plistlib.load(handle)
-        build_info["version"] = "0.1.0"
-        with open(os.path.join(self.root, "packaging", "build-info.plist"), "wb") as handle:
-            plistlib.dump(build_info, handle)
-        with open(os.path.join(self.root, "CHANGELOG.md"), "w") as handle:
-            handle.write(CHANGELOG)
-        # What the fake build writes, ignored as the real checkout ignores build/; a file as well,
-        # since one test puts a file where the folder goes.
-        with open(os.path.join(self.root, ".gitignore"), "w") as handle:
-            handle.write("build\nbuild-env.txt\n")
         self.origin = os.path.join(self.directory, "origin.git")
-        self.git("init", "--quiet", "--initial-branch=main")
-        self.git("add", "--all")
-        self.git("commit", "--quiet", "-m", "the fixture")
-        self.git("init", "--quiet", "--bare", self.origin, cwd=self.directory)
-        self.git("remote", "add", "origin", self.origin)
-        self.git("push", "--quiet", "origin", "main")
+        shutil.copytree(os.path.join(self.template, "repo"), self.root)
+        shutil.copytree(os.path.join(self.template, "origin.git"), self.origin)
+        config = os.path.join(self.root, ".git", "config")
+        with open(config) as handle:
+            settings = handle.read()
+        with open(config, "w") as handle:
+            handle.write(settings.replace(self.template, self.directory))
         self.fakes = os.path.join(self.directory, "fakes")
-        for name, body in FAKES.items():
-            # Every fake but gh records a GH_TOKEN it was handed, which only gh may see.
-            leak = "" if name == "gh" else LEAK_CHECK
-            # date and rm run often and decide nothing a test reads from the log.
-            header = "#!/bin/bash\n" if name in ("date", "rm", "mv", "mktemp") else FAKE_HEADER
-            write_executable(os.path.join(self.fakes, name), header + leak + body)
+        shutil.copytree(os.path.join(self.template, "fakes"), self.fakes, copy_function=os.link)
         self.log = os.path.join(self.directory, "calls.log")
         self.key = os.path.join(self.directory, "key")
         with open(self.key, "w") as handle:
             handle.write(SEED_KEY)
 
     def git(self, *arguments: str, cwd: Optional[str] = None) -> str:
-        finished = subprocess.run(
-            [GIT, *arguments],
-            cwd=cwd or self.root,
-            env={**GIT_ENVIRONMENT, "HOME": self.directory, "PATH": "/usr/bin:/bin"},
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=60,
-        )
-        return finished.stdout.strip()
+        return run_git(arguments, cwd or self.root, self.directory)
 
     def tags(self, repository: Optional[str] = None) -> List[str]:
         """The tags in the checkout, or in the repository named, such as the bare origin."""
@@ -613,8 +684,21 @@ class ReleaseFixture(unittest.TestCase):
         self.git("push", "--quiet", "origin", "main")
 
     def environment(self, settings: Dict[str, str]) -> Dict[str, str]:
+        # The folders of the stand-ins this run needs, ahead of the fakes.
+        stand_ins = [
+            os.path.join(self.template, "stand-ins", name)
+            for name, names in STAND_INS.items()
+            if any(settings.get(each) for each in names) or (name == "date" and self.moves_clock)
+        ]
+        now = datetime.datetime.now(datetime.timezone.utc)
+        shell = os.path.join(self.directory, "shell.sh")
+        with open(shell, "w") as handle:
+            handle.write(SHELL_DIRNAME)
+            if not self.moves_clock:
+                handle.write(SHELL_DATE.format(now=now, epoch=int(now.timestamp())))
         environment = {
-            "PATH": self.fakes + ":/usr/bin:/bin",
+            "BASH_ENV": shell,
+            "PATH": ":".join(stand_ins + [self.fakes, "/usr/bin", "/bin"]),
             "HOME": self.directory,
             "FAKE_LOG": self.log,
             "PYTHON": sys.executable,
@@ -2630,6 +2714,7 @@ class FirstUploadAndRecovery(GitHubFixture):
         self.assertNotIn("nothing uploaded", output)
 
     def test_a_token_running_out_at_the_first_upload_stops_it(self) -> None:
+        self.moves_clock = True
         # Three hours left before the build; at the prompt, the clock moves on to a minute before.
         expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)
 
@@ -2874,6 +2959,7 @@ class GitHubToken(GitHubFixture):
         self.assertNotIn("gh auth refresh", output)
 
     def test_a_token_about_to_expire_at_the_tag_or_the_release_stops_that_step(self) -> None:
+        self.moves_clock = True
         # Three hours left before the build; at the prompt, the clock moves on to a minute before.
         expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)
 

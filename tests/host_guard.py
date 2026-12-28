@@ -83,6 +83,9 @@ SPAWNABLE: Dict[str, str] = {
     sys.executable: "the entry-point test runs resolutions.py through __main__, and the "
     "run-lock test holds a light's lock in a process it then kills",
 }
+# Modules whose tests take far longer than most: each release test runs the whole release script,
+# two to three seconds, where most tests take well under one.
+MODULE_WEIGHTS = {"test_release_script": 10}
 REFUSED: List[str] = []
 # A wrapped function keeps the type of the one it wraps.
 Guarded = TypeVar("Guarded", bound=Callable[..., Any])
@@ -142,8 +145,8 @@ def run_parallel(argv: List[str], jobs: int) -> int:
         name = "{}.{}".format(type(case).__module__, type(case).__qualname__)
         classes[name] = classes.get(name, 0) + 1
     outcomes = [run_suite(broken)] if broken.countTestCases() else []
-    # Largest classes first, so the tail is short ones; the pool hands out one class at a time.
-    order = sorted(classes, key=lambda name: (-classes[name], name))
+    # Longest classes first, so the tail is short ones; the pool hands out one class at a time.
+    order = sorted(classes, key=lambda name: (-expected_cost(name, classes[name]), name))
     context = multiprocessing.get_context("spawn")
     with concurrent.futures.ProcessPoolExecutor(jobs, context, worker_init) as pool:
         futures = {pool.submit(run_class, name): name for name in order}
@@ -154,6 +157,11 @@ def run_parallel(argv: List[str], jobs: int) -> int:
                 # BrokenProcessPool above all: a worker that died takes its class with it.
                 outcomes.append(died(futures[future], error))
     return summarize(outcomes, time.time() - started)
+
+
+def expected_cost(name: str, tests: int) -> int:
+    """How long a class likely takes, in ordinary tests: its count times its module's weight."""
+    return tests * MODULE_WEIGHTS.get(name.split(".", 1)[0], 1)
 
 
 def discovery_arguments(argv: List[str]) -> Tuple[str, str, str]:
