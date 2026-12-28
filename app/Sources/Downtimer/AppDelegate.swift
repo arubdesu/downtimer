@@ -77,7 +77,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         install: { [weak self] in
             await self?.updateOffer?.installAsked() ?? .off("the updater is not running")
         },
-        restart: { [weak self] in self?.updateOffer?.restartAsked() ?? "the updater is not running" }
+        restart: { [weak self] in
+            self?.updateOffer?.restart() ?? .failed("the updater is not running")
+        },
+        waitingFor: { [weak self] in UpdateWait.now(labels: self?.lightLabels ?? [:]) }
     )
     private let resolutionWindow = ResolutionWindow()
     private let sideQuestsWindow = SideQuestsWindow()
@@ -161,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         handoverWatch = offer.$handoverOffered.sink { [weak self] offered in
             MainActor.assumeIsolated { self?.resolutionWindow.stagedUpdate.handoverOffered = offered }
         }
-        resolutionWindow.restartToUpdate = { [weak offer] in offer?.restart() }
+        resolutionWindow.restartToUpdate = { [weak self] in self?.restartForUpdate() }
         resolutionWindow.handOverForUpdates = { [weak offer] in
             Task { @MainActor in await offer?.handOver() }
         }
@@ -1067,6 +1070,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainMenu.beginWindowedSession()
         updateCheckWindow.show(updateCheck)
         await updateCheck.look()
+    }
+
+    /// The title bar's *Restart to Update*. A restart that cannot happen now opens the update
+    /// window, which shows what it waits for or why it failed.
+    private func restartForUpdate() {
+        updateCheck.restart()
+        switch updateCheck.state {
+        case .waiting, .failed:
+            MainMenu.beginWindowedSession()
+            updateCheckWindow.show(updateCheck)
+        default: break
+        }
     }
 
     @objc private func quit() {

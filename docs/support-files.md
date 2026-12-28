@@ -11,7 +11,7 @@ Everything the daemon writes lives beside `status.json` in `~/Library/Applicatio
 | `config.json` | the person (`dtconfig.CONFIG_FILENAME`) | an optional settings layer beneath the preference domain, read on every run (see *Settings are read from the preference domain*). Absent until the person makes one, and never written by the daemon |
 | `status.json` | orchestrator | the three verdicts; the only file the app needs to draw the icon |
 | `status.json.lock` | every status write (`artifacts.status_lock`) | empty: the `flock` each write takes so two runs never write `status.json` at once. Named after `status.json`, so a moved `StatusPath` moves it |
-| `checks.lock` | every check process, from before its start delay until it exits (`artifacts.CHECKS_LOCK_FILENAME`) | nothing: a shared `flock` each check process holds, which the updater's install takes exclusively, without waiting, so it defers while any check waits to start or runs |
+| `checks.lock` | every check process, from the end of its start delay until its pass ends (`artifacts.CHECKS_LOCK_FILENAME`) | nothing: a shared `flock` each check process holds, which the updater's install takes exclusively, without waiting, so it defers while any check runs |
 | `run-apple.lock`, `run-git.lock`, `run-thirdparty.lock` | each light's run (`artifacts.RUN_LOCK_TEMPLATE`) | the holder's process ID and start time, `{"pid": …, "since": …}`, written in place by the run that takes the `flock` that keeps two runs of one light apart. The updater also takes the `flock` before a swap and writes nothing |
 | `resolutions.json` | `resolutions.publish` | every closable gap, cheapest first |
 | `dependencies.json` | orchestrator | what each light demanded of which tool, for Preferences |

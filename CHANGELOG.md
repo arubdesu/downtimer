@@ -4,6 +4,8 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [Unreleased]
 
+- *Restart to Update* no longer waits for a scheduled check that is only asleep before its start, which could be up to 30 minutes. While a check is running, a window says *Waiting for a check to finish*, names it, shows how far it is, such as *15 of 16 upstream versions done*, and restarts by itself when it ends. *Cancel* keeps the update for later. The button in the Resolutions window's title bar opens that window too, where before it did nothing you could see. Updating from an earlier build can still wait for that build's sleeping checks once.
+
 ## [0.1.1+20261228.0930] - 2026-12-28
 
 - The nightly build `0.1.1 (20261228.0930)`.

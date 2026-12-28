@@ -16,6 +16,8 @@ final class UpdateCheckModel: ObservableObject {
         case installing(UpdateFeedItem)
         /// Staged and waiting for the restart: the version and build of what was staged.
         case ready(version: String, build: String)
+        /// *Restart to Update* was clicked while a check runs: asked again until it goes through.
+        case waiting(UpdateWait)
         case newest(String)
         case off(String)
         case failed(String)
@@ -26,27 +28,34 @@ final class UpdateCheckModel: ObservableObject {
     let runningBuild: String
     private let lookAction: @MainActor () async -> UpdateLookAnswer
     private let installAction: @MainActor () async -> UpdateLookAnswer
-    /// Nil when the new build is starting, else why this copy keeps running.
-    private let restartAction: @MainActor () -> String?
+    private let restartAction: @MainActor () -> UpdateRestartAnswer
+    private let waitAction: @MainActor () -> UpdateWait
+    private var waitTask: Task<Void, Never>?
+    private var waitPolls = 0
     var close: @MainActor () -> Void = {}
 
     init(
         running: BuildIdentity,
         look: @escaping @MainActor () async -> UpdateLookAnswer,
         install: @escaping @MainActor () async -> UpdateLookAnswer,
-        restart: @escaping @MainActor () -> String?
+        restart: @escaping @MainActor () -> UpdateRestartAnswer,
+        waitingFor: @escaping @MainActor () -> UpdateWait
     ) {
         runningVersion = running.version
         runningBuild = running.buildVersion
         lookAction = look
         installAction = install
         restartAction = restart
+        waitAction = waitingFor
     }
 
-    /// Asks for a look and shows its answer. While *Install* runs, nothing: the window stays on
-    /// the download, which a second look would hide.
+    /// Asks for a look and shows its answer. While *Install* runs or a restart waits, nothing: the
+    /// window stays on that step, which a second look would hide.
     func look() async {
-        if case .installing = state { return }
+        switch state {
+        case .installing, .waiting: return
+        default: break
+        }
         state = .looking
         show(await lookAction())
     }
@@ -64,7 +73,7 @@ final class UpdateCheckModel: ObservableObject {
     /// The right-hand button: *Install*, *Restart to Update* or *OK*; nil while a step runs.
     var primaryTitle: String? {
         switch state {
-        case .looking, .installing: return nil
+        case .looking, .installing, .waiting: return nil
         case .newer(_, let staged): return staged ? Self.restartTitle : Self.installTitle
         case .ready: return Self.restartTitle
         case .newest, .off, .failed: return localized("OK")
@@ -75,6 +84,7 @@ final class UpdateCheckModel: ObservableObject {
     var secondaryTitle: String? {
         switch state {
         case .looking, .installing: return localized("Close")
+        case .waiting: return localized("Cancel")
         case .newer, .ready: return localized("Not Now")
         case .newest, .off, .failed: return nil
         }
@@ -88,7 +98,7 @@ final class UpdateCheckModel: ObservableObject {
         case .newer(let item, let staged):
             if staged { restart() } else { await install(item) }
         case .ready: restart()
-        case .looking, .installing: break
+        case .looking, .installing, .waiting: break
         case .newest, .off, .failed: close()
         }
     }
@@ -98,8 +108,56 @@ final class UpdateCheckModel: ObservableObject {
         show(await installAction())
     }
 
-    private func restart() {
-        if let why = restartAction() { state = .failed(why) }
+    /// What both *Restart to Update* buttons do. A restart that has to wait is asked for again
+    /// until it goes through or the window closes.
+    func restart() {
+        if case .waiting = state { return }
+        guard !settleRestart() else { return }
+        waitPolls = 0
+        waitTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: Self.waitPollNanoseconds)
+                guard !Task.isCancelled, let self, !self.pollWait() else { return }
+            }
+        }
+    }
+
+    static let waitPollNanoseconds: UInt64 = 2_000_000_000
+    /// Every tenth look asks for the restart even while a light's pid seems alive, since the
+    /// number can belong to another process by now.
+    static let waitPollsBetweenAsks = 10
+
+    /// One look while waiting: shows how far the check is, and asks for the restart once no light
+    /// seems to run. Asking verifies the whole staged bundle, so it is not done on every look.
+    /// True when the wait is over.
+    func pollWait() -> Bool {
+        guard case .waiting = state else { return true }
+        waitPolls += 1
+        let wait = waitAction()
+        guard wait.running.isEmpty || waitPolls % Self.waitPollsBetweenAsks == 0 else {
+            state = .waiting(wait)
+            return false
+        }
+        return settleRestart()
+    }
+
+    /// Asks for the restart once; false when it has to wait.
+    private func settleRestart() -> Bool {
+        switch restartAction() {
+        case .restarting: return true
+        case .failed(let why): state = .failed(why)
+        case .waits:
+            state = .waiting(waitAction())
+            return false
+        }
+        return true
+    }
+
+    /// The window closed: a restart nobody is watching for no longer happens by itself.
+    func stopWaiting() {
+        waitTask?.cancel()
+        waitTask = nil
+        if case .waiting = state { state = .looking }
     }
 
     var headline: String {
@@ -111,6 +169,7 @@ final class UpdateCheckModel: ObservableObject {
             return localized("Downloading Downtimer \(item.shortVersion) (\(item.build))…")
         case .ready(let version, let build):
             return localized("Downtimer \(version) (\(build)) is ready to install")
+        case .waiting: return localized("Waiting for a check to finish")
         case .newest: return localized("Downtimer \(runningVersion) (\(runningBuild)) is the newest build")
         case .off: return localized("Downtimer does not look for updates here")
         case .failed: return localized("The update did not finish")
@@ -131,6 +190,7 @@ final class UpdateCheckModel: ObservableObject {
             return localized("Its signatures are checked before it can be installed.")
         case .ready:
             return localized("Downtimer restarts to install it. Not Now keeps it, and Restart to Update stays in the Resolutions window's title bar.")
+        case .waiting(let wait): return wait.text
         // "no newer build" says nothing the headline does not; any other reason is worth reading.
         case .newest(let why): return why == "no newer build" ? nil : why
         case .off(let why), .failed(let why): return why
@@ -163,8 +223,10 @@ final class UpdateCheckModel: ObservableObject {
 final class UpdateCheckWindow: NSObject, NSWindowDelegate {
     static let contentWidth: CGFloat = 480
     private var window: NSWindow?
+    private weak var model: UpdateCheckModel?
 
     func show(_ model: UpdateCheckModel) {
+        self.model = model
         model.close = { [weak self] in self?.window?.performClose(nil) }
         if let window {
             window.makeKeyAndOrderFront(nil)
@@ -187,6 +249,7 @@ final class UpdateCheckWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         window = nil
+        model?.stopWaiting()
         // Deferred, because this window is still visible here.
         DispatchQueue.main.async { MainMenu.endWindowedSessionIfLastWindow() }
     }
@@ -206,6 +269,7 @@ struct UpdateCheckView: View {
                     Text(verbatim: detail).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if case .waiting = model.state { ProgressView().progressViewStyle(.linear) }
                 if let notes = model.notes {
                     // `verbatim`: shown as written, never read as Markdown, so a link is text.
                     ScrollView {

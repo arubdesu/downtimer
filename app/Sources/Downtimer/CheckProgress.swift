@@ -78,4 +78,40 @@ enum RunLock {
         else { return nil }
         return pid_t(pid)
     }
+
+    /// Whether the process the file names still exists. A light that ended leaves its pid behind,
+    /// so this can be true of a later process given the same number: nothing acts on it alone.
+    static func holderIsAlive(light: String, directory: URL = StatusStore.supportDirectory) -> Bool {
+        guard let data = try? Data(contentsOf: url(light: light, directory: directory)),
+            let pid = holderPID(from: data)
+        else { return false }
+        return kill(pid, 0) == 0
+    }
+}
+
+/// What a restart is waiting for, for the update window to show.
+struct UpdateWait: Equatable {
+    /// The labels of the lights running now; empty when only `checks.lock` is held.
+    let running: [String]
+    /// How far the first of them is, such as *15 of 16 upstream versions*.
+    let progress: String?
+
+    static func now(
+        labels: [String: String], directory: URL = StatusStore.supportDirectory
+    ) -> UpdateWait {
+        let lights = UpdateRunLocks.lights.filter { RunLock.holderIsAlive(light: $0, directory: directory) }
+        return UpdateWait(
+            running: lights.map { labels[$0] ?? $0 },
+            // `lazy`, so a progress file is read only until one has a note.
+            progress: lights.lazy.compactMap { CheckProgress.load(light: $0, directory: directory)?.note }.first
+        )
+    }
+
+    var text: String {
+        let what = running.isEmpty
+            ? localized("A check is running.")
+            : localized("Checking \(running.joined(separator: ", ")).")
+        let count = progress.map { " " + localized("\($0) done.") } ?? ""
+        return what + count + " " + localized("Downtimer restarts by itself when it finishes.")
+    }
 }

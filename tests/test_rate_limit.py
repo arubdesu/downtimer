@@ -895,16 +895,24 @@ class AnUpdateSwapAndAWaitingRun(unittest.TestCase):
                 self.assertFalse(self.swap_could_take_it())
         self.assertTrue(self.swap_could_take_it(), "released when the block ends")
 
-    def test_it_is_held_through_the_start_delay(self) -> None:
-        during_delay: List[bool] = []
+    def test_it_is_free_in_the_start_delay_and_held_while_the_light_runs(self) -> None:
+        # Up to 30 minutes asleep: an update the user asked for never waits for that.
+        free: List[Tuple[str, bool]] = []
 
         def delay(maximum_seconds: int, label: str) -> float:
-            during_delay.append(self.swap_could_take_it())
+            free.append(("delay", self.swap_could_take_it()))
             return 0.0
 
-        code = self.main(unittest.mock.patch.object(dtcommon, "splay_and_wait", delay))
+        def lands(light_key: str, config: Dict[str, Any], bootstrap: bool) -> dtcommon.Light:
+            free.append(("light", self.swap_could_take_it()))
+            return self.lands(light_key, config, bootstrap)
+
+        code = self.main(
+            unittest.mock.patch.object(dtcommon, "splay_and_wait", delay),
+            unittest.mock.patch.object(downtimer, "run_one_check", lands),
+        )
         self.assertEqual(code, 0)
-        self.assertEqual(during_delay, [False], "a swap during the delay was possible")
+        self.assertEqual(free, [("delay", True), ("light", False)])
         self.assertEqual(self.ran, ["thirdparty"])
         self.assertTrue(self.swap_could_take_it(), "released when the run ends")
 
@@ -917,7 +925,7 @@ class AnUpdateSwapAndAWaitingRun(unittest.TestCase):
         self.assertEqual(self.ran, [])
 
     def test_a_bundle_replaced_in_the_start_delay_stops_before_the_light_runs(self) -> None:
-        # A rollback does not wait for the checks lock: the run notices under its run lock.
+        # No swap waits for a sleeping run: it notices once it wakes, before any light starts.
         replaced: List[bool] = [False]
 
         def delay(maximum_seconds: int, label: str) -> float:

@@ -68,6 +68,16 @@ enum UpdateLookAnswer: Equatable {
     case failed(String)
 }
 
+/// What asking for the restart did.
+enum UpdateRestartAnswer: Equatable {
+    /// The new build is installed and starting, so this copy is about to quit.
+    case restarting
+    /// A check is running, or another update step is; nothing changed, and asking again can work.
+    case waits
+    /// Nothing will change by asking again, and why.
+    case failed(String)
+}
+
 /// The state a title-bar slot reads, and the restart behind it.
 ///
 /// `isStaged` is true only while a verified build newer than this one waits in `staged/` and the
@@ -374,13 +384,6 @@ final class UpdateOffer: ObservableObject {
         await exclusiveLook(downloads: true)
     }
 
-    /// What the window's *Restart to Update* does: `restart()`, then nil when the new build is
-    /// starting, else the line it recorded, such as "restart waits: the git light is running".
-    func restartAsked() -> String? {
-        restart()
-        return note.hasSuffix("installed; restarting") ? nil : note
-    }
-
     /// Runs one look once no other runs, then wakes every caller that waited on it.
     @discardableResult
     private func exclusiveLook(downloads: Bool) async -> UpdateLookAnswer {
@@ -589,11 +592,12 @@ final class UpdateOffer: ObservableObject {
     /// What the *Restart to Update* button does: swap and arm the health check as one transaction
     /// while no light runs, then relaunch. A light that is running defers the swap and leaves the
     /// offer up; nothing is lost by asking again. An arming failure puts the install back.
-    func restart() {
+    @discardableResult
+    func restart() -> UpdateRestartAnswer {
         refresh()
         guard isStaged, let installer, environment.runningBuild != nil,
             let staged = installer.stagedRecord()
-        else { return }
+        else { return .failed(note) }
         let arm = environment.arm
         // Before the swap: afterwards the old executable's path is the one it was renamed to.
         let launchdExecutable = environment.launchdExecutable()
@@ -602,12 +606,15 @@ final class UpdateOffer: ObservableObject {
             arm(installer.layout, from, to)
         }) {
         case .deferred(let why):
-            record("restart waits: \(why)")
-            return
+            // Once per reason: the update window asks again every few seconds while it waits.
+            let line = "restart waits: \(why)"
+            if note != line { record(line) }
+            return .waits
         case .failed(let why):
             record("restart failed: \(why)")
+            let failure = note
             refresh()
-            return
+            return .failed(failure)
         case .swapped(let swapNote):
             if let swapNote { record(swapNote) }
         }
@@ -618,7 +625,9 @@ final class UpdateOffer: ObservableObject {
         if !relaunchOrPutBack(installer, build: staged.build, launchdExecutable: launchdExecutable) {
             retryTimer = nil
             scheduleDailyLook()
+            return .failed(note)
         }
+        return .restarting
     }
 
     /// Starts the installed build. When nothing started it, it never ran, so the install is put

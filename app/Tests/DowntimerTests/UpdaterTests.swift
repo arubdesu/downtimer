@@ -202,14 +202,14 @@ final class UpdaterTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: layout.stagedApp.path))
     }
 
-    /// A scheduled check holds `checks.lock` shared from before its start delay: the install waits
-    /// for it, and the next attempt swaps once it exits.
-    func testACheckAsleepInItsStartDelayDefersTheSwap() throws {
+    /// A check holds `checks.lock` shared while its pass runs: the install waits for it, and the
+    /// next attempt swaps once it ends.
+    func testARunningCheckBetweenLightsDefersTheSwap() throws {
         let layout = try stagedLayout(installed: "1", staged: "2")
         let installer = UpdateInstaller(layout: layout, lockDirectory: lockDirectory)
         let waiting = try holdChecksLock()
         XCTAssertEqual(installer.install(signing: acceptAll, arm: { _, _ in nil }),
-                       .deferred("a scheduled check is waiting to start or running"))
+                       .deferred("a scheduled check is starting or running"))
         XCTAssertEqual(build(at: layout.installedApp), "1")
         XCTAssertNotNil(installer.stagedRecord())
         for light in UpdateRunLocks.lights {
@@ -222,9 +222,9 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(build(at: layout.installedApp), "2")
     }
 
-    /// A rollback does not wait for a check asleep in its start delay, which may be a run of the
-    /// failed build itself; that run stops by itself when it wakes in a replaced bundle.
-    func testARollbackDoesNotWaitForACheckAsleepInItsStartDelay() throws {
+    /// A rollback does not wait for `checks.lock`, which a run of the failed build itself may hold;
+    /// that run stops by itself before its next light.
+    func testARollbackDoesNotWaitForTheChecksLock() throws {
         let layout = try stagedLayout(installed: "1", staged: "2")
         let installer = UpdateInstaller(layout: layout, lockDirectory: lockDirectory)
         XCTAssertEqual(installer.install(signing: acceptAll, arm: { _, _ in nil }), .swapped(note: nil))

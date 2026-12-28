@@ -78,8 +78,8 @@ def state_lock(status_path: str) -> Generator[str, None, None]:
                 os.close(handle)
 
 
-# Beside status.json, held shared by every daemon process from before its start delay until it
-# exits (`checks_lock`), and taken exclusively by the app for an update's swap.
+# Beside status.json, held shared by every daemon process from the end of its start delay until
+# its pass ends (`checks_lock`), and taken exclusively by the app for an update's swap.
 CHECKS_LOCK_FILENAME = "checks.lock"
 
 
@@ -87,12 +87,12 @@ CHECKS_LOCK_FILENAME = "checks.lock"
 def checks_lock(support_dir: str) -> Generator[bool, None, None]:
     """Hold the checks lock shared for the block; yields False when an update's swap holds it.
 
-    A run lock is taken only once a light starts, after the start delay of up to 30 minutes, and
-    Python imports a module when it is first needed. An update that swapped the bundle while a
-    scheduled run slept replaced the code under a process that went on to import the rest of the
-    daemon from the new build. The app's install takes this lock exclusively, without waiting
-    (`UpdateRunLocks` in UpdateStaging.swift), so it waits for every process here, asleep or
-    running. Shared, so the three lights' processes never wait on each other.
+    A run lock covers one light, and Python imports a module when it is first needed, so a swap
+    between two lights, or before the first, would have the run import the rest of the daemon from
+    the new build. The app's install takes this lock exclusively, without waiting
+    (`UpdateRunLocks` in UpdateStaging.swift), so it waits for every pass that is running. A run
+    asleep in its start delay does not hold it: when it wakes in a replaced bundle it stops
+    (`downtimer.replaced_since_start`). Shared, so the lights' processes never wait on each other.
 
     `flock`, non-blocking, for `run_lock`'s reasons. A descriptor Python opens is not inherited by
     a child, so a check's children never hold it past the run. A lock file that cannot be opened

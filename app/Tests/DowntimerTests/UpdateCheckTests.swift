@@ -181,10 +181,12 @@ final class UpdateCheckTests: XCTestCase {
     @MainActor
     func model(
         look: UpdateLookAnswer, install: UpdateLookAnswer = .failed("unused"),
-        restart: String? = nil
+        restart: @escaping @MainActor () -> UpdateRestartAnswer = { .restarting },
+        waitingFor: @escaping @MainActor () -> UpdateWait = { UpdateWait(running: [], progress: nil) }
     ) -> UpdateCheckModel {
         UpdateCheckModel(
-            running: Self.running, look: { look }, install: { install }, restart: { restart }
+            running: Self.running, look: { look }, install: { install }, restart: restart,
+            waitingFor: waitingFor
         )
     }
 
@@ -218,15 +220,90 @@ final class UpdateCheckTests: XCTestCase {
     func testABuildAlreadyDownloadedOffersTheRestartAndARefusedRestartSaysWhy() async {
         let model = model(
             look: .newer(Self.feedItem(notes: nil), staged: true),
-            restart: "restart waits: the git light is running"
+            restart: { .failed("restart failed: nothing is staged") }
         )
         await model.look()
         XCTAssertEqual(model.primaryTitle, "Restart to Update")
         XCTAssertNil(model.notes, "a feed with no notes shows none")
         XCTAssertTrue(model.detail()?.hasSuffix("It is downloaded and checked.") ?? false)
         await model.primary()
-        XCTAssertEqual(model.state, .failed("restart waits: the git light is running"))
+        XCTAssertEqual(model.state, .failed("restart failed: nothing is staged"))
         XCTAssertEqual(model.headline, "The update did not finish")
+    }
+
+    @MainActor
+    func testARestartWaitsForARunningCheckAndThenHappensByItself() async {
+        var asks = 0
+        var answer = UpdateRestartAnswer.waits
+        var wait = UpdateWait(running: ["Third-party apps"], progress: "15 of 16 upstream versions")
+        let model = model(
+            look: .newer(Self.feedItem(), staged: true),
+            restart: { asks += 1; return answer }, waitingFor: { wait }
+        )
+        await model.look()
+        await model.primary()
+        XCTAssertEqual(model.headline, "Waiting for a check to finish")
+        XCTAssertEqual(
+            model.detail(),
+            "Checking Third-party apps. 15 of 16 upstream versions done. "
+                + "Downtimer restarts by itself when it finishes."
+        )
+        XCTAssertNil(model.primaryTitle)
+        XCTAssertEqual(model.secondaryTitle, "Cancel")
+        // While the light runs, a look shows its progress without asking again.
+        wait = UpdateWait(running: ["Third-party apps"], progress: "16 of 16 upstream versions")
+        XCTAssertFalse(model.pollWait())
+        XCTAssertEqual(model.state, .waiting(wait))
+        XCTAssertEqual(asks, 1)
+        // A look asked for meanwhile, or a second click, leaves the wait alone.
+        await model.look()
+        model.restart()
+        XCTAssertEqual(model.state, .waiting(wait))
+        XCTAssertEqual(asks, 1)
+        // The check ended.
+        wait = UpdateWait(running: [], progress: nil)
+        answer = .restarting
+        XCTAssertTrue(model.pollWait())
+        XCTAssertEqual(asks, 2)
+        model.stopWaiting()
+    }
+
+    @MainActor
+    func testAPidThatOutlivesItsCheckOnlyDelaysTheRestart() {
+        var asks = 0
+        let model = model(
+            look: .newest("unused"), restart: { asks += 1; return asks == 1 ? .waits : .restarting },
+            waitingFor: { UpdateWait(running: ["Git repos"], progress: nil) }
+        )
+        model.restart()
+        for _ in 1..<UpdateCheckModel.waitPollsBetweenAsks { XCTAssertFalse(model.pollWait()) }
+        XCTAssertEqual(asks, 1)
+        XCTAssertTrue(model.pollWait())
+        XCTAssertEqual(asks, 2)
+        model.stopWaiting()
+    }
+
+    @MainActor
+    func testClosingTheWindowEndsTheWait() {
+        var asks = 0
+        let model = model(look: .newest("unused"), restart: { asks += 1; return .waits })
+        model.restart()
+        XCTAssertEqual(model.detail(), "A check is running. Downtimer restarts by itself when it finishes.")
+        model.stopWaiting()
+        XCTAssertTrue(model.pollWait(), "a wait that ended asks for nothing")
+        XCTAssertEqual(asks, 1)
+    }
+
+    func testTheWaitNamesTheLightWhoseProcessIsAlive() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let labels = ["git": "Git repos", "apple": "Apple / OS updates"]
+        XCTAssertEqual(UpdateWait.now(labels: labels, directory: directory).running, [])
+        try Data("{\"pid\": \(getpid())}".utf8).write(to: RunLock.url(light: "git", directory: directory))
+        // No process has the largest pid_t.
+        try Data("{\"pid\": \(Int32.max)}".utf8).write(to: RunLock.url(light: "apple", directory: directory))
+        XCTAssertEqual(UpdateWait.now(labels: labels, directory: directory).running, ["Git repos"])
     }
 
     @MainActor

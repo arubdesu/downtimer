@@ -96,7 +96,7 @@ flowchart TD
   IOK -->|"no"| E2["exit 2<br/>EXIT_UNSUPPORTED_INTERPRETER"]
   IOK -->|"yes"| DIR{"status parent writable?"}
   DIR -->|"no"| E3["exit 3<br/>EXIT_STATUS_DIR_UNWRITABLE"]
-  DIR -->|"yes"| CLOCK{"artifacts.checks_lock<br/>shared non-blocking flock on checks.lock,<br/>held until exit, through the start delay"}
+  DIR -->|"yes"| CLOCK{"artifacts.checks_lock<br/>shared non-blocking flock on checks.lock,<br/>after the start delay, held until the pass ends"}
   CLOCK -->|"an update's swap holds it"| E75["exit 75<br/>EXIT_ALREADY_RUNNING<br/>next run starts from the new build"]
   CLOCK -->|"taken"| REPL{"replaced_since_start?<br/>downtimer.py no longer the<br/>file this process started from"}
   REPL -->|"yes"| E75
@@ -624,8 +624,8 @@ flowchart LR
     logged11["operator_cache.py"]
     logged12["dtconfig.py"]
     logged13["jetbrains_toolbox.py"]
-    logged14["pin_reports.py"]
-    logged15["downtimer.py"]
+    logged14["downtimer.py"]
+    logged15["pin_reports.py"]
     logged16["build_caches.py"]
     logged17["app_usage.py"]
     logged18["github_forks.py"]
@@ -713,8 +713,8 @@ flowchart LR
 | `child_usage.py` | 850 | 0 | **0** |
 | `dtconfig.py` | 835 | 5 | **0** |
 | `jetbrains_toolbox.py` | 835 | 6 | **0** |
+| `downtimer.py` | 808 | 29 | **0** |
 | `pin_reports.py` | 805 | 3 | **0** |
-| `downtimer.py` | 793 | 30 | **0** |
 | `build_caches.py` | 732 | 1 | **0** |
 | `recipe_feeds.py` | 708 | 0 | **0** |
 | `app_usage.py` | 699 | 2 | **0** |

@@ -112,21 +112,13 @@ def main(argv: List[str]) -> int:
         return EXIT_STATUS_DIR_UNWRITABLE
 
     splay_window = resolve_splay(config, arguments)
-    # Before the start delay, so an update's swap waits for this process from now until it exits.
-    with artifacts.checks_lock(os.path.dirname(status_path)) as free:
-        if not free:
-            dtcommon.log(
-                "an update is replacing the app; this run did nothing, and the next one starts "
-                "from the new build"
-            )
-            return EXIT_ALREADY_RUNNING
-        try:
-            return run_passes(arguments, config, status_path, config_loaded, splay_window)
-        except BundleReplaced as replaced:
-            dtcommon.log(
-                "{}; this run stops, and the next one starts from the new build".format(replaced)
-            )
-            return EXIT_ALREADY_RUNNING
+    try:
+        return run_passes(arguments, config, status_path, config_loaded, splay_window)
+    except BundleReplaced as replaced:
+        dtcommon.log(
+            "{}; this run stops, and the next one starts from the new build".format(replaced)
+        )
+        return EXIT_ALREADY_RUNNING
 
 
 class BundleReplaced(Exception):
@@ -136,11 +128,12 @@ class BundleReplaced(Exception):
 def replaced_since_start() -> bool:
     """Whether this file is not the one the process started from: an update swapped the bundle.
 
-    The checks lock keeps an update's install from swapping under a run, but a swap in the moment
-    before the lock was taken, a rollback of a build that failed its health check, and finishing
+    The checks lock keeps an update's install from swapping under a run, but a swap while the run
+    was asleep in its start delay, a rollback of a build that failed its health check, and finishing
     an interrupted install do not wait for it (decision *An automatic update restart waits for
-    the scheduled checks*). Asked before the start delay and as each light takes its run lock,
-    before the light imports anything, so the run stops rather than mixing two builds' modules.
+    the scheduled checks*). Asked before the start delay, after it, and as each light takes its
+    run lock, before the light imports anything, so the run stops rather than mixing two builds'
+    modules.
     A file that does not stat counts as replaced.
     """
     try:
@@ -165,55 +158,77 @@ def run_passes(
     process_mark: Optional[footprint.ProcessSnapshot] = None
     while True:
         dtcommon.splay_and_wait(splay_window, "|".join(arguments.only or LIGHT_ORDER))
-        started = dtcommon.utc_now()
-        dtcommon.log("run start; status_path={}".format(status_path))
-        # Checks run unlocked; only the read-merge-write inside publish_pass is serialized, so
-        # the per-check agents overlapping (30min, 90min and 180min do coincide) cannot clobber
-        # each other - and neither can three of these launched at once for a full re-scan.
-        lights: List[dtcommon.Light] = []
-        completed: List[dtcommon.Light] = []
-        busy: List[str] = []
-        for light in iter_checks(config, arguments.only, arguments.bootstrap, busy):
-            completed.append(light)
-            lights, stop_code = publish_pass(status_path, config, completed, started, config_loaded)
-            if stop_code is not None:
-                return stop_code
-        if busy and not completed:
-            # Nothing ran, so nothing is published: a kept pass written now would
-            # race the run that holds the light, and churn has nothing new to record.
-            if arguments.interval <= 0:
+        # After the start delay and released before the `--interval` sleep, so an update's swap
+        # waits for a pass that is running and never for a process that is asleep.
+        with artifacts.checks_lock(os.path.dirname(status_path)) as free:
+            if not free:
+                dtcommon.log(
+                    "an update is replacing the app; this run did nothing, and the next one "
+                    "starts from the new build"
+                )
                 return EXIT_ALREADY_RUNNING
-            dtcommon.log("sleeping {}s until next run".format(arguments.interval))
-            time.sleep(arguments.interval)
-            continue
-        if not completed:
-            # Every light was skipped by --only. Still publish, or the kept verdicts
-            # never get their stamp refreshed and the run leaves no trace at all.
-            lights, stop_code = publish_pass(status_path, config, completed, started, config_loaded)
-            if stop_code is not None:
-                return stop_code
-        elapsed = (dtcommon.utc_now() - started).total_seconds()
-        # Once per run, not once per light: churn fingerprints the actionable set, and recording
-        # it against a pass that is still half-published would count a partial state as a change.
-        # `completed` rather than the merged list, so a kept verdict is not re-observed
-        # under this run's timestamp - it was already recorded by the pass that produced it, and
-        # with three checks running as separate processes each would otherwise speak for all three.
-        churn_error = churn.record(
-            os.path.dirname(status_path), completed, started.strftime("%Y-%m-%dT%H:%M:%SZ")
-        )
-        if churn_error:
-            dtcommon.log(churn_error)
-        process_mark = record_process(status_path, completed, process_mark)
-        dtcommon.log(
-            "run done in {:.1f}s; {}".format(
-                elapsed,
-                ", ".join("{}={}".format(light["key"], light_word(light)) for light in lights),
+            if replaced_since_start():
+                raise BundleReplaced("an update replaced the app while this run waited to start")
+            code, stop, process_mark = one_pass(
+                arguments, config, status_path, config_loaded, process_mark
             )
-        )
-        if arguments.interval <= 0:
-            return 0
+        if stop or arguments.interval <= 0:
+            return code
         dtcommon.log("sleeping {}s until next run".format(arguments.interval))
         time.sleep(arguments.interval)
+
+
+def one_pass(
+    arguments: argparse.Namespace,
+    config: Dict[str, Any],
+    status_path: str,
+    config_loaded: float,
+    process_mark: Optional[footprint.ProcessSnapshot],
+) -> Tuple[int, bool, Optional[footprint.ProcessSnapshot]]:
+    """One pass over the lights, under the checks lock: its exit code, whether that code ends an
+    `--interval` run too, and the mark the next pass's cost is measured from."""
+    started = dtcommon.utc_now()
+    dtcommon.log("run start; status_path={}".format(status_path))
+    # Checks run unlocked; only the read-merge-write inside publish_pass is serialized, so
+    # the per-check agents overlapping (30min, 90min and 180min do coincide) cannot clobber
+    # each other - and neither can three of these launched at once for a full re-scan.
+    lights: List[dtcommon.Light] = []
+    completed: List[dtcommon.Light] = []
+    busy: List[str] = []
+    for light in iter_checks(config, arguments.only, arguments.bootstrap, busy):
+        completed.append(light)
+        lights, stop_code = publish_pass(status_path, config, completed, started, config_loaded)
+        if stop_code is not None:
+            return stop_code, True, process_mark
+    if busy and not completed:
+        # Nothing ran, so nothing is published: a kept pass written now would
+        # race the run that holds the light, and churn has nothing new to record.
+        return EXIT_ALREADY_RUNNING, False, process_mark
+    if not completed:
+        # Every light was skipped by --only. Still publish, or the kept verdicts
+        # never get their stamp refreshed and the run leaves no trace at all.
+        lights, stop_code = publish_pass(status_path, config, completed, started, config_loaded)
+        if stop_code is not None:
+            return stop_code, True, process_mark
+    elapsed = (dtcommon.utc_now() - started).total_seconds()
+    # Once per run, not once per light: churn fingerprints the actionable set, and recording
+    # it against a pass that is still half-published would count a partial state as a change.
+    # `completed` rather than the merged list, so a kept verdict is not re-observed
+    # under this run's timestamp - it was already recorded by the pass that produced it, and
+    # with three checks running as separate processes each would otherwise speak for all three.
+    churn_error = churn.record(
+        os.path.dirname(status_path), completed, started.strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
+    if churn_error:
+        dtcommon.log(churn_error)
+    process_mark = record_process(status_path, completed, process_mark)
+    dtcommon.log(
+        "run done in {:.1f}s; {}".format(
+            elapsed,
+            ", ".join("{}={}".format(light["key"], light_word(light)) for light in lights),
+        )
+    )
+    return 0, False, process_mark
 
 
 def record_process(
