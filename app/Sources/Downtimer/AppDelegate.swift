@@ -82,6 +82,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The findings the menu is currently rendering. Stored so "seen" records what was actually on
     /// screen rather than whatever resolutions.json says by the time a submenu is opened.
     private var menuFindings: [Resolution] = []
+    /// The operator's ranking table, read once: with the code's rules it marks the expert rows
+    /// the menu leaves out while Expert is off, as the Resolutions window does.
+    private lazy var ranking: ResolutionRanking? = ResolutionRanking.bundled()
     /// Which light each findings submenu belongs to, so `menuWillOpen` can name it without a
     /// NSMenu subclass or a hijacked `title`. Cleared with the menu, so it cannot grow.
     private var findingsMenuLights: [ObjectIdentifier: String] = [:]
@@ -1168,7 +1171,12 @@ extension AppDelegate: NSMenuDelegate {
         seenFindings = SeenFindings.load()
         // Without a switched-off light's work, as the window lists it.
         let lightsOff = AppConfig.lightsOff(gitEnabled: gitLightEnabled)
-        menuFindings = ResolutionReport.load()?.withoutLights(lightsOff).resolutions ?? []
+        // And without what the Expert switch hides, so *Resolutions… (n)* and each light's
+        // submenu count what the window's sidebar and header count.
+        menuFindings = ExpertKnowledge.shown(
+            ResolutionReport.load()?.withoutLights(lightsOff).resolutions ?? [],
+            expert: ExpertKnowledge.isOn(), ranking: ranking
+        )
         let loaded = StatusStore.load()
         switch loaded {
         case .success(let status):
@@ -1253,8 +1261,9 @@ extension AppDelegate: NSMenuDelegate {
 
     /// "Resolutions… (3)" for three categories with work, "(3, 1 new)" when one of them has
     /// a finding that arrived since the last look, plain when there is no work. Categories, the
-    /// unit the window's header and sidebar count (`ResolutionReport.workCategories`), so the
-    /// menu and the window never disagree about how much there is to do. Counting here rather
+    /// unit the window's header and sidebar count (`ResolutionReport.workCategories`), over the
+    /// findings Expert leaves in view (`ExpertKnowledge.shown`, applied where `findings` is
+    /// read), so the menu and the window never disagree about how much there is to do. Counting here rather
     /// than in the window means the menu is honest before anything is opened.
     static func resolutionsTitle(findings: [Resolution], seen: Set<String>) -> String {
         let work = ResolutionReport.workCategories(in: findings)

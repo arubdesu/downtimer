@@ -462,7 +462,7 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
 
     /// The outline as the title bar's choices draw it: findings `ExpertKnowledge` hides while
     /// Expert is off are left out, and *Hide Optional* drops findings no light waits on. The sidebar's
-    /// verdicts leave out what Expert hides (`sidebarFindings`) and count everything else, so a
+    /// verdicts leave out what Expert hides (`ExpertKnowledge.shown`) and count everything else, so a
     /// category never counts a row the outline cannot show. `describeCategory` says what Expert
     /// is keeping out of view.
     private func displayedTree() -> [OutlineNode] {
@@ -1108,8 +1108,8 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
                 + "\(AppDelegate.runAllChecksMenuLabel) from the Downtimer menubar icon."
         }
         var scanned = "Scanned \(AppDelegate.relativeAge(from: generatedUTC))."
-        // The count counts every finding, as the menu does, so the outline showing fewer has to
-        // say why: unknown is not zero, and neither is out of view.
+        // The count leaves out what Expert hides, as the sidebar and the menu do, so this says
+        // they are there: unknown is not zero, and neither is out of view.
         let hidden = expertHidden()
         if hidden > 0 {
             scanned += " " + localized("""
@@ -1125,10 +1125,16 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
                 \(optional) optional findings are in Side Quests, and Show All lists them here.
                 """)
         }
-        // Categories with work, as the menu title and the sidebar count them.
-        let work = ResolutionReport.workCategories(in: resolutions).count
+        // Categories with work Expert leaves in view, as the menu title and the sidebar count them.
+        let work = ResolutionReport.workCategories(
+            in: ExpertKnowledge.shown(resolutions, expert: display.expert, ranking: ranking)
+        ).count
         guard work > 0 else {
-            return "Nothing to close now: what is listed is waiting, with nothing to do yet. "
+            // With only expert work, nothing listed is waiting either; the sentence above says
+            // where the work is.
+            return (hidden > 0
+                ? "Nothing to close now among what is shown. "
+                : "Nothing to close now: what is listed is waiting, with nothing to do yet. ")
                 + scanned
         }
         return localized("\(work) categories with something to close.")
@@ -1175,7 +1181,9 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
     private func populateSidebar(arrives: Bool = true) {
         let settings = config()
         sidebar.show(
-            resolutions: Self.sidebarFindings(
+            // What Expert leaves in view: a category drawn as *1 optional* over a row nobody
+            // can see sent the click to its *Checked* group under an orange border.
+            resolutions: ExpertKnowledge.shown(
                 resolutions, expert: display.expert, ranking: ranking
             ),
             verifications: verifications, checked: checkedCategories,
@@ -1184,18 +1192,6 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
             showsEmoji: settings.sidebarEmoji, lightsOff: lightsOff, checksOff: checksOff,
             snoozes: snoozes, arrives: arrives
         )
-    }
-
-    /// The findings the category column counts: every finding but those the Expert switch keeps
-    /// out of the outline. A category drawn as *1 optional* over a row nobody can see sent the
-    /// click to its *Checked* group and left the person with nothing to do under an orange
-    /// border. The header line and a category click still say how many Expert is hiding.
-    nonisolated static func sidebarFindings(
-        _ resolutions: [Resolution], expert: Bool, ranking: ResolutionRanking?
-    ) -> [Resolution] {
-        resolutions.filter {
-            !ExpertKnowledge.hiddenFromMainWindow($0, expert: expert, ranking: ranking)
-        }
     }
 
     /// A sidebar click: explain the category, then reveal where it lands in the outline.

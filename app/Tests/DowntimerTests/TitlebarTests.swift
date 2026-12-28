@@ -205,6 +205,51 @@ final class TitlebarTests: XCTestCase {
         XCTAssertEqual(verdict(.rosetta, in: blocking), SidebarVerdict.blocking(1).summary)
     }
 
+    /// The owner's rule of 2026-12-28: Expert may show more optional work, as long as every count
+    /// agrees with the sidebar and optional work never gets the solid outline, the bold or the
+    /// ■ that mean a light is blocked. The window header and the status menu count what the
+    /// sidebar counts, Expert off and on.
+    func testEveryCountFollowsTheExpertSwitchAndOptionalWorkStaysDashed() throws {
+        let rows = [
+            row(.cliTools, title: "1 command-line tool AutoPkg could keep current",
+                blocking: false, itemCommand: "autopkg make-override AutoPkg-Release.install"),
+        ]
+        let findings = try report(rows).resolutions
+        let shown = showingAll()
+        _ = shown.contentView(showing: try report(rows))
+        // Expert off: no category, no header count and no menu count.
+        XCTAssertFalse(shown.headerText.contains("with something to close"), shown.headerText)
+        XCTAssertTrue(shown.headerText.contains("expert knowledge"), shown.headerText)
+        XCTAssertEqual(
+            AppDelegate.resolutionsTitle(
+                findings: ExpertKnowledge.shown(findings, expert: false), seen: []
+            ),
+            "Resolutions…"
+        )
+        // Expert on: all three count the row, and it is optional work everywhere it is drawn.
+        shown.display.expert = true
+        XCTAssertTrue(shown.headerText.contains("with something to close"), shown.headerText)
+        let visible = ExpertKnowledge.shown(findings, expert: true)
+        // Counted, and new: a row Expert hid was never on screen to be seen.
+        XCTAssertEqual(
+            AppDelegate.resolutionsTitle(findings: visible, seen: []), "Resolutions… (1, 1 new)"
+        )
+        let pill = try XCTUnwrap(
+            shown.sidebar.sections.flatMap(\.rows).first { $0.category == .cliTools }
+        )
+        XCTAssertEqual(pill.verdict.summary, SidebarVerdict.optional(1).summary)
+        XCTAssertEqual(pill.verdict.outline, .dashed, "optional work drawn as a blocked light")
+        XCTAssertFalse(pill.verdict.isEmphasized)
+        let menuRow = try XCTUnwrap(
+            AppDelegate.findingMenuItems(visible, seen: [], target: nil)
+                .first { $0.representedObject is OutlineRowKey }
+        )
+        let title = try XCTUnwrap(menuRow.attributedTitle)
+        XCTAssertFalse(title.string.contains("\u{25A0}"), title.string)
+        let font = title.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        XCTAssertFalse(font?.fontDescriptor.symbolicTraits.contains(.bold) ?? true)
+    }
+
     func testHideKeepsEveryFindingAndCommand() throws {
         let rows = [
             row(.gitRepos, title: "a", blocking: true, command: "git pull"),
