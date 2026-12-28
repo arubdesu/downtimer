@@ -4,7 +4,7 @@ Downtimer reads a Mac's software and hands over the commands that update or remo
 
 ## What is in scope
 
-- **The app**: `Downtimer.app`, the `Downtimer Checks.app` helper inside it, the Python daemon in `Contents/Resources/daemon`, and the Swift helpers it runs. This includes every command the Resolutions window hands over: a command that does something other than what its row says, or that a file name or path on the disk can change, is a security defect.
+- **The app**: `Downtimer.app`, the `Downtimer Checks.app` helper inside it, the Python daemon in `Contents/Resources/daemon`, and the Swift helpers it runs. This includes every command the Resolutions window hands over: a command that does something other than what its finding says, or that a file name or path on the disk can change, is a security defect.
 - **The updater**: how the app reads the feed, downloads, verifies, swaps and rolls back a build ([docs/auto-update.md](docs/auto-update.md)).
 - **The release feed and archives** at `https://upd8s.downtimer.jp.net`: `index.xml`, `releases/`, `Downtimer.pkg`, `Downtimer.dmg`, and every archive the feed names at the top level of that host, where 0.1.0's zip is, because it was published before releases had their own folders. The latest redirect in `workers/latest-redirect` is in scope as code, and is not served yet.
 - **The site** at `https://downtimer.jp.net`, from `site/` in this repository.
@@ -34,7 +34,7 @@ Only the newest nightly build is supported. There is no stable channel yet. A fi
 
 ## If a signing credential is compromised
 
-An update is installed only when both of these hold:
+An update is installed only when both of these are true:
 
 - the archive's Ed25519 signature verifies against the one public key sealed into the running copy
 - the app inside is notarized by Apple and signed with the same Developer ID team as the running copy

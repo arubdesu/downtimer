@@ -1,6 +1,6 @@
 # Contributing to downtimer
 
-This is the orientation for a person sending a change: what the app is for, how its two halves fit, how to set up, how to run the gate, and how to send the change. The rules for changing or reviewing the code, and the reasons behind each one, are in [AGENTS.md](AGENTS.md). Read it before your first change, because most of its rules exist because breaking them produced a bug that shipped.
+This is the orientation for a person sending a change: what the app is for, how its two halves fit, how to set up, how to run `run-tests.sh`, and how to send the change. The rules for changing or reviewing the code, and the reasons behind each one, are in [AGENTS.md](AGENTS.md). Read it before your first change, because most of its rules exist because breaking them produced a bug that shipped.
 
 ## What the app is for
 
@@ -10,7 +10,7 @@ The two rules that follow from that, *a light may only fail for something with a
 
 ## How the two halves fit
 
-- **The daemon** (`daemon/`, Python) runs the checks. Three LaunchAgents start it on a schedule, one per light, and it writes its answers as JSON artifacts to the support directory: `status.json` for the lights and `resolutions.json` for the rows in the window, among others.
+- **The daemon** (`daemon/`, Python) runs the checks. Three LaunchAgents start it on a schedule, one per light, and it writes its answers as JSON artifacts to the support directory: `status.json` for the lights and `resolutions.json` for the findings in the window, among others.
 - **The app** (`app/`, Swift) reads those artifacts and draws the menubar squares, the menu, the Resolutions window and Settings. It never runs a command for the person, and it never infers a pass the daemon did not write.
 
 The daemon owns the structure of the data and the app owns how it reads, as *The contracts between the two halves* in AGENTS.md says. The [README](README.md) indexes every document, and the control-flow reference is in the `docs/` pages it lists.
@@ -19,20 +19,20 @@ The daemon owns the structure of the data and the app owns how it reads, as *The
 
 You need macOS with a Swift toolchain (Xcode or the Command Line Tools), MacAdmins Python at `/usr/local/bin/managed_python3`, and Apple's `/usr/bin/python3`. The Python suite runs under managed_python3 alone, the interpreter the daemon runs under, so code may use syntax `/usr/bin/python3` (3.9) cannot parse. The Swift suite still needs `/usr/bin/python3`: `UpdaterTests` serves a feed from it with `http.server`.
 
-The gates run from one venv whose tools are pinned in `dev-requirements.txt`. `run-tests.sh` uses the repository's `.venv`, or the venv that `DOWNTIMER_VENV` names. Build one in the repository, or point `DOWNTIMER_VENV` at an existing one:
+The checks in `run-tests.sh` run from one venv whose tools are pinned in `dev-requirements.txt`. `run-tests.sh` uses the repository's `.venv`, or the venv that `DOWNTIMER_VENV` names. Build one in the repository, or point `DOWNTIMER_VENV` at an existing one:
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r dev-requirements.txt
 ```
 
-## Running the gate
+## Running the checks
 
 ```bash
 ./run-tests.sh
 ```
 
-It is the contract, not a convenience wrapper. It checks the pinned tool versions, then runs ruff, ty, mypy, the Python suite under managed_python3, the documentation audit, `swift test` and the latest redirect's `node --test`, all at once, and prints each gate's log in a fixed order. A missing tool fails its gate rather than skipping it. [docs/development.md](docs/development.md) runs the same gates one at a time, for when one fails and you want it alone.
+It is the contract, not a convenience wrapper. It checks the pinned tool versions, then runs ruff, ty, mypy, the Python suite under managed_python3, the documentation audit, `swift test` and the latest redirect's `node --test`, all at once, and prints each check's log in a fixed order. A missing tool fails its check rather than skipping it. [docs/development.md](docs/development.md) runs the same checks one at a time, for when one fails and you want it alone.
 
 After changing daemon code, regenerate the instrumentation map, which the documentation audit compares against the code:
 
@@ -56,8 +56,8 @@ A security problem is not sent as a change or an issue: report it privately, as 
 
 ### Sending a change for review
 
-Send a reviewer the change and the tracked files, never a working copy: its untracked directories hold your computer's local state. AGENTS.md has the rule and the paths a reviewer never reads. These are the commands, for the person sending it:
+Send a reviewer the change and the tracked files, never a working copy: its untracked directories contain your computer's local state. AGENTS.md has the rule and the paths a reviewer never reads. These are the commands, for the person sending it:
 
 - To show the changes: `git diff main...<branch>`, or `gh pr diff <PR number>` with GitHub access.
-- For surrounding context, the reviewer reads the working tree's tracked files, which `git ls-files` lists.
+- To see the code around the change, the reviewer reads the working tree's tracked files, which `git ls-files` lists.
 - If the reviewer needs the code as a file, archive exactly the tracked files at the branch's commit, with no history (about 1.2 MB): `git archive --format=tar.gz -o /tmp/downtimer-src.tar.gz <branch>`.

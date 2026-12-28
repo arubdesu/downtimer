@@ -1,6 +1,6 @@
 # Working on downtimer
 
-For anyone, human or model, changing this code or reviewing it. It is not a style guide — the linters and their settings (`ruff.toml`, `.flake8`, `.pylintrc`, `ty.toml`, `.markdownlint-cli2.yaml`) cover that. It is the set of rules that are specific to *this* program, most of which exist because breaking them produced a bug that shipped. For orientation first — what the app is for, how to set up, run the gate and send a change — read [CONTRIBUTING.md](CONTRIBUTING.md).
+For anyone, human or model, changing this code or reviewing it. It is not a style guide — the linters and their settings (`ruff.toml`, `.flake8`, `.pylintrc`, `ty.toml`, `.markdownlint-cli2.yaml`) cover that. It is the set of rules that are specific to *this* program, most of which exist because breaking them produced a bug that shipped. For orientation first — what the app is for, how to set up, run `run-tests.sh` and send a change — read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## The two rules
 
@@ -98,7 +98,7 @@ Each document owns one thing and duplicates nothing:
 | `docs/daemon.md`, `docs/app.md`, `docs/closing-gaps.md`, `docs/configuration.md`, `docs/support-files.md`, `docs/exit-codes.md`, `docs/build-and-delivery.md`, `docs/development.md`, `docs/layout.md` | control flow and the reasoning behind what the code does now, one page per part, each listed in the README's *Documentation* table. A change updates the page that covers it |
 | `SECURITY.md` | how to report a security problem privately, what is in scope, what happens next, the supported versions, and what a compromised release key means |
 | `CHANGELOG.md` | what changed in each release, in Keep a Changelog's form. Each release moves *Unreleased* to its version before `tools/release.sh` runs |
-| `CONTRIBUTING.md` | orientation for a human contributor: what the app is for, how the two halves fit, setting up, running the gate, and sending a change. The rules stay here |
+| `CONTRIBUTING.md` | orientation for a human contributor: what the app is for, how the two halves fit, setting up, running the checks, and sending a change. The rules stay here |
 | `docs/help/*.md` | the Help book's own pages, written for a person using the app who may never have heard of autopkg or git: the front page and *The three lights*. `tools/help_book.py` renders them with the walkthroughs and `work-mac.md`, so a fact about the code belongs in the `docs/` page that covers it and the Help page says only what a user sees. An image a page shows goes in `docs/help/images/`, the only folder the generator copies images from |
 | `docs/decisions.md` | durable judgment calls and their obstacles. Numbered by position — reorder with `tools/renumber_decisions.py`, never by hand |
 | `docs/design-blockage-and-todos.md` | what is left to build. Every open decision lives here |

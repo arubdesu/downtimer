@@ -22,7 +22,7 @@ codesign --verify --deep --strict /Applications/Downtimer.app && echo "seal inta
 codesign -dv /Applications/Downtimer.app 2>&1 | grep -E 'Authority|TeamIdentifier|flags'
 ```
 
-`Authority=Developer ID Application`, a `TeamIdentifier`, and `flags=…runtime` are the three that matter. `Signature=adhoc` or `TeamIdentifier=not set` means the ad-hoc build was installed, and the TCC work in step 3 will not hold across the next rebuild.
+`Authority=Developer ID Application`, a `TeamIdentifier`, and `flags=…runtime` are the three that matter. `Signature=adhoc` or `TeamIdentifier=not set` means the ad-hoc build was installed, and the TCC work in step 3 will not last past the next rebuild.
 
 **`pkgbuild` prints `write: Permission denied` several times, and it is not about your payload.** It comes from `ownership: recommended` in `build-info.plist`, which records root:wheel for every entry without being root to apply it. A payload of one text file reproduces it; the same payload with `--ownership preserve` does not. The package is unaffected — confirm rather than assume, with two commands that answer it directly:
 
@@ -37,7 +37,7 @@ diff <(cd packaging/payload && find . | sort) \
 
 ## 2. Load the agents
 
-**Opening the app once is what activates the agents.** They ship at `Contents/Library/LaunchAgents/` inside the bundle and are registered through `SMAppService` by `AgentRegistration`, which runs on every launch and registers when the bundle's build stamp or path differs from the last registration, or an agent is not enabled. The package still has no postinstall script and no check loads a plist, so until somebody opens `/Applications/Downtimer.app` once, nothing is registered and nothing is checked. Installing therefore produces a bundle that is doing nothing until it is opened once, and whoever deploys is the one who opens it. That is a deliberate trade — see the no-install-script decision — and the reason it is stated here rather than assumed: an installer that reported success while the machine checked nothing would be the same silent-green failure this program exists to prevent.
+**Opening the app once is what activates the agents.** They ship at `Contents/Library/LaunchAgents/` inside the bundle and are registered through `SMAppService` by `AgentRegistration`, which runs on every launch and registers when the bundle's build stamp or path differs from the last registration, or an agent is not enabled. The package still has no postinstall script and no check loads a plist, so until somebody opens `/Applications/Downtimer.app` once, nothing is registered and nothing is checked. Installing therefore produces a bundle that is doing nothing until it is opened once, and whoever deploys is the one who opens it. That is a deliberate trade — see the no-install-script decision — and the reason it is stated here rather than assumed: an installer that reported success while the Mac checked nothing would be the same silent-green failure this program exists to prevent.
 
 So the whole of this step is:
 
@@ -52,7 +52,7 @@ launchctl list | grep arubdesu.downtimer
 log show --last 5m --predicate 'subsystem == "com.github.arubdesu.downtimer"'
 ```
 
-The app logs what the build gate decided, then one line per agent naming its status, so `requires approval in Login Items` or `not registered` is stated rather than left to be inferred. The menu says the same thing, which is the point of registering them this way.
+The app logs what the build stamp check decided, then one line per agent naming its status, so `requires approval in Login Items` or `not registered` is stated rather than left to be inferred. The menu says the same thing, which is the point of registering them this way.
 
 **An agent can be switched off, and that is new.** Registered agents appear in **System Settings → General → Login Items & Extensions** under *Allow in the Background*, where the switch governs them. Turning it off stops the checks; the menu then names the stopped agent instead of letting its square go quietly stale.
 
@@ -168,11 +168,11 @@ launchctl kickstart "gui/$UID/com.github.arubdesu.downtimer.app"
 
 Opening `/Applications/Downtimer.app` from Finder also works, and gives the same menubar icon; the difference is that the instance is not the launchd job, so `launchctl list` shows the agent as not running while an icon is on screen, and nothing restarts it after a crash. With the build already registered the opened copy registers nothing, so nothing starts launchd's copy; it waits ten seconds for one, logs `this copy stays: launchd's copy did not appear`, and keeps the icon. Had launchd's copy been running, or been started by a registration, the opened copy would have quit and left that one. `kickstart` is the one to prefer for that reason.
 
-**The three checks keep running either way.** They are separate agents on their own intervals, and they write `status.json` whether or not anything is displaying it — so a machine whose operator has quit the icon is still being measured, and the next login shows current verdicts rather than a gap. Silencing the display and stopping the checks are deliberately different actions: to stop the checks, `bootout` those three labels.
+**The three checks keep running either way.** They are separate agents on their own intervals, and they write `status.json` whether or not anything is displaying it — so a Mac whose operator has quit the icon is still being measured, and the next login shows current verdicts rather than a gap. Silencing the display and stopping the checks are deliberately different actions: to stop the checks, `bootout` those three labels.
 
 ## 3. Make the dialogs go away
 
-**A scheduled check asks as Downtimer Checks.** The check agents run `Contents/Helpers/Downtimer Checks.app`, which has an identifier of its own, and TCC records a grant against the app it holds responsible. So expect the prompts below to name *Downtimer Checks* the first time a scheduled check reaches each folder after upgrading from a build where the checks ran as Downtimer, even where Downtimer was already allowed; answering once covers every later build signed by the same team. That is the expected behavior of a new identity, not yet measured on this machine.
+**A scheduled check asks as Downtimer Checks.** The check agents run `Contents/Helpers/Downtimer Checks.app`, which has an identifier of its own, and TCC records a grant against the app it treats as responsible. So expect the prompts below to name *Downtimer Checks* the first time a scheduled check reaches each folder after upgrading from a build where the checks ran as Downtimer, even where Downtimer was already allowed; answering once covers every later build signed by the same team. That is the expected behavior of a new identity, not yet measured on this Mac.
 
 A full pass raises **four** prompts, and knowing which check causes which is what makes them tractable:
 
@@ -203,7 +203,7 @@ The Documents prompt remains, because light 2 genuinely reads the git roots. Not
 
 A **Developer ID-signed, notarized** release keeps one identity across versions, so each folder is asked about once and the answer persists. Nothing to configure; just answer.
 
-This does not hold for a development build. An ad-hoc signature has no stable identity, so a rebuilt binary reads to macOS as a different program and the previous answer does not apply. A dev loop re-prompts on every rebuild, which is expected rather than broken, and is why the purpose strings matter most during development.
+This is not true for a development build. An ad-hoc signature has no stable identity, so a rebuilt binary reads to macOS as a different program and the previous answer does not apply. A dev loop re-prompts on every rebuild, which is expected rather than broken, and is why the purpose strings matter most during development.
 
 ### Option C — pre-approve in System Settings
 
@@ -216,7 +216,7 @@ This does not hold for a development build. An ad-hoc signature has no stable id
 
 It is one row only if the signature is stable. An ad-hoc build has no stable identity, so each rebuild is a different program to TCC and accumulates its own entry; a Developer ID signature is what makes one grant last across versions.
 
-What it costs is the size of the claim. Full Disk Access is not "the four folders together": it also reaches Mail, Messages and Safari data, other applications' `~/Library` containers, and the TCC database itself. Nothing here reads any of that — the checks want application bundles, git working trees and a munki report — so granting it hands over a great deal more than the tool uses. That is the same reason `SystemPolicyAllFiles` is left out of the profile below. For one machine where the operator is the owner it is a reasonable trade for one switch. The four named services are the narrower and more honest grant, and the only one a profile should ever make.
+What it costs is the size of the claim. Full Disk Access is not "the four folders together": it also reaches Mail, Messages and Safari data, other applications' `~/Library` containers, and the TCC database itself. Nothing here reads any of that — the checks want application bundles, git working trees and a munki report — so granting it hands over a great deal more than the tool uses. That is the same reason `SystemPolicyAllFiles` is left out of the profile below. For one Mac where the operator is the owner it is a reasonable trade for one switch. The four named services are the narrower and more honest grant, and the only one a profile should ever make.
 
 ### Option D — a PPPC profile, if this is ever centrally managed
 
@@ -326,7 +326,7 @@ Three things about this payload that are easy to get wrong:
 
 - **Fresh UUIDs.** Both `PayloadUUID` values must be replaced, and must differ from each other. `uuidgen` twice.
 - **The team ID in `CodeRequirement`** is `4H5SXJ6NRT` above. Verify it against `codesign -dr -` on the actual signed app rather than trusting this file, because a requirement that does not match is silently ineffective rather than an error.
-- **A PPPC payload needs an MDM channel.** A profile installed by hand does not grant TCC services; only a supervised or user-approved MDM channel can. Installing it manually to test will appear to do nothing, which reads as a broken payload — so there is no way to try this one on a single machine without that channel, which is part of why it is not the path taken here.
+- **A PPPC payload needs an MDM channel.** A profile installed by hand does not grant TCC services; only a supervised or user-approved MDM channel can. Installing it manually to test will appear to do nothing, which reads as a broken payload — so there is no way to try this one on a single Mac without that channel, which is part of why it is not the path taken here.
 
 **The team ID is quoted, and it has to be.** `4H5SXJ6NRT` begins with a digit, and the code-requirement grammar reads a leading digit as the start of a number — so `subject.OU] = 4H5SXJ6NRT` unquoted is a syntax error, not a subtly different match. `csreq` is the one command that answers it, and it is worth running against any requirement before the profile ships:
 
@@ -334,7 +334,7 @@ Three things about this payload that are easy to get wrong:
 codesign -dr - /Applications/Downtimer.app | sed -n 's/^designated => //p' | csreq -r- -b /dev/null
 ```
 
-Silence is a pass. This is the same trap recorded for osquery's `3522FA9PXF` in decision 66, and the reason it is called out twice: a requirement that does not compile grants nothing, the profile still installs and still reports success, and the only symptom is prompts continuing to appear on a machine that was meant to be pre-approved.
+Silence is a pass. This is the same trap recorded for osquery's `3522FA9PXF` in decision 66, and the reason it is called out twice: a requirement that does not compile grants nothing, the profile still installs and still reports success, and the only symptom is prompts continuing to appear on a Mac that was meant to be pre-approved.
 
 `SystemPolicyAllFiles` is the Full Disk Access equivalent and is deliberately **not** in this payload. Nothing here needs it, and granting it to a monitoring tool is a larger claim than the tool has any use for.
 

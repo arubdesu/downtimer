@@ -5,7 +5,7 @@ Every release of Downtimer that is published to its update feed is listed here, 
 ## [Unreleased]
 
 - A link to `https://downtimer.jp.net/` pasted into Slack or another chat app or social site shows the app icon in its preview, not an empty gray box. The splash page names `social.png`, 1200 by 630, in Open Graph and Twitter tags, and the site sends that one file with `Cross-Origin-Resource-Policy: cross-origin` so another origin can load it. Every other file is still sent with `same-origin`.
-- A repository on a Mac's usual case-insensitive disk no longer fails the Git square for uncommitted files that `git status` does not show. A file whose name differs only in case from one git tracks, as in novaksam-recipes, whose `HandBrake/` and `Handbrake/` folders the disk holds as one, is that tracked file: its row says so and counts no uncommitted path, and *Remove from disk* is still not offered for it.
+- A repository on a Mac's usual case-insensitive disk no longer fails the Git square for uncommitted files that `git status` does not show. A file whose name differs only in case from one git tracks, as in novaksam-recipes, whose `HandBrake/` and `Handbrake/` folders the disk stores as one, is that tracked file: its finding says so and counts no uncommitted path, and *Remove from disk* is still not offered for it.
 
 ## [0.1.1] - 2026-12-28
 

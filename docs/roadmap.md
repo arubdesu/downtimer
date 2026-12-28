@@ -22,7 +22,7 @@ When a question is answered, its answer goes into [decisions.md](decisions.md) o
 
 **Why this rank:** the first squares a tester sees are the first impression, and a pass nobody measured is as misleading as a wrong failure.
 
-- [ ] (recommended) While AutoPkg is missing, the third-party position draws the setup triangle in place of a passing square, and the middle position goes back to the Git square, or nothing while the Git light is off. The Apple square keeps passing without osquery, because osquery adds only the SOFA comparison. Decision 13 changes to say the triangle moves to the light it holds back.
+- [ ] (recommended) While AutoPkg is missing, the third-party position draws the setup triangle in place of a passing square, and the middle position goes back to the Git square, or nothing while the Git light is off. The Apple square keeps passing without osquery, because osquery adds only the SOFA comparison. Decision 13 changes to say the triangle moves to the light it keeps from passing.
 - [ ] Every degraded light draws the triangle in its own position: the Apple position too, while osquery or the extension is missing. A new Mac with no tools shows two triangles until both are installed.
 - [ ] Keep the passing squares, and start each degraded light's menu row with *Partly checked:* and the missing tool's name.
 - [ ] Keep it as it is.
@@ -49,7 +49,7 @@ Notes:
 
 **Where you see this:** the splash page, which `tools/site_pages.py` renders from [docs/landing.md](landing.md). Its copy is in your own voice since 2026-12-27, so each fix below is yours to accept or leave.
 
-**The problem:** a 2026-12-26 review of the page listed eight fixes. Two are moot: the privacy paragraph is already split into four, and "clankers" and "meat proxies" are your own words. These six are still in the text.
+**The problem:** a 2026-12-26 review of the page named eight fixes. Two are moot: the privacy paragraph is already split into four, and "clankers" and "meat proxies" are your own words. These six are still in the text.
 
 **Background:** [releasing.md: Change the splash page](releasing.md#change-the-splash-page).
 
@@ -59,8 +59,8 @@ Tick each fix to make. None ticked leaves the page as it is.
 
 - [ ] Grammar: "which basic and advanced checks needs" becomes "which basic and advanced checks need".
 - [ ] *Before you install*, item 1: "the installation of which is best installed a particular documented way" becomes "installed with `xcode-select --install`", linked to [the guide's Command Line Tools step](getting-started.md#1-git-from-the-command-line-tools), as its own sentence.
-- [ ] *Updates*: "After launch" becomes "A minute after launch", and "carries the release signature" becomes "is signed with the release key sealed into this copy", as the guide says.
-- [ ] "Square" in place of "light" wherever the page means the menu bar's shapes, as the menu and the guide say.
+- [ ] *Updates*: "After launch" becomes "A minute after launch", and "has the release signature" becomes "is signed with the release key sealed into this copy", as the guide says.
+- [ ] "Square" in place of "light" wherever the page means what the menu bar draws, as the menu and the guide say.
 - [ ] "99% of what can be manipulated can get edited in Settings" becomes "almost every setting can be changed in Settings".
 - [ ] The icon's alt text "The Downtimer app icon" becomes empty (`alt=""`), so a screen reader does not say "Downtimer" twice beside the heading.
 
@@ -91,7 +91,7 @@ Notes:
 
 **Where you see this:** the guide page `getting-started.html` and the site as a whole.
 
-**The problem:** a 2026-12-26 review listed these. Three of its guide fixes are already done: the to-do numbers are gone from the guide, the 0.1.0 note is gone from the prompts, and the favicon and dark icon shipped.
+**The problem:** a 2026-12-26 review named these. Three of its guide fixes are already done: the to-do numbers are gone from the guide, the 0.1.0 note is gone from the prompts, and the favicon and dark icon shipped.
 
 **Background:** [releasing.md: Change the splash page](releasing.md#change-the-splash-page), [docs/build-and-delivery.md](build-and-delivery.md) for how the pages are rendered.
 
@@ -116,7 +116,7 @@ Notes:
 
 **The problem:** every tester gets every nightly within 24 hours. The stable bucket, `updates.downtimer.jp.net`, is planned and not made. Two reviewers said a public release should default to a stable channel. The rollback that would undo a bad nightly is not yet proven on a clean Mac.
 
-**Background:** [decision 164, the nightly and stable feeds](decisions.md#164-the-nightly-feed-is-upd8sdowntimerjpnet-and-stable-will-be-updatesdowntimerjpnet-each-its-own-bucket-and-the-feed-file-is-indexxml), [releasing.md: Pull a build from the feed and R2](releasing.md#pull-a-build-from-the-feed-and-r2), [blocker 1 below](#1-install-a-signed-release-on-a-clean-mac-and-force-a-rollback-against-a-test-feed).
+**Background:** [decision 164, the nightly and stable feeds](decisions.md#164-the-nightly-feed-is-upd8sdowntimerjpnet-and-stable-will-be-updatesdowntimerjpnet-each-its-own-bucket-and-the-feed-file-is-indexxml), [releasing.md: Pull a build from the feed and R2](releasing.md#pull-a-build-from-the-feed-and-r2), [the clean-Mac rollback test below](#1-install-a-signed-release-on-a-clean-mac-and-force-a-rollback-against-a-test-feed).
 
 **Why this rank:** a bad nightly reaches every tester's Mac, and a broken update is a worse first impression than a broken first install.
 
@@ -178,15 +178,15 @@ Notes:
 
 #### Who makes the two signed test builds for the forced rollback
 
-**Where you see this:** step 1 of [blocker 1 below](#1-install-a-signed-release-on-a-clean-mac-and-force-a-rollback-against-a-test-feed): two `tools/release.sh --local` runs, one healthy build and one whose health check fails.
+**Where you see this:** step 1 of [the clean-Mac rollback test below](#1-install-a-signed-release-on-a-clean-mac-and-force-a-rollback-against-a-test-feed): two `tools/release.sh --local` runs, one healthy build and one whose health check fails.
 
 **The problem:** the updater installs only a build signed with your Developer ID, notarized, and sealed with the release key at `~/Documents/downtimer-release/ed25519-seed`. So the test builds need your keychain's signing identity, the `downtimer` notary profile and that key file. A keychain prompt on your screen stops an unattended run.
 
 **Background:** [releasing.md: Publish a nightly build](releasing.md#publish-a-nightly-build), [Clean-Mac test VMs](build-and-delivery.md#clean-mac-test-vms).
 
-**Why this rank:** the rollback is the one release blocker left, and it cannot start without these two builds.
+**Why this rank:** the rollback is the one test left before release, and it cannot start without these two builds.
 
-- [ ] (recommended) You run the two `--local` commands from blocker 1, step 1, and copy out the two zips. An agent does steps 2 to 6: the feeds, the VM and the record.
+- [ ] (recommended) You run the two `--local` commands from step 1 of the clean-Mac rollback test, and copy out the two zips. An agent does steps 2 to 6: the feeds, the VM and the record.
 - [ ] An agent runs the `--local` commands too, and you answer any keychain prompt that appears.
 
 Notes:
@@ -201,7 +201,7 @@ Notes:
 
 **Why this rank:** the oldest supported macOS is where a first-install failure is most likely and where no test has run.
 
-- [ ] (recommended) Make one macOS 13 base: pass a macOS 13 IPSW to `tools/clean_mac_vm.sh base <path>`, and click through the checklist once. Blocker 1's install test then runs on 13 and on the newest macOS.
+- [ ] (recommended) Make one macOS 13 base: pass a macOS 13 IPSW to `tools/clean_mac_vm.sh base <path>`, and click through the checklist once. The clean-Mac rollback test's install then runs on 13 and on the newest macOS.
 - [ ] Test only the newest macOS before inviting testers, and the splash page says macOS 13 to 26 are untested.
 
 Notes:
@@ -237,16 +237,16 @@ Notes:
 
 On a low data connection, the third-party light skips a recipe whose last download was over 200 MiB (`LowDataSkipThresholdMB`). Six recipes of 150 MiB each all pass, so one run can move 900 MiB. Background: [decision 57, low data connections](decisions.md#57-on-a-low-data-connection-the-checks-that-download-skip-a-recipe-whose-last-download-was-large). Why this rank: only a Mac on a metered connection meets it.
 
-- [ ] (recommended) A budget for the whole run: no new recipe check starts once the run's expected downloads reach 200 MiB, and the rest are listed as skipped.
+- [ ] (recommended) A budget for the whole run: no new recipe check starts once the run's expected downloads reach 200 MiB, and the rest are reported as skipped.
 - [ ] Keep the per-recipe limit only.
 
 Notes:
 
 #### A recipe match you rejected is still checked
 
-`~/Library/Application Support/Downtimer/autopkg-recipe-approvals.json`, beside the recipe map `autopkg-recipe-map.json`, holds your answer for each fuzzy recipe match. A rejection stops `--bootstrap` from making an override, and nothing else: an override already in AutoPkg's overrides folders is checked whatever the file says, so the third-party square judges an app against a recipe you rejected. There is no workflow in the app, only editing that file by hand. Your earlier note: this could be the Mac of an IT person who keeps overrides for their management tooling, not for this Mac's own apps, and the whole AutoPkg onramp needs work. Background: [the approvals to-do](design-blockage-and-todos.md#t64--review-autopkg-recipe-matches-in-the-app-and-let-a-rejection-skip-the-check). Why this rank: it misleads only a Mac with an override someone rejected, and you rated the to-do low urgency.
+`~/Library/Application Support/Downtimer/autopkg-recipe-approvals.json`, beside the recipe map `autopkg-recipe-map.json`, records your answer for each fuzzy recipe match. A rejection stops `--bootstrap` from making an override, and nothing else: an override already in AutoPkg's overrides folders is checked whatever the file says, so the third-party square judges an app against a recipe you rejected. There is no workflow in the app, only editing that file by hand. Your earlier note: this could be the Mac of an IT person who keeps overrides for their management tooling, not for this Mac's own apps, and the whole AutoPkg onramp needs work. Background: [the approvals to-do](design-blockage-and-todos.md#t64--review-autopkg-recipe-matches-in-the-app-and-let-a-rejection-skip-the-check). Why this rank: it misleads only a Mac with an override someone rejected, and you rated the to-do low urgency.
 
-- [ ] (recommended) Build the to-do: each match in the *AutoPkg overrides* row gets *Approve*, *Reject* and another recipe to choose, written to the approvals file, and a rejected match's override is skipped by the checks and listed as not compared, "recipe rejected".
+- [ ] (recommended) Build the to-do: each match in the *AutoPkg overrides* finding gets *Approve*, *Reject* and another recipe to choose, written to the approvals file, and a rejected match's override is skipped by the checks and reported as not compared, "recipe rejected".
 - [ ] Leave the checks as they are, and the guide says a rejection only stops Downtimer from making an override.
 - [ ] First detect management tooling (Munki, Jamf) and treat its overrides as not this Mac's, then decide.
 
@@ -257,20 +257,20 @@ Notes:
 Downtimer counts nothing today. MunkiAdmin 1.3.0 asked once at launch to send a system profile (app and OS version, locale, CPU, GPU, model, RAM and free disk) on every launch, and 1.6.0 removed it, saying users' privacy mattered more than the statistics. Background: [What Downtimer reads, stores and sends](getting-started.md#what-downtimer-reads-stores-and-sends). Why this rank: useful to know how many testers there are, and nothing is broken without it.
 
 - [ ] (recommended) Raw counts only: read Cloudflare's request counts for the versioned disk image paths. Nothing in the app changes.
-- [ ] Also an opt-in profile on the feed request: one prompt, the fields listed, off by default, with the privacy section and `SECURITY.md` updated.
+- [ ] Also an opt-in profile on the feed request: one prompt that names the fields, off by default, with the privacy section and `SECURITY.md` updated.
 - [ ] Neither.
 
 Notes:
 
 #### Six removal-safety trade-offs in the Git light
 
-Each is built and makes the Git light withhold a removal or clone command rather than risk local work. Background: [decision 175, submodule history](decisions.md#175-submodule-history-is-removed-only-after-every-submodule-was-read-and-holds-nothing-and-what-each-holds-is-named), [decision 176, a remote URL's credential](decisions.md#176-a-remote-urls-credential-is-removed-before-it-is-stored-logged-or-handed-over), [decision 177, a receipt that also installed another bundle](decisions.md#177-a-receipt-that-also-installed-another-bundle-is-kept-when-an-app-is-removed), [Light 2: Git](daemon.md#light-2-git). Why this rank: each costs a missing command, never a wrong verdict.
+Each is built and makes the Git light withhold a removal or clone command rather than risk local work. Background: [decision 175, submodule history](decisions.md#175-submodule-history-is-removed-only-after-every-submodule-was-read-and-contains-nothing-and-what-each-contains-is-named), [decision 176, a remote URL's credential](decisions.md#176-a-remote-urls-credential-is-removed-before-it-is-stored-logged-or-handed-over), [decision 177, a receipt that also installed another bundle](decisions.md#177-a-receipt-that-also-installed-another-bundle-is-kept-when-an-app-is-removed), [Light 2: Git](daemon.md#light-2-git). Why this rank: each costs a missing command, never a wrong verdict.
 
-1. A checkout with any linked worktree reads `unknown`, with no *Remove from disk* command and no Trash command for a duplicate. The alternative reads each worktree's own state and withholds only when one holds work, about 2 more git launches per worktree per run.
+1. A checkout with any linked worktree reads `unknown`, with no *Remove from disk* command and no Trash command for a duplicate. The alternative reads each worktree's own state and withholds only when one has work in it, about 2 more git launches per worktree per run.
 2. A sparse checkout reads `unknown`, because every path outside its cone is marked skip-worktree. The alternative ignores skip-worktree while `core.sparseCheckout` is on and looks only for assume-unchanged.
 3. Removing a command-line tool whose package also installed an app hands over no command. The alternative hands over `rm` of the tool's own files, without `pkgutil --forget`.
 4. With *Fetch first* on, the fetch is `git fetch --no-recurse-submodules -- <the branch's remote>`, never plain `git fetch`, so a stored error can be scrubbed against that one remote's URL.
-5. A remote whose URL holds a credential gets a clone command only when the credential-free URL reaches the same path. A global `url."git@github.com:".insteadOf https://github.com/` gives a login-relative path, so the clone command is withheld. The alternative treats `owner/repo.git` and `/owner/repo.git` as one on github.com, gitlab.com and bitbucket.org only.
+5. A remote whose URL contains a credential gets a clone command only when the credential-free URL reaches the same path. A global `url."git@github.com:".insteadOf https://github.com/` gives a login-relative path, so the clone command is withheld. The alternative treats `owner/repo.git` and `/owner/repo.git` as one on github.com, gitlab.com and bitbucket.org only.
 6. A permission-only change at the top level of a checkout with `core.fileMode=false` reads clean, so `rm -rf` loses only that permission bit. The alternative reads file modes there too, and fails the Git light over a change `git status --short` does not show.
 
 - [ ] (recommended) Keep all six as built.
@@ -278,9 +278,9 @@ Each is built and makes the Git light withhold a removal or clone command rather
 
 Notes:
 
-#### Dead scripts: what command the row hands over
+#### Dead scripts: what command the finding hands over
 
-A script on the search path whose `#!` interpreter is gone, such as the 11 of 12 shims in `~/Library/Python/3.10/bin` that a Munki Python upgrade left naming a 3.10 that no longer exists, is to be listed and never fail a light (your answer). Background: [the dead-scripts to-do](design-blockage-and-todos.md#t57--remove-executable-code-whose-interpreter-is-gone). Why this rank: cleanup, not a verdict.
+A script on the search path whose `#!` interpreter is gone, such as the 11 of 12 shims in `~/Library/Python/3.10/bin` that a Munki Python upgrade left naming a 3.10 that no longer exists, is to be reported and never fail a light (your answer). Background: [the dead-scripts to-do](design-blockage-and-todos.md#t57--remove-executable-code-whose-interpreter-is-gone). Why this rank: cleanup, not a verdict.
 
 - [ ] (recommended) The owner's own uninstall when one is known, else a move to the Trash: `<live python> -m pip uninstall <dist>` when a pip `RECORD` names the file, `mv <file> ~/.Trash/` when nothing does, plus `pkgutil --forget <id>` once every file a receipt lists is gone.
 - [ ] Always a move to the Trash.
@@ -302,7 +302,7 @@ Notes:
 
 `/Applications/Xcode.app` installed from a download, not the App Store, is compared with nothing. On 2026-12-21 this Mac had 27.0 while 27.3 had shipped on 2026-12-14, and no light said so. Background: [the Xcode to-do](design-blockage-and-todos.md#t56--xcode-installed-outside-the-app-store-is-never-checked-for-updates). Why this rank: one app, for developers only.
 
-- [ ] (recommended) The Xcode Releases list, `https://xcodereleases.com/data.json`: no Apple ID, one conditional fetch per Apple run, and the row names it as a third-party source.
+- [ ] (recommended) The Xcode Releases list, `https://xcodereleases.com/data.json`: no Apple ID, one conditional fetch per Apple run, and the finding names it as the third-party list the version came from.
 - [ ] Apple's developer download listing, which needs a signed-in Apple ID session and so cannot run unattended.
 - [ ] Don't check Xcode, and close the to-do.
 
@@ -313,30 +313,30 @@ Notes:
 Background as in the question above. Why this rank: one app, for developers only.
 
 - [ ] (recommended) Fails the Apple light after the usual cooldown, with `xcodes install <version>`, and says the download needs your Apple ID in a browser.
-- [ ] Listed only, failing nothing, since Xcode updates are large and a version may be held on purpose.
+- [ ] Reported only, failing nothing, since Xcode updates are large and a version may be held on purpose.
 
 Notes:
 
-#### The Terraform row for one provider at differing versions
+#### The Terraform finding for one provider at differing versions
 
-The row that listed one provider locked at different versions across your lock files (for example `aws` 6.70 in one folder and 6.75 in another) was removed when pre-commit and Terraform became opt-in per repository. You did not ask for that removal. Background: [the hidden pre-commit and Terraform items](design-blockage-and-todos.md#t58--handle-the-pre-commit-and-terraform-items-downtimer-does-not-show-yet). Why this rank: only repos ticked in the *Tools* column.
+The finding that named one provider locked at different versions across your lock files (for example `aws` 6.70 in one folder and 6.75 in another) was removed when pre-commit and Terraform became opt-in per repository. You did not ask for that removal. Background: [the hidden pre-commit and Terraform items](design-blockage-and-todos.md#t58--handle-the-pre-commit-and-terraform-items-downtimer-does-not-show-yet). Why this rank: only repos ticked in the *Tools* column.
 
 - [ ] (recommended) Bring it back for repos ticked in the *Tools* column, failing nothing, with `terraform init -upgrade` in the older folder.
 - [ ] Leave it removed, since differing versions across folders are often on purpose.
 
 Notes:
 
-#### Xcode's simulators, device support, previews and build products: which become rows
+#### Xcode's simulators, device support, previews and build products: which become findings
 
-Measured on this Mac on 2026-12-24: `~/Library/Developer/CoreSimulator/Devices` 30 GB, an iOS 27.3 simulator runtime 8.3 GB, `~/Library/Developer/Xcode/iOS DeviceSupport` 7 GB, `~/Library/Developer/Xcode/UserData/Previews` 2.8 GB and `~/Library/Developer/Xcode/DerivedData` 2.2 GB. None is a row. Background: [decision 136, each build and tool cache is its own optional category](decisions.md#136-each-build-and-tool-cache-is-its-own-optional-category-with-its-own-threshold-and-orphans-at-any-size). Why this rank: disk space, for developers only.
+Measured on this Mac on 2026-12-24: `~/Library/Developer/CoreSimulator/Devices` 30 GB, an iOS 27.3 simulator runtime 8.3 GB, `~/Library/Developer/Xcode/iOS DeviceSupport` 7 GB, `~/Library/Developer/Xcode/UserData/Previews` 2.8 GB and `~/Library/Developer/Xcode/DerivedData` 2.2 GB. None is a finding. Background: [decision 136, each build and tool cache is its own optional category](decisions.md#136-each-build-and-tool-cache-is-its-own-optional-category-with-its-own-threshold-and-orphans-at-any-size). Why this rank: disk space, for developers only.
 
-- [ ] (recommended) All five, each an optional row over its own size threshold.
+- [ ] (recommended) All five, each an optional finding over its own size threshold.
 - [ ] Only DerivedData and iOS DeviceSupport, the two that are pure caches.
 - [ ] None.
 
 Notes:
 
-#### Xcode's simulators and caches: what command each row hands over
+#### Xcode's simulators and caches: what command each finding hands over
 
 Background as in the question above. Why this rank: disk space, for developers only.
 
@@ -345,7 +345,7 @@ Background as in the question above. Why this rank: disk space, for developers o
 
 Notes:
 
-#### Xcode's simulators: how they are listed
+#### Xcode's simulators: what order they are shown in
 
 Neither a simulator's `device.plist` nor `xcrun simctl list devices -j` records when it last booted, so "unused for 90 days" cannot be read. Why this rank: disk space, for developers only.
 
@@ -365,7 +365,7 @@ Notes:
 
 #### A Munki-managed app that is behind
 
-Zentral Munki Enrollment and the other Munki rows explain in prose and offer no command. Background: [Light 3: Third-party](daemon.md#light-3-third-party). Why this rank: only Macs that Munki manages.
+Zentral Munki Enrollment and the other Munki findings explain in prose and offer no command. Background: [Light 3: Third-party](daemon.md#light-3-third-party). Why this rank: only Macs that Munki manages.
 
 - [ ] (recommended) Offer `open munki://updates`, which Managed Software Center registers, so one click opens its pending updates.
 - [ ] Keep prose only, since Munki's updates are IT's to schedule.
@@ -383,10 +383,10 @@ Notes:
 
 #### Data folders named for the product, not the bundle ID
 
-An app's removal finds `Application Support/com.example.App`, not `Application Support/VirtualBuddy`, `…/Zed`, `…/JetBrains` or `…/GitHub Desktop`, and the row's *Kept:* note reads as complete. Background: [decision 133, an app's removal lists what it keeps](decisions.md#133-an-apps-removal-takes-what-runs-the-bundle-and-its-receipt-and-lists-what-it-keeps). Why this rank: a note's wording, and nothing is deleted wrongly.
+An app's removal finds `Application Support/com.example.App`, not `Application Support/VirtualBuddy`, `…/Zed`, `…/JetBrains` or `…/GitHub Desktop`, and the removal's *Kept:* note reads as complete. Background: [decision 133, an app's removal lists what it keeps](decisions.md#133-an-apps-removal-takes-what-runs-the-bundle-and-its-receipt-and-lists-what-it-keeps). Why this rank: a note's wording, and nothing is deleted wrongly.
 
 - [ ] (recommended) The *Kept:* note ends "folders named for the product, not its ID, not checked". Nothing new is deleted.
-- [ ] Match the app's display name exactly, listed separately as "likely".
+- [ ] Match the app's display name exactly, shown separately as "likely".
 
 Notes:
 
@@ -434,7 +434,7 @@ Each was answered and has no build yet. None needs a decision.
 - **[Dimmed *not checked* headings](design-blockage-and-todos.md#t4--make-what-cannot-be-measured-visible-in-the-window)** for scope-check folders not scanned, apps whose signing could not be read, and categories not checked. The *CLI tools* one is built.
 - **[Side quests' leftovers](design-blockage-and-todos.md#t3--side-quests-split-the-window-into-main-quests-side-quests-and-checked):** *Re-check This* in the Side Quests panel, the menu's wording for side quests, and the wheel's brief.
 - **[Translatable descriptions](design-blockage-and-todos.md#t18--the-daemons-text-is-english-prose-the-app-cannot-translate):** keys for descriptions, command notes, light summaries and verification rows, as titles and failure reasons have.
-- **[Dead scripts listed, failing nothing](design-blockage-and-todos.md#t57--remove-executable-code-whose-interpreter-is-gone):** the list itself, once its command and scope above are answered.
+- **[Dead scripts reported, failing nothing](design-blockage-and-todos.md#t57--remove-executable-code-whose-interpreter-is-gone):** the list itself, once its command and scope above are answered.
 - **[The hook-tool processor in arubdesu-recipes](design-blockage-and-todos.md#t35--absorb-an-external-pre-commit-tool-check-and-fan-version-discovery-into-processors)** that reports each pre-commit hook tool's upstream release.
 - **[The latest URLs on the page, and no root copies](decisions.md#171-the-root-downtimerdmg-stays-uploaded-with-every-disk-image):** once a route sends `/releases/latest/*`, `/Downtimer.pkg` and `/Downtimer.dmg` on `upd8s.downtimer.jp.net` to `workers/latest-redirect` and `curl -sI` shows the 302, the page and the guide link `/releases/latest/Downtimer.pkg` and `.dmg`, `tools/release.sh` stops uploading the root `Downtimer.pkg` and `Downtimer.dmg`, and you delete those two objects. How the Worker is served is still yours, in [decision 170](decisions.md#170-a-latest-url-is-a-302-a-worker-answers-from-releaseslatestjson-and-how-it-is-served-waits-on-the-operator).
 
@@ -446,7 +446,7 @@ Status as of 2026-12-28:
 | --- | --- |
 | The three lights, the Resolutions window, Settings, re-check | built. Every Python and Swift test passes under managed_python3, with ruff, ty, `mypy --strict`, the docs audit and the latest redirect's `node --test` |
 | Open items in `design-blockage-and-todos.md` | 64 numbered items. Each one's **Status** line says whether it is open, built with edges left, or waiting on a condition |
-| Signing, notarizing and publishing | `tools/release.sh` publishes each nightly: a notarized and stapled app, its zip, its disk image and, from 2026-12-28, its installer package under `releases/<version>/<build>/`, the pointer `releases/latest.json`, a git tag and a GitHub release, with the nightly feed at `https://upd8s.downtimer.jp.net/index.xml` naming it and `Downtimer.pkg` linked from the splash page, with `Downtimer.dmg` for agents. No release has a package yet. The newest is `0.1.0 (20261227.1320)`. `tools/release_feed.py --remove <build>` takes a bad nightly out of the feed. Gatekeeper accepted the notarized builds in a clean VM, and an update staged, restarted and was kept there. A forced rollback has not run yet, which is blocker 1 |
+| Signing, notarizing and publishing | `tools/release.sh` publishes each nightly: a notarized and stapled app, its zip, its disk image and, from 2026-12-28, its installer package under `releases/<version>/<build>/`, the pointer `releases/latest.json`, a git tag and a GitHub release, with the nightly feed at `https://upd8s.downtimer.jp.net/index.xml` naming it and `Downtimer.pkg` linked from the splash page, with `Downtimer.dmg` for agents. No release has a package yet. The newest is `0.1.0 (20261227.1320)`. `tools/release_feed.py --remove <build>` takes a bad nightly out of the feed. Gatekeeper accepted the notarized builds in a clean VM, and an update staged, restarted and was kept there. A forced rollback has not run yet, which is the clean-Mac rollback test under *Before release* |
 | De-identification | done: the tree was scrubbed on 2026-12-24, and the repository was recreated with one commit and made public, so no earlier history exists on GitHub |
 | License | MIT, in `LICENSE`, and copied into the bundle by `build.sh`, with Thrift's Apache-2.0 LICENSE and NOTICE from `third-party/thrift/` in `Contents/Resources/third-party/thrift/` |
 | Security, privacy and changes | [SECURITY.md](../SECURITY.md) has private reporting through GitHub and the supported version (the newest nightly), and `site/.well-known/security.txt` names it. [getting-started.md](getting-started.md)'s *What Downtimer reads, stores and sends* names the hosts it asks and what stays on the Mac, and the splash page summarizes it. [CHANGELOG.md](../CHANGELOG.md) lists each release. Private vulnerability reporting is on in the repository's settings |
@@ -454,7 +454,7 @@ Status as of 2026-12-28:
 
 ## Before release
 
-One blocker is left. Left undone, it leaves a new user with an update and a rollback that nobody has watched work on a Mac like theirs.
+One test is left before release. Left undone, it leaves a new user with an update and a rollback that nobody has watched work on a Mac like theirs.
 
 ### 1. Install a signed release on a clean Mac, and force a rollback against a test feed
 
@@ -508,7 +508,7 @@ Everything that needs the release key or the checkout is done on the signing Mac
 
 Record the results in decisions *An update swaps beside the app under all three run locks, and keeps one previous version* and *A failed update is rolled back by the previous version's own executable*, which list what is not yet measured, App Management's answer to the rename among them. Until the rollback passes, the site and the guide say the rollback is designed but not yet tested on a clean Mac.
 
-### What is no longer a blocker
+### What no longer blocks the release
 
 **Private vulnerability reporting.** `SECURITY.md` and `site/.well-known/security.txt` name GitHub's private vulnerability reporting form as the contact, and `gh api repos/arubdesu/downtimer/private-vulnerability-reporting` answers `{"enabled":true}`, so *Security > Report a vulnerability* exists.
 
@@ -522,7 +522,7 @@ Record the results in decisions *An update swaps beside the app under all three 
 | AutoPkg | third-party light | light 3 runs no recipe, asks each app's own feed, says what it did not check, and the menu bar shows the setup triangle |
 | git from the Command Line Tools | git light, which is off until turned on | the git light fails under `dependencies` |
 
-The rest of the setup path is built: [getting-started.md](getting-started.md) for one person on one Apple silicon Mac, the setup triangle and the Setup tab with each missing tool and what it unlocks, the setup bar, the Git light off by default (`GitLightEnabled`) with `~/Library/AutoPkg/RecipeRepos` as its one default folder, and the squares a tool feeds checked again within seconds of the tool arriving. AutoPkg is the minimum for the third-party light, which is why there is no switch to turn that light off. Left: following the guide on a Mac with none of the tools, which is blocker 1's clean install.
+The rest of the setup path is built: [getting-started.md](getting-started.md) for one person on one Apple silicon Mac, the setup triangle and the Setup tab with each missing tool and what it unlocks, the setup bar, the Git light off by default (`GitLightEnabled`) with `~/Library/AutoPkg/RecipeRepos` as its one default folder, and the squares a tool feeds checked again within seconds of the tool arriving. AutoPkg is the minimum for the third-party light, which is why there is no switch to turn that light off. Left: following the guide on a Mac with none of the tools, which is the clean install in the clean-Mac rollback test.
 
 ## Near-term, before or beside release
 
@@ -537,6 +537,6 @@ Ordered by what a user would notice first. Each item is already in `design-block
 3. **T14 · The accessibility pass beyond the icon,** including the SwiftUI sidebar's focus ring and VoiceOver reading, which the tests cannot see.
 4. **T42 · The on-screen checks the SwiftUI ports could not measure:** a table scrolling to a linked repo, columns scrolling sideways, the pressed and focused look of the sidebar's categories, and text selection in the About window.
 5. **Node runtimes and project dependencies, through the supply-chain tables.**
-   - **What exists:** light 3's `cli-tools` inventory sees only the `node` first on `$PATH`. `~/bin/node` links into `~/.nvm/versions/node/v26.13.1`, so it is nvm's, and it is compared against nodejs.org's newest release (26.14.0, measured 2026-12-04) and blocks the light with nvm's own `nvm install` and the re-pointed `~/bin` links as its command, never a recipe. It does not see other Node versions nvm keeps, `npm`'s global packages, or project `node_modules`. It cannot tell whether a Node came from the approved source: nvm records no mirror on disk, so the row says the download uses nodejs.org unless `NVM_NODEJS_ORG_MIRROR` names the approved one.
+   - **What exists:** light 3's `cli-tools` inventory sees only the `node` first on `$PATH`. `~/bin/node` links into `~/.nvm/versions/node/v26.13.1`, so it is nvm's, and it is compared against nodejs.org's newest release (26.14.0, measured 2026-12-04) and blocks the light with nvm's own `nvm install` and the re-pointed `~/bin` links as its command, never a recipe. It does not see other Node versions nvm keeps, `npm`'s global packages, or project `node_modules`. It cannot tell whether a Node came from the approved mirror: nvm records no mirror on disk, so the finding says the download uses nodejs.org unless `NVM_NODEJS_ORG_MIRROR` names the approved one.
    - **What to build:** read supply-chain tables through the shared osquery session as the macadmins extension ships them. `mcp_servers`, `go_modules` and `terraform_providers` are upstream. Tables for npm, pnpm, yarn and bun lockfiles, PyPI environments, and runtimes in home and `PATH` directories are not yet upstream. Terraform provider and pre-commit pin currency does not wait on any of this: it runs as AutoPkg audit recipes in arubdesu-recipes, which read lock files and configs directly, so it depends on no osquery table. Project-scoped findings are grouped by pin, not by computer. The first such pin is this repository's own wrangler in `workers/latest-redirect`, which `tools/release.sh` and Dependabot watch until then.
 6. **The rest,** in the order `design-blockage-and-todos.md` gives them: the measured efficiency work (T31, T26, T40), the upstream contributions (every one is in `docs/open-sourcing.md`, which T29, T30 and T37 point to), and the edges of built features (T22, T19, T38, T39, T44), listed one by one because a range stops meaning anything once the queue is reordered.

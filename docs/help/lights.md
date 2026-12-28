@@ -91,7 +91,7 @@ When a newer version of an app or tool is available and there is a command or a 
 
 ### Optional work for the Third-party light
 
-An app with no AutoPkg recipe yet, a tool whose source has not been added to AutoPkg, and AutoPkg's download folder when it grows large.
+An app with no AutoPkg recipe yet, a tool whose recipe repository has not been added to AutoPkg, and AutoPkg's download folder when it grows large.
 
 ## What the menu shows
 
