@@ -176,22 +176,6 @@ Notes:
 
 ### Priority 2: what blocks other work or automated tests
 
-#### May an agent run the clean-Mac VM tests?
-
-**Where you see this:** `tools/clean_mac_vm.sh`, which [Clean-Mac test VMs](build-and-delivery.md#clean-mac-test-vms) says "runs by hand on the maintainer's Mac, never from a check, an agent or the suite".
-
-**The problem:** every clean-Mac run, including the rollback test below, waits for you to type the commands. An agent can do everything over SSH, but not click in the VM's window: the VM has no Tart guest agent, so Gatekeeper's *Open*, the privacy prompts and a Safari download need a person. The terminal app the agent runs in also needs *Local Network* permission in System Settings to reach the VM.
-
-**Background:** [decision 190, clean-Mac tests run in Tart VMs](decisions.md#190-clean-mac-tests-run-in-tart-vms-cloned-from-a-base-made-from-apples-ipsw-reached-over-ssh), [the throwaway-VM to-do](design-blockage-and-todos.md#t54--test-in-throwaway-macos-vms-instead-of-waiting-on-the-operator).
-
-**Why this rank:** it decides whether the install, update and rollback tests run without you, and the release waits on them.
-
-- [ ] (recommended) Agents may run `new`, `install` and `timeline`, serve a test feed inside the VM, and read its logs over SSH. They stop and ask you only for a click in the VM's window. `base`, which installs macOS onto a 50 GB disk, stays yours. Decision 190 and the build page change to say so.
-- [ ] Agents may run every subcommand, `base` included.
-- [ ] Keep it by hand only.
-
-Notes:
-
 #### Who makes the two signed test builds for the forced rollback
 
 **Where you see this:** step 1 of [blocker 1 below](#1-install-a-signed-release-on-a-clean-mac-and-force-a-rollback-against-a-test-feed): two `tools/release.sh --local` runs, one healthy build and one whose health check fails.

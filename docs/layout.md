@@ -197,7 +197,8 @@ tools/text_catalog.py         the daemon's text keys and English, as entries in 
 
 tools/release_feed.py         signs a release archive into the update feed, from a key file
 tools/release.sh              the operator's release: build, notarize, zip, dmg, pkg, index.xml, upload, tag, GitHub release
-tools/clean_mac_vm.sh         the maintainer's clean-Mac test VMs on Tart: prepare, new, install, timeline
+tools/clean_mac_vm.sh         the clean-Mac test VMs on Tart: base, new, install, timeline, ssh, shot
+tools/vm_window.py            the window number of a Tart VM's window, for clean_mac_vm.sh shot
 tools/site_pages.py           renders docs/landing.md and docs/getting-started.md into site/
 site/                     the splash page at downtimer.jp.net: index.html, style.css, icon.png, icon-dark.png,
                           the favicons, apple-touch-icon.png, _headers,
