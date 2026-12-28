@@ -15,6 +15,7 @@ import datetime
 import fcntl
 import json
 import os
+import plistlib
 import pty
 import re
 import select
@@ -27,6 +28,7 @@ import tempfile
 import termios
 import time
 import unittest
+import xml.etree.ElementTree as ElementTree
 from typing import Callable, Dict, List, Optional, Tuple
 
 sys.path.insert(
@@ -47,10 +49,11 @@ RELEASE_NAME = "Downtimer-0.1.0-" + BUILD
 RELEASE_FOLDER = "releases/0.1.0/" + BUILD
 ZIP_OBJECT = RELEASE_FOLDER + "/" + RELEASE_NAME + ".zip"
 DMG_OBJECT = RELEASE_FOLDER + "/" + RELEASE_NAME + ".dmg"
+PKG_OBJECT = RELEASE_FOLDER + "/" + RELEASE_NAME + ".pkg"
 TAG = "v0.1.0-" + BUILD
 GITHUB_REPO = "arubdesu/downtimer"
-# Return for each of the five uploads, then the tag, then the GitHub release.
-EVERY_RETURN = "\n" * 7
+# Return for each of the seven uploads, then the tag, then the GitHub release.
+EVERY_RETURN = "\n" * 9
 # A setting with this value is left out of the script's environment altogether.
 UNSET = "<unset>"
 # The fake build.sh: records what it was given and lays down a bundle sealing it, as build.sh does,
@@ -201,13 +204,78 @@ esac
 [ -z "${FAKE_FEED_AS_FOLDER:-}" ] || mkdir -p "${output}/kept"
 printf '%s' "${FAKE_HTTP_STATUS:-404}"
 """,
+    # create keeps the names in its -srcfolder, the image's root, beside the log.
     "hdiutil": """case "$1" in
-    create) for last; do :; done; : >"${last}" ;;
+    create) for last; do :; done; ls -A "$9" >"${FAKE_LOG}.dmg-root"; : >"${last}" ;;
     verify) exit "${FAKE_VERIFY_EXIT:-0}" ;;
     *) exit 97 ;;
 esac
 """,
     "codesign": 'case "$1" in --sign) exit 0 ;; *) exit 97 ;; esac\n',
+    # --analyze writes a bundle list with a nested bundle, as the real one does for the checks
+    # app; a build writes an empty component package.
+    "pkgbuild": """for last; do :; done
+case "$1" in
+    --analyze) cat >"${last}" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array><dict>
+<key>BundleOverwriteAction</key><string>upgrade</string>
+<key>ChildBundles</key><array><dict>
+<key>BundleOverwriteAction</key><string></string>
+<key>RootRelativeBundlePath</key>
+<string>Applications/Downtimer.app/Contents/Helpers/Downtimer Checks.app</string>
+</dict></array>
+<key>RootRelativeBundlePath</key><string>Applications/Downtimer.app</string>
+</dict></array>
+</plist>
+PLIST
+    ;;
+    --root) cp "${4}" "${FAKE_LOG}.component.plist"; : >"${last}" ;;
+    *) exit 97 ;;
+esac
+""",
+    # --synthesize writes what productbuild 26 writes for a --product of home, arm64 and 13.0,
+    # with $FAKE_HOST_ARCHITECTURES in place of arm64 when set; --distribution keeps a copy of the
+    # Distribution it was given beside the log, and writes an empty product.
+    "productbuild": """for last; do :; done
+case "$1" in
+    --synthesize) cat >"${last}" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <pkg-ref id="com.github.arubdesu.pkg.downtimer"/>
+    <options customize="never" require-scripts="false"
+        hostArchitectures="${FAKE_HOST_ARCHITECTURES:-arm64}"/>
+    <domains enable_localSystem="true" enable_anywhere="true" enable_currentUserHome="true"/>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="13.0"/>
+        </allowed-os-versions>
+    </volume-check>
+    <choices-outline>
+        <line choice="default">
+            <line choice="com.github.arubdesu.pkg.downtimer"/>
+        </line>
+    </choices-outline>
+    <choice id="default"/>
+    <choice id="com.github.arubdesu.pkg.downtimer" visible="false">
+        <pkg-ref id="com.github.arubdesu.pkg.downtimer"/>
+    </choice>
+    <pkg-ref id="com.github.arubdesu.pkg.downtimer" version="0.1.0"
+        onConclusion="none">Downtimer-component.pkg</pkg-ref>
+</installer-gui-script>
+XML
+    ;;
+    --distribution) cp "$2" "${FAKE_LOG}.Distribution"; : >"${last}" ;;
+    *) exit 97 ;;
+esac
+""",
+    "productsign": """[ "$1" = --sign ] || exit 97
+[ -z "${FAKE_PRODUCTSIGN_EXIT:-}" ] || exit "${FAKE_PRODUCTSIGN_EXIT}"
+for last; do :; done
+: >"${last}"
+""",
     "xcrun": """case "$1 $2" in
     "notarytool submit")
         printf '{"id":"fixture-id","status":"%s"}' "${FAKE_NOTARY_STATUS:-Accepted}" ;;
@@ -486,6 +554,10 @@ class ReleaseFixture(unittest.TestCase):
             os.makedirs(os.path.dirname(target), exist_ok=True)
             shutil.copy2(os.path.join(REPO_ROOT, "tools", tool), target)
         write_executable(os.path.join(self.root, "build.sh"), FAKE_BUILD)
+        # The munkipkg project the package's settings are read from, as the checkout has it.
+        os.makedirs(os.path.join(self.root, "packaging"))
+        build_info = os.path.join(REPO_ROOT, "packaging", "build-info.plist")
+        shutil.copy2(build_info, os.path.join(self.root, "packaging"))
         with open(os.path.join(self.root, "CHANGELOG.md"), "w") as handle:
             handle.write(CHANGELOG)
         # What the fake build writes, ignored as the real checkout ignores build/; a file as well,
@@ -908,7 +980,7 @@ class Refusals(ReleaseFixture):
         status, output = self.run_release(
             stdin="no\n", FAKE_RM_FAIL="downtimer-release-gh", **self.signed_settings()
         )
-        self.assertEqual(status, 36, output)
+        self.assertEqual(status, 43, output)
         self.assertIn("rm: Operation not permitted", output)
         self.assertFalse(os.path.exists(os.path.join(self.root, "build", "release.lock")))
 
@@ -1191,7 +1263,7 @@ class GitHubRefusals(ReleaseFixture):
         self.assertEqual([line for line in self.calls("git") if " fetch" in line], [])
         # Once main has it, the same commit passes.
         self.git("push", "--quiet", "origin", "HEAD:refs/heads/main")
-        status, output = self.run_release("--no-dmg", stdin="\n" * 5, **self.signed_settings())
+        status, output = self.run_release("--no-dmg", stdin="\n" * 7, **self.signed_settings())
         self.assertEqual(status, 0, output)
 
     def test_a_tag_of_this_releases_name_on_github_is_refused_before_the_build(self) -> None:
@@ -1610,20 +1682,24 @@ class DryRun(ReleaseFixture):
         )
         self.assertEqual(items[0]["version"], BUILD)
         self.assertIn("starting an empty feed", output)
-        # The five upload commands, printed in order, each in full.
+        # The seven upload commands, printed in order, each in full.
         printed = re.findall(r"^\S*wrangler r2 object put (\S+) .*$", output, re.M)
         self.assertEqual(
             printed,
             [
                 BUCKET + "/" + ZIP_OBJECT,
                 BUCKET + "/" + DMG_OBJECT,
+                BUCKET + "/" + PKG_OBJECT,
                 BUCKET + "/Downtimer.dmg",
+                BUCKET + "/Downtimer.pkg",
                 BUCKET + "/releases/latest.json",
                 BUCKET + "/index.xml",
             ],
         )
         self.assertIn("newest   https://{}/Downtimer.dmg".format(DOMAIN), output)
         self.assertIn("download https://{}/{}".format(DOMAIN, DMG_OBJECT), output)
+        self.assertIn("newest   https://{}/Downtimer.pkg".format(DOMAIN), output)
+        self.assertIn("install  https://{}/{}".format(DOMAIN, PKG_OBJECT), output)
         for line in re.findall(r"^\S*wrangler r2 object put .*$", output, re.M):
             self.assertTrue(line.rstrip().endswith("--remote"), line)
 
@@ -1660,6 +1736,126 @@ class DryRun(ReleaseFixture):
         self.assertEqual(status, 24, output)
         self.assertEqual(self.calls("codesign"), [])
 
+    def test_the_dmg_holds_the_app_alone_with_no_applications_link(self) -> None:
+        status, output = self.run_release("--dry-run")
+        self.assertEqual(status, 0, output)
+        with open(self.log + ".dmg-root") as handle:
+            self.assertEqual(handle.read().split("\n"), ["Downtimer.app", ""])
+
+    def test_what_the_downtimer_autopkg_recipe_reads_keeps_its_shape(self) -> None:
+        # The owner's AutoPkg recipe, Downtimer.download.recipe in another repository, reads these:
+        # the feed's zip enclosure (SparkleUpdateInfoProvider), the pointer's "dmg" with the regex
+        # below, the versioned disk image's path, the GitHub release's .dmg asset (its sha256
+        # digest), and Downtimer.app at the image's root (InstallFromDMG). Changing any breaks it.
+        status, output = self.run_release("--dry-run")
+        self.assertEqual(status, 0, output)
+        with open(self.release_path("latest.json")) as handle:
+            pointer = handle.read()
+        found = re.search(
+            r'"dmg":\s*"(?P<dmg_path>/releases/(?P<version>[^/"]+)/(?P<build>[^/"]+)/[^/"]+\.dmg)"',
+            pointer,
+        )
+        assert found is not None, pointer
+        self.assertEqual(found.group("dmg_path"), "/" + DMG_OBJECT)
+        self.assertEqual((found.group("version"), found.group("build")), ("0.1.0", BUILD))
+        self.assertEqual(DMG_OBJECT, "releases/0.1.0/{0}/Downtimer-0.1.0-{0}.dmg".format(BUILD))
+        self.assertIn("wrangler r2 object put {}/{} ".format(BUCKET, DMG_OBJECT), output)
+        items = release_feed.read_feed_items(self.release_path("index.xml"))
+        self.assertEqual(items[0]["url"], "https://{}/{}".format(DOMAIN, ZIP_OBJECT))
+        release = re.search(r"^\(cd .* && gh release create (.*)\)$", output, re.M)
+        assert release is not None, output
+        self.assertIn(" {}.dmg ".format(RELEASE_NAME), " " + release.group(1) + " ")
+        with open(self.log + ".dmg-root") as handle:
+            self.assertEqual(handle.read().split("\n"), ["Downtimer.app", ""])
+
+    def test_the_dry_run_builds_the_pkg_unsigned_for_two_destinations_on_apple_silicon(
+        self,
+    ) -> None:
+        status, output = self.run_release("--dry-run")
+        self.assertEqual(status, 0, output)
+        work = self.release_path("pkg-work")
+        pkg = self.release_path(RELEASE_NAME + ".pkg")
+        self.assertEqual(
+            self.calls("pkgbuild"),
+            [
+                "pkgbuild --analyze --root {0}/root {0}/component.plist".format(work),
+                "pkgbuild --root {0}/root --component-plist {0}/component.plist --identifier "
+                "com.github.arubdesu.pkg.downtimer --version 0.1.0.{1} --install-location / "
+                "--ownership recommended {0}/Downtimer-component.pkg".format(work, BUILD),
+            ],
+        )
+        self.assertEqual(
+            self.calls("productbuild"),
+            [
+                "productbuild --synthesize --product {0}/requirements.plist --package "
+                "{0}/Downtimer-component.pkg {0}/Distribution".format(work),
+                # The receipt's version carries the build, so receipts order nightlies.
+                "productbuild --distribution {0}/Distribution --package-path {0} --version "
+                "0.1.0.{2} {1}".format(work, pkg, BUILD),
+            ],
+        )
+        self.assertEqual(self.calls("productsign"), [], "a dry run signs no package")
+        self.assertIn("dry run: not signing, notarizing, stapling or assessing " + pkg, output)
+        self.assertTrue(os.path.isfile(pkg))
+        self.assertFalse(os.path.exists(work), "the package's staging is removed")
+        # Relocation is off for the app and the bundle nested in it.
+        with open(self.log + ".component.plist", "rb") as handle:
+            bundles = plistlib.load(handle)
+        self.assertEqual(bundles[0]["BundleIsRelocatable"], False)
+        self.assertEqual(bundles[0]["ChildBundles"][0]["BundleIsRelocatable"], False)
+        # The Distribution productbuild was given: its title, the home folder and the whole
+        # computer and no other volume, nothing to customize, Apple silicon and macOS 13 alone.
+        distribution = ElementTree.parse(self.log + ".Distribution").getroot()
+        self.assertEqual(distribution.findtext("title"), "Downtimer")
+        domains = distribution.find("domains")
+        assert domains is not None
+        self.assertEqual(
+            domains.attrib,
+            {
+                "enable_localSystem": "true",
+                "enable_anywhere": "false",
+                "enable_currentUserHome": "true",
+            },
+        )
+        options = distribution.find("options")
+        assert options is not None
+        self.assertEqual(options.get("hostArchitectures"), "arm64")
+        self.assertEqual(options.get("customize"), "never")
+        minimum = distribution.find("volume-check/allowed-os-versions/os-version")
+        assert minimum is not None
+        self.assertEqual(minimum.get("min"), "13.0")
+
+    def test_a_distribution_that_is_not_arm64_alone_stops_the_release(self) -> None:
+        status, output = self.run_release("--dry-run", FAKE_HOST_ARCHITECTURES="arm64,x86_64")
+        self.assertEqual(status, 31, output)
+        self.assertIn("hostArchitectures is not arm64 alone", output)
+        self.assertEqual(self.calls("wrangler"), [])
+
+    def test_the_requirements_are_packaging_product_requirements(self) -> None:
+        # swiftpkg reads packaging/product-requirements.plist and the release writes its own from
+        # build-info.plist, so the two packages offer the same destinations on the same Macs.
+        with open(os.path.join(REPO_ROOT, "packaging", "build-info.plist"), "rb") as handle:
+            minimum = plistlib.load(handle)["min-os-version"]
+        requirements_path = os.path.join(REPO_ROOT, "packaging", "product-requirements.plist")
+        with open(requirements_path, "rb") as handle:
+            requirements = plistlib.load(handle)
+        self.assertEqual(requirements, {"arch": ["arm64"], "home": True, "os": [minimum]})
+        with open(os.path.join(REPO_ROOT, "tools", "release.sh")) as handle:
+            script = handle.read()
+        self.assertIn('{"arch": ["arm64"], "home": True, "os": [sys.argv[2]]}', script)
+
+    def test_a_package_version_that_is_not_build_shs_is_refused_before_the_build(self) -> None:
+        build_info = os.path.join(self.root, "packaging", "build-info.plist")
+        with open(build_info) as handle:
+            text = handle.read()
+        with open(build_info, "w") as handle:
+            handle.write(text.replace("<string>0.1.0</string>", "<string>0.0.9</string>"))
+        self.commit_and_push("a package version behind")
+        status, output = self.run_release("--dry-run")
+        self.assertEqual(status, 6, output)
+        self.assertIn("build-info.plist's version is '0.0.9', not build.sh's 0.1.0", output)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "build-env.txt")))
+
     def test_no_dmg_skips_every_disk_image_step(self) -> None:
         status, output = self.run_release("--dry-run", "--no-dmg")
         self.assertEqual(status, 0, output)
@@ -1672,7 +1868,13 @@ class DryRun(ReleaseFixture):
         self.assertEqual(status, 0, output)
         self.assertEqual(
             self.pointer(),
-            {"version": "0.1.0", "build": BUILD, "zip": "/" + ZIP_OBJECT, "dmg": "/" + DMG_OBJECT},
+            {
+                "version": "0.1.0",
+                "build": BUILD,
+                "zip": "/" + ZIP_OBJECT,
+                "dmg": "/" + DMG_OBJECT,
+                "pkg": "/" + PKG_OBJECT,
+            },
         )
 
     def test_no_dmg_writes_a_pointer_with_no_dmg(self) -> None:
@@ -1680,12 +1882,24 @@ class DryRun(ReleaseFixture):
         self.assertEqual(status, 0, output)
         self.assertEqual(
             self.pointer(),
-            {"version": "0.1.0", "build": BUILD, "zip": "/" + ZIP_OBJECT, "dmg": None},
+            {
+                "version": "0.1.0",
+                "build": BUILD,
+                "zip": "/" + ZIP_OBJECT,
+                "dmg": None,
+                "pkg": "/" + PKG_OBJECT,
+            },
         )
         printed = re.findall(r"^\S*wrangler r2 object put (\S+) .*$", output, re.M)
         self.assertEqual(
             printed,
-            [BUCKET + "/" + ZIP_OBJECT, BUCKET + "/releases/latest.json", BUCKET + "/index.xml"],
+            [
+                BUCKET + "/" + ZIP_OBJECT,
+                BUCKET + "/" + PKG_OBJECT,
+                BUCKET + "/Downtimer.pkg",
+                BUCKET + "/releases/latest.json",
+                BUCKET + "/index.xml",
+            ],
         )
 
     def test_the_live_feed_is_kept_and_a_failed_fetch_stops_the_release(self) -> None:
@@ -1716,14 +1930,14 @@ class DryRun(ReleaseFixture):
         self.assertIn("--proto =https", fetched)
         self.assertIn("https://{}/index.xml?release=".format(DOMAIN), fetched)
         status, output = self.run_release("--dry-run", FAKE_HTTP_STATUS="500")
-        self.assertEqual(status, 33, output)
+        self.assertEqual(status, 40, output)
 
     def test_a_200_that_is_not_an_appcast_stops_before_the_feed_is_written(self) -> None:
         live = os.path.join(self.directory, "live.html")
         with open(live, "w") as handle:
             handle.write("<html><body>Just a moment...</body></html>")
         status, output = self.run_release("--dry-run", FAKE_FEED=live, FAKE_HTTP_STATUS="200")
-        self.assertEqual(status, 34, output)
+        self.assertEqual(status, 41, output)
         self.assertIn("not an appcast", output)
 
     def test_only_a_404_is_an_empty_feed(self) -> None:
@@ -1733,7 +1947,7 @@ class DryRun(ReleaseFixture):
         # A 403 refuses the request; it does not say the feed is absent, and a feed written
         # from nothing would drop every earlier item.
         status, output = self.run_release("--dry-run", FAKE_HTTP_STATUS="403")
-        self.assertEqual(status, 33, output)
+        self.assertEqual(status, 40, output)
         self.assertIn("answered 403; only 404 is an empty feed", output)
         self.assertFalse(os.path.exists(self.release_path("latest.json")))
         self.assertFalse(
@@ -1747,7 +1961,7 @@ class DryRun(ReleaseFixture):
         status, output = self.run_release(
             "--dry-run", FAKE_HTTP_STATUS="404", FAKE_FEED_AS_FOLDER="1"
         )
-        self.assertEqual(status, 32, output)
+        self.assertEqual(status, 39, output)
         self.assertIn("could not remove the 404 answer's body", output)
         self.assertFalse(os.path.exists(self.release_path("latest.json")))
 
@@ -1797,7 +2011,9 @@ class DryRun(ReleaseFixture):
 class SignedRelease(ReleaseFixture):
     """The signed path with every outward-facing program faked; nothing leaves the fixture."""
 
-    def test_each_upload_waits_for_return_and_the_feed_goes_last(self) -> None:
+    def test_each_upload_waits_for_return_and_the_pointer_and_feed_follow_the_release(
+        self,
+    ) -> None:
         status, output = self.run_release(stdin=EVERY_RETURN, **self.signed_settings())
         self.assertEqual(status, 0, output)
         self.assertEqual(
@@ -1815,12 +2031,21 @@ class SignedRelease(ReleaseFixture):
                 "application/x-apple-diskimage {}".format(
                     BUCKET, DMG_OBJECT, self.release_path(RELEASE_NAME + ".dmg"), archive
                 ),
-                # The same file again under the splash page's stable name, cached like the feed.
+                "wrangler r2 object put {}/{} --file {} --content-type "
+                "application/octet-stream {}".format(
+                    BUCKET, PKG_OBJECT, self.release_path(RELEASE_NAME + ".pkg"), archive
+                ),
+                # After the GitHub release: the same files again under the splash page's stable
+                # names, cached like the feed.
                 "wrangler r2 object put {}/Downtimer.dmg --file {} --content-type "
                 "application/x-apple-diskimage --cache-control max-age=300 --remote".format(
                     BUCKET, self.release_path(RELEASE_NAME + ".dmg")
                 ),
-                # The pointer after every archive it names, and before the feed.
+                "wrangler r2 object put {}/Downtimer.pkg --file {} --content-type "
+                "application/octet-stream --cache-control max-age=300 --remote".format(
+                    BUCKET, self.release_path(RELEASE_NAME + ".pkg")
+                ),
+                # The pointer after every archive it names and the copies, and the feed last.
                 "wrangler r2 object put {}/releases/latest.json --file {} --content-type "
                 "application/json --cache-control max-age=300 --remote".format(
                     BUCKET, self.release_path("latest.json")
@@ -1834,13 +2059,38 @@ class SignedRelease(ReleaseFixture):
         with open(self.log) as handle:
             working = re.findall(r"^cwd (.*)$", handle.read(), re.M)
         self.assertEqual(set(working), {self.release_path("").rstrip("/")})
+        # The order AutoPkg recipes and the app rely on: the archives, then the tag and the
+        # GitHub release, then the root copies, the pointer and the feed, so whoever reads the
+        # pointer or the feed finds the build's archives and its GitHub release with its assets.
+        steps = [
+            line.split(" ")[4] if line.startswith("wrangler ") else " ".join(line.split(" ")[:3])
+            for line in self.calls()
+            if line.startswith("wrangler ")
+            or line.startswith("gh release create")
+            or (line.startswith("gh api") and "git/tags -f" in line)
+        ]
+        self.assertEqual(
+            steps,
+            [
+                BUCKET + "/" + ZIP_OBJECT,
+                BUCKET + "/" + DMG_OBJECT,
+                BUCKET + "/" + PKG_OBJECT,
+                "gh api --hostname",
+                "gh release create",
+                BUCKET + "/Downtimer.dmg",
+                BUCKET + "/Downtimer.pkg",
+                BUCKET + "/releases/latest.json",
+                BUCKET + "/index.xml",
+            ],
+        )
 
-    def test_the_app_and_the_dmg_are_each_notarized_stapled_and_assessed(self) -> None:
+    def test_the_app_the_dmg_and_the_pkg_are_each_notarized_stapled_and_assessed(self) -> None:
         status, output = self.run_release(stdin=EVERY_RETURN, **self.signed_settings())
         self.assertEqual(status, 0, output)
         # The release's own copy of the bundle, in build/release, not build/Downtimer.app.
         app = self.release_path("Downtimer.app")
         dmg = self.release_path(RELEASE_NAME + ".dmg")
+        pkg = self.release_path(RELEASE_NAME + ".pkg")
         xcrun = self.calls("xcrun")
         self.assertEqual(
             [line.split(" ")[1:4] for line in xcrun],
@@ -1851,6 +2101,9 @@ class SignedRelease(ReleaseFixture):
                 ["notarytool", "submit", dmg],
                 ["stapler", "staple", dmg],
                 ["stapler", "validate", dmg],
+                ["notarytool", "submit", pkg],
+                ["stapler", "staple", pkg],
+                ["stapler", "validate", pkg],
             ],
         )
         for submit in (line for line in xcrun if " submit " in line):
@@ -1860,6 +2113,15 @@ class SignedRelease(ReleaseFixture):
             [
                 "spctl --assess --type execute --verbose=2 " + app,
                 "spctl --assess --type open --context context:primary-signature -vv " + dmg,
+                "spctl --assess --type install --verbose=2 " + pkg,
+            ],
+        )
+        # Signed with build-info.plist's Installer identity, from the unsigned product.
+        self.assertEqual(
+            self.calls("productsign"),
+            [
+                "productsign --sign Developer ID Installer: Allister Banks (4H5SXJ6NRT) "
+                "--timestamp {} {}".format(self.release_path("pkg-work/unsigned.pkg"), pkg)
             ],
         )
         self.assertEqual(
@@ -1871,13 +2133,28 @@ class SignedRelease(ReleaseFixture):
             ],
         )
 
-    def test_no_dmg_notarizes_once_and_uploads_three_files(self) -> None:
-        status, output = self.run_release("--no-dmg", stdin="\n" * 5, **self.signed_settings())
+    def test_a_pkg_productsign_cannot_sign_stops_before_its_notarization(self) -> None:
+        status, output = self.run_release(
+            stdin=EVERY_RETURN, FAKE_PRODUCTSIGN_EXIT="1", **self.signed_settings()
+        )
+        self.assertEqual(status, 32, output)
+        self.assertIn("packaging/build-info.plist's Installer identity", output)
+        self.assertFalse(any(".pkg" in line for line in self.calls("xcrun")))
+        self.assertEqual(self.calls("wrangler"), [])
+
+    def test_no_dmg_notarizes_the_app_and_the_pkg_and_uploads_five_files(self) -> None:
+        status, output = self.run_release("--no-dmg", stdin="\n" * 7, **self.signed_settings())
         self.assertEqual(status, 0, output)
-        self.assertEqual(len([line for line in self.calls("xcrun") if " submit " in line]), 1)
+        self.assertEqual(len([line for line in self.calls("xcrun") if " submit " in line]), 2)
         self.assertEqual(
             [line.split(" ")[4] for line in self.calls("wrangler")],
-            [BUCKET + "/" + ZIP_OBJECT, BUCKET + "/releases/latest.json", BUCKET + "/index.xml"],
+            [
+                BUCKET + "/" + ZIP_OBJECT,
+                BUCKET + "/" + PKG_OBJECT,
+                BUCKET + "/Downtimer.pkg",
+                BUCKET + "/releases/latest.json",
+                BUCKET + "/index.xml",
+            ],
         )
 
     def test_a_rejected_submission_prints_its_log_and_uploads_nothing(self) -> None:
@@ -1890,23 +2167,32 @@ class SignedRelease(ReleaseFixture):
 
     def test_no_return_means_no_upload(self) -> None:
         status, output = self.run_release(stdin="", **self.signed_settings())
-        self.assertEqual(status, 36, output)
+        self.assertEqual(status, 43, output)
         self.assertEqual(self.calls("wrangler"), [])
         self.assertEqual(self.tags(self.origin), [], "a run that stops before the tag makes none")
         self.assertEqual(
             self.calls("gh"), self.github_checks(), "nothing but the checks reached gh"
         )
 
-    def test_the_stable_dmg_waits_for_its_own_return_and_the_feed_waits_behind_it(self) -> None:
+    def test_the_pkg_waits_for_its_own_return_and_the_tag_waits_behind_it(self) -> None:
         status, output = self.run_release(stdin="\n\n", **self.signed_settings())
-        self.assertEqual(status, 38, output)
-        self.assertIn("no confirmation for Downtimer.dmg", output)
+        self.assertEqual(status, 45, output)
+        self.assertIn("no confirmation for " + PKG_OBJECT, output)
         uploaded = [line.split(" ")[4] for line in self.calls("wrangler")]
         self.assertEqual(uploaded, [BUCKET + "/" + ZIP_OBJECT, BUCKET + "/" + DMG_OBJECT])
+        self.assertEqual(self.tags(self.origin), [])
+
+    def test_the_stable_dmg_waits_for_the_release_and_its_own_return(self) -> None:
+        status, output = self.run_release(stdin="\n" * 5, **self.signed_settings())
+        self.assertEqual(status, 49, output)
+        self.assertIn("no confirmation for Downtimer.dmg", output)
+        self.assertIn("the tag {} and its GitHub release are made".format(TAG), output)
+        uploaded = [line.split(" ")[4] for line in self.calls("wrangler")]
+        self.assertEqual(uploaded[-1], BUCKET + "/" + PKG_OBJECT)
 
     def test_the_feed_waits_behind_the_pointer_and_its_own_return(self) -> None:
-        status, output = self.run_release(stdin="\n" * 4, **self.signed_settings())
-        self.assertEqual(status, 40, output)
+        status, output = self.run_release(stdin="\n" * 8, **self.signed_settings())
+        self.assertEqual(status, 52, output)
         self.assertIn("no confirmation for index.xml", output)
         uploaded = [line.split(" ")[4] for line in self.calls("wrangler")]
         self.assertEqual(uploaded[-1], BUCKET + "/releases/latest.json")
@@ -1915,7 +2201,7 @@ class SignedRelease(ReleaseFixture):
     def test_only_an_empty_line_goes_ahead(self) -> None:
         # "no", or anything else typed, stops with the step's code, as end of input does.
         status, output = self.run_release(stdin="no\n" + EVERY_RETURN, **self.signed_settings())
-        self.assertEqual(status, 36, output)
+        self.assertEqual(status, 43, output)
         self.assertIn("answered 'no'; only Return goes ahead", output)
         self.assertEqual(self.calls("wrangler"), [])
         # Spaces or a tab alone are an answer too, kept as typed.
@@ -1924,7 +2210,7 @@ class SignedRelease(ReleaseFixture):
                 status, output = self.run_release(
                     stdin=typed + "\n" + EVERY_RETURN, **self.signed_settings()
                 )
-                self.assertEqual(status, 36, output)
+                self.assertEqual(status, 43, output)
                 self.assertIn("answered '{}'; only Return goes ahead".format(typed), output)
                 self.assertEqual(self.calls("wrangler"), [])
 
@@ -1966,12 +2252,12 @@ class GitHubFixture(ReleaseFixture):
     def assets(self) -> List[str]:
         """The archives as gh is given them: by name, from build/release, since gh reads a # in a
         path as the start of a label."""
-        return [RELEASE_NAME + ".dmg", RELEASE_NAME + ".zip"]
+        return [RELEASE_NAME + ".pkg", RELEASE_NAME + ".dmg", RELEASE_NAME + ".zip"]
 
 
 class TagAndGitHubRelease(GitHubFixture):
-    """After the feed: the annotated tag, made through GitHub's API after Return, then the GitHub
-    release after Return."""
+    """After the archives and before the root copies, the pointer and the feed: the annotated tag,
+    made through GitHub's API after Return, then the GitHub release after Return."""
 
     def test_a_release_tags_the_built_commit_on_github_and_creates_the_github_release(
         self,
@@ -1988,14 +2274,13 @@ class TagAndGitHubRelease(GitHubFixture):
             [line for line in self.calls("git") if " tag" in line or " push" in line], []
         )
         release = self.gh_release(*self.assets())
-        # The checks before the build; after the Return of the first upload and the feed, main and
-        # the tag again; after the tag's Return, the checks again, the tag object and its ref; the
-        # read back; after the release's Return, the read again; the release; the read once more,
-        # so a tag moved while the release was made is reported.
+        # The checks before the build; after the Return of the first upload, main and the tag
+        # again; after the tag's Return, the checks again, the tag object and its ref; the read
+        # back; after the release's Return, the read again; the release; the read once more, so a
+        # tag moved while the release was made is reported.
         self.assertEqual(
             self.calls("gh"),
             self.github_checks()
-            + self.rechecks()
             + self.rechecks()
             + self.tag_creation()
             + self.tag_checks()
@@ -2012,12 +2297,14 @@ class TagAndGitHubRelease(GitHubFixture):
             self.assertNotIn("fixture-token", handle.read() + output)
         self.assertFalse(os.path.exists(self.recovery_file()), "a finished release removes it")
         self.assertEqual(self.notes(), NIGHTLY_NOTES + "\n")
-        # The feed, then the tag, then the release.
+        # The package, then the tag, then the release, then the pointer.
         calls = self.calls()
-        feed = max(index for index, line in enumerate(calls) if "/index.xml " in line)
+        pkg = max(index for index, line in enumerate(calls) if "/" + PKG_OBJECT + " " in line)
         made = calls.index(self.tag_creation()[2])
-        self.assertLess(feed, made)
+        pointer = max(index for index, line in enumerate(calls) if "/latest.json " in line)
+        self.assertLess(pkg, made)
         self.assertLess(made, calls.index(release))
+        self.assertLess(calls.index(release), pointer)
         # The recovery file is named as soon as the tag is made, and the release command is
         # printed only once the tag is read back and judged.
         named = "{} has the commands that check the tag and make the release".format(
@@ -2041,17 +2328,33 @@ class TagAndGitHubRelease(GitHubFixture):
         self.assertEqual(status, 0, output)
         self.assertEqual(self.tags(self.origin), [TAG])
 
-    def test_no_dmg_attaches_only_the_zip(self) -> None:
-        status, output = self.run_release("--no-dmg", stdin="\n" * 5, **self.signed_settings())
+    def test_no_dmg_attaches_the_pkg_and_the_zip(self) -> None:
+        status, output = self.run_release("--no-dmg", stdin="\n" * 7, **self.signed_settings())
         self.assertEqual(status, 0, output)
-        self.assertEqual(self.released(), self.gh_release(RELEASE_NAME + ".zip"))
+        self.assertEqual(
+            self.released(), self.gh_release(RELEASE_NAME + ".pkg", RELEASE_NAME + ".zip")
+        )
 
-    def test_from_1_0_the_release_is_not_a_prerelease(self) -> None:
+    def set_version(self, version: str) -> None:
+        """build.sh's APP_VERSION and the package's version, which a release holds equal."""
         build_sh = os.path.join(self.root, "build.sh")
         with open(build_sh) as handle:
             script = handle.read()
         with open(build_sh, "w") as handle:
-            handle.write(script.replace('APP_VERSION="0.1.0"', 'APP_VERSION="1.0.0"'))
+            handle.write(script.replace('APP_VERSION="0.1.0"', 'APP_VERSION="{}"'.format(version)))
+        self.set_package_version(version)
+
+    def set_package_version(self, version: str) -> None:
+        build_info = os.path.join(self.root, "packaging", "build-info.plist")
+        with open(build_info) as handle:
+            text = handle.read()
+        with open(build_info, "w") as handle:
+            handle.write(
+                text.replace("<string>0.1.0</string>", "<string>{}</string>".format(version))
+            )
+
+    def test_from_1_0_the_release_is_not_a_prerelease(self) -> None:
+        self.set_version("1.0.0")
         with open(os.path.join(self.root, "CHANGELOG.md"), "w") as handle:
             section = "## [1.0.0] - 2026-12-25\n\n- `1.0.0 ({})`, stable.\n\n".format(BUILD)
             handle.write(CHANGELOG.replace("## [Unreleased]", section + "## [Unreleased]"))
@@ -2066,11 +2369,7 @@ class TagAndGitHubRelease(GitHubFixture):
     def test_a_semver_prerelease_version_is_a_prerelease_and_gh_runs_in_build_release(
         self,
     ) -> None:
-        build_sh = os.path.join(self.root, "build.sh")
-        with open(build_sh) as handle:
-            script = handle.read()
-        with open(build_sh, "w") as handle:
-            handle.write(script.replace('APP_VERSION="0.1.0"', 'APP_VERSION="1.0.0-rc.1"'))
+        self.set_version("1.0.0-rc.1")
         with open(os.path.join(self.root, "CHANGELOG.md"), "w") as handle:
             section = "## [1.0.0-rc.1] - 2026-12-25\n\n- `1.0.0-rc.1 ({})`.\n\n".format(BUILD)
             handle.write(CHANGELOG.replace("## [Unreleased]", section + "## [Unreleased]"))
@@ -2122,13 +2421,13 @@ class TagAndGitHubRelease(GitHubFixture):
 
 
 class TagChecks(GitHubFixture):
-    """What stops the tag or the release once the feed is live, and what the dry run prints."""
+    """What stops the tag or the release after the archives, and what the dry run prints."""
 
     def test_a_tag_on_github_that_names_another_commit_stops_before_the_release(self) -> None:
         status, output = self.run_release(
             stdin=EVERY_RETURN, FAKE_GH_TAGGED="0" * 40, **self.signed_settings()
         )
-        self.assertEqual(status, 42, output)
+        self.assertEqual(status, 47, output)
         self.assertIn("naming {}, not an annotated tag".format("0" * 40), output)
         self.assertIn(
             "gh api --hostname github.com -X DELETE repos/{}/git/refs/tags/{}".format(
@@ -2173,17 +2472,17 @@ class TagPrompts(GitHubFixture):
         for typed in ("", "no\n\n", " \n\n"):
             with self.subTest(typed=typed):
                 self.clear_recovery()
-                status, output = self.run_release(stdin="\n" * 5 + typed, **self.signed_settings())
-                self.assertEqual(status, 41, output)
+                status, output = self.run_release(stdin="\n" * 3 + typed, **self.signed_settings())
+                self.assertEqual(status, 46, output)
                 self.assertIn("no confirmation for the tag {}".format(TAG), output)
                 self.assertEqual(self.tags(self.origin), [])
                 self.assertNotIn("/git/tags ", "\n".join(self.calls("gh")))
 
     def test_ctrl_c_at_the_tag_prompt_stops_with_its_code_and_makes_no_tag(self) -> None:
         status, output = self.interrupt_release(
-            "\n" * 5, "Return to make the tag", **self.signed_settings()
+            "\n" * 3, "Return to make the tag", **self.signed_settings()
         )
-        self.assertEqual(status, 41, output)
+        self.assertEqual(status, 46, output)
         self.assertIn("no confirmation for the tag {}".format(TAG), output)
         self.assertEqual(self.tags(self.origin), [])
 
@@ -2193,8 +2492,8 @@ class TagPrompts(GitHubFixture):
         def tag_meanwhile() -> None:
             self.tag_on_github()
 
-        status, output = self.return_after("\n" * 5, "Return to make the tag", tag_meanwhile)
-        self.assertEqual(status, 41, output)
+        status, output = self.return_after("\n" * 3, "Return to make the tag", tag_meanwhile)
+        self.assertEqual(status, 46, output)
         self.assertIn("GitHub has a tag {} now".format(TAG), output)
         self.assertNotIn("/git/tags ", "\n".join(self.calls("gh")))
         self.git("-C", self.origin, "tag", "-d", TAG)
@@ -2206,8 +2505,8 @@ class TagPrompts(GitHubFixture):
             other = self.git("-C", self.origin, "commit-tree", tree, "-m", "another history")
             self.git("-C", self.origin, "update-ref", "refs/heads/main", other)
 
-        status, output = self.return_after("\n" * 5, "Return to make the tag", main_moves)
-        self.assertEqual(status, 41, output)
+        status, output = self.return_after("\n" * 3, "Return to make the tag", main_moves)
+        self.assertEqual(status, 46, output)
         self.assertIn("no longer shows", output)
         self.assertEqual(self.tags(self.origin), [])
         self.assertNotIn("/git/tags ", "\n".join(self.calls("gh")))
@@ -2220,7 +2519,7 @@ class TagMadeAndRead(GitHubFixture):
         status, output = self.run_release(
             stdin=EVERY_RETURN, FAKE_GH_TAG_OBJECT_FAIL="1", **self.signed_settings()
         )
-        self.assertEqual(status, 41, output)
+        self.assertEqual(status, 46, output)
         self.assertIn("GitHub made no tag object for {}".format(TAG), output)
         self.assertNotIn("/git/refs ", "\n".join(self.calls("gh")))
         os.remove(self.log)
@@ -2228,7 +2527,7 @@ class TagMadeAndRead(GitHubFixture):
         status, output = self.run_release(
             stdin=EVERY_RETURN, FAKE_GH_REF_FAIL="1", **self.signed_settings()
         )
-        self.assertEqual(status, 41, output)
+        self.assertEqual(status, 46, output)
         self.assertIn("GitHub made no ref for the tag object", output)
         self.assertEqual(self.tags(self.origin), [])
         self.assertNotIn("release create", "\n".join(self.calls("gh")))
@@ -2237,7 +2536,7 @@ class TagMadeAndRead(GitHubFixture):
         status, output = self.run_release(
             stdin=EVERY_RETURN, FAKE_GH_REF_LIGHTWEIGHT="1", **self.signed_settings()
         )
-        self.assertEqual(status, 42, output)
+        self.assertEqual(status, 47, output)
         commit = self.git("rev-parse", "HEAD")
         self.assertIn("is a commit naming {}, not an annotated tag".format(commit), output)
         self.assertNotIn("release create", "\n".join(self.calls("gh")))
@@ -2256,13 +2555,13 @@ class TagMadeAndRead(GitHubFixture):
         status, output = self.run_release(
             stdin=EVERY_RETURN, FAKE_GH_FLAKY_READS="3", **self.signed_settings()
         )
-        self.assertEqual(status, 42, output)
+        self.assertEqual(status, 47, output)
         self.assertIn("was made on GitHub and could not be read back", output)
         reads = [line for line in self.calls("gh") if "/git/ref/tags/" in line]
         self.assertEqual(
             len(reads),
-            4 + 3,
-            "absent before, at the first upload, the feed and the tag; three tries",
+            3 + 3,
+            "absent before, at the first upload and at the tag; three tries",
         )
         # --verify-tag asks only that a tag of the name exists, so a tag that was not read is never
         # followed by a bare release command: the recovery file's tag check goes before its own.
@@ -2273,25 +2572,21 @@ class TagMadeAndRead(GitHubFixture):
         self.assertIn("commands that finish this release are in " + self.recovery_file(), output)
 
     def test_a_declined_or_failed_release_keeps_the_tag_and_names_the_recovery(self) -> None:
-        status, output = self.run_release(stdin="\n" * 6, **self.signed_settings())
-        self.assertEqual(status, 43, output)
+        status, output = self.run_release(stdin="\n" * 4, **self.signed_settings())
+        self.assertEqual(status, 48, output)
         self.assertIn("no confirmation for the GitHub release {}".format(TAG), output)
         self.assertIn("gh release create {} {}".format(TAG, " ".join(self.assets())), output)
         self.assertEqual(self.tags(self.origin), [TAG])
         self.assertEqual(
             self.calls("gh"),
-            self.github_checks()
-            + self.rechecks()
-            + self.rechecks()
-            + self.tag_creation()
-            + self.tag_checks(),
+            self.github_checks() + self.rechecks() + self.tag_creation() + self.tag_checks(),
         )
         self.git("-C", self.origin, "tag", "-d", TAG)
         self.clear_recovery()
         status, output = self.run_release(
             stdin=EVERY_RETURN, FAKE_GH_RELEASE_EXIT="1", **self.signed_settings()
         )
-        self.assertEqual(status, 43, output)
+        self.assertEqual(status, 48, output)
         self.assertIn(
             "gh could not create the release {}; the tag is on GitHub, and the release is made "
             "with: (cd {} && gh release create {} {}".format(
@@ -2320,7 +2615,7 @@ class FirstUploadAndRecovery(GitHubFixture):
 
     def test_a_declined_later_upload_names_what_is_on_r2_and_the_recovery_file(self) -> None:
         status, output = self.run_release(stdin="\nno\n", **self.signed_settings())
-        self.assertEqual(status, 37, output)
+        self.assertEqual(status, 44, output)
         self.assertIn(
             "no confirmation for {}; {} not uploaded; on R2 already: {}; {} has the "
             "commands".format(DMG_OBJECT, DMG_OBJECT, ZIP_OBJECT, self.recovery_file()),
@@ -2328,7 +2623,7 @@ class FirstUploadAndRecovery(GitHubFixture):
         )
         self.assertNotIn("nothing uploaded", output)
 
-    def test_a_token_running_out_at_the_first_upload_or_the_feed_stops_that_upload(self) -> None:
+    def test_a_token_running_out_at_the_first_upload_stops_it(self) -> None:
         # Three hours left before the build; at the prompt, the clock moves on to a minute before.
         expires = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)
 
@@ -2337,10 +2632,7 @@ class FirstUploadAndRecovery(GitHubFixture):
                 handle.write(str(3 * 3600 - 60))
             os.write(terminal, b"\n\x04")
 
-        for stdin, prompt, code, uploads in (
-            ("", "Return to upload " + ZIP_OBJECT, 36, 0),
-            ("\n" * 4, "Return to upload index.xml", 40, 4),
-        ):
+        for stdin, prompt, code, uploads in (("", "Return to upload " + ZIP_OBJECT, 43, 0),):
             with self.subTest(code=code):
                 status, output = self.release_at_prompt(
                     stdin,
@@ -2360,7 +2652,7 @@ class FirstUploadAndRecovery(GitHubFixture):
     def test_the_first_upload_asks_github_again_after_its_return(self) -> None:
         # A tag made, or main moved, while the first upload's prompt waits: nothing is uploaded.
         status, output = self.return_after("", "Return to upload releases/", self.tag_on_github)
-        self.assertEqual(status, 36, output)
+        self.assertEqual(status, 43, output)
         self.assertIn("nothing uploaded, since GitHub has a tag {} now".format(TAG), output)
         self.assertEqual(self.calls("wrangler"), [])
         self.assertFalse(os.path.exists(self.recovery_file()))
@@ -2372,7 +2664,7 @@ class FirstUploadAndRecovery(GitHubFixture):
             self.git("-C", self.origin, "update-ref", "refs/heads/main", other)
 
         status, output = self.return_after("", "Return to upload releases/", main_moves)
-        self.assertEqual(status, 36, output)
+        self.assertEqual(status, 43, output)
         self.assertIn("no longer shows", output)
         self.assertEqual(self.calls("wrangler"), [])
 
@@ -2386,7 +2678,7 @@ class FirstUploadAndRecovery(GitHubFixture):
 
         # The write fails: a folder where the file is written.
         status, output = self.return_after("", "Return to upload releases/", partial_is_a_folder)
-        self.assertEqual(status, 36, output)
+        self.assertEqual(status, 43, output)
         self.assertIn(
             "nothing uploaded, since {} could not be written".format(self.recovery_file()), output
         )
@@ -2398,7 +2690,7 @@ class FirstUploadAndRecovery(GitHubFixture):
         status, output = self.run_release(
             stdin=EVERY_RETURN, FAKE_MV_FAIL="recovery.txt.partial", **self.signed_settings()
         )
-        self.assertEqual(status, 36, output)
+        self.assertEqual(status, 43, output)
         self.assertIn("nothing uploaded, since", output)
         self.assertEqual(self.calls("wrangler"), [])
         self.assertFalse(os.path.exists(self.recovery_file()))
@@ -2406,46 +2698,21 @@ class FirstUploadAndRecovery(GitHubFixture):
 
     def test_the_release_names_the_built_commit_as_its_target(self) -> None:
         commit = self.git("rev-parse", "HEAD")
-        status, output = self.run_release(stdin="\n" * 4, **self.signed_settings())
-        self.assertEqual(status, 40, output)
-        self.assertIn("--verify-tag --target {} ".format(commit), self.recovery_lines()[-2])
-
-    def test_the_feed_asks_github_again_after_its_return(self) -> None:
-        # A tag made, or main moved, while the feed's prompt waits: the feed is never made live
-        # for a tag that cannot be made, and the four uploads before it stay as they are.
-        def main_moves() -> None:
-            tree = self.git("rev-parse", "HEAD^{tree}")
-            other = self.git("-C", self.origin, "commit-tree", tree, "-m", "another history")
-            self.git("-C", self.origin, "update-ref", "refs/heads/main", other)
-
-        for change, says in (
-            (self.tag_on_github, "since GitHub has a tag {} now".format(TAG)),
-            (main_moves, "since GitHub's main no longer shows"),
-        ):
-            with self.subTest(says=says):
-                status, output = self.return_after("\n" * 4, "Return to upload index.xml", change)
-                self.assertEqual(status, 40, output)
-                self.assertIn("index.xml not uploaded; on R2 already: ", output)
-                self.assertIn(says, output)
-                uploads = self.calls("wrangler")
-                self.assertEqual(len(uploads), 4, output)
-                self.assertFalse(any("index.xml" in line for line in uploads), uploads)
-                self.assertNotIn("/git/tags ", "\n".join(self.calls("gh")))
-                self.clear_recovery()
-                os.remove(self.log)
-                if TAG in self.tags(self.origin):
-                    self.git("-C", self.origin, "tag", "-d", TAG)
+        status, output = self.run_release(stdin="\n" * 8, **self.signed_settings())
+        self.assertEqual(status, 52, output)
+        release = next(line for line in self.recovery_lines() if "gh release create" in line)
+        self.assertIn("--verify-tag --target {} ".format(commit), release)
 
     def test_the_recovery_file_has_every_command_that_finishes_the_release(self) -> None:
         commit = self.git("rev-parse", "HEAD")
         # Declined at the first upload: nothing uploaded, so no recovery file and no suffix.
         status, output = self.run_release(stdin="", **self.signed_settings())
-        self.assertEqual(status, 36, output)
+        self.assertEqual(status, 43, output)
         self.assertFalse(os.path.exists(self.recovery_file()))
         self.assertNotIn("built commit", output)
         # Declined at the feed: every later stop names the built commit and the file.
-        status, output = self.run_release(stdin="\n" * 4, **self.signed_settings())
-        self.assertEqual(status, 40, output)
+        status, output = self.run_release(stdin="\n" * 8, **self.signed_settings())
+        self.assertEqual(status, 52, output)
         self.assertIn(
             "[built commit {}; the commands that finish this release are in {}".format(
                 commit, self.recovery_file()
@@ -2456,60 +2723,58 @@ class FirstUploadAndRecovery(GitHubFixture):
         self.assertIn(commit, lines[0])
         self.assertTrue(lines[0].startswith("echo '"), lines[0])
         self.assertEqual([line for line in lines if line.lstrip().startswith("#")], [])
-        self.assertEqual(len([line for line in lines if " r2 object put " in line]), 5)
-        # Pasted whole into the operator's zsh, with HEAD moved on: every upload again, the tag
-        # on the commit the file names, then the release.
+        self.assertEqual(len([line for line in lines if " r2 object put " in line]), 7)
+        # Pasted whole into the operator's zsh, with HEAD moved on: the archives again, the tag
+        # on the commit the file names, the release, then the copies, the pointer and the feed.
         with open(os.path.join(self.root, "build.sh"), "a") as handle:
             handle.write("# a later commit\n")
         self.commit_and_push("a later commit")
         os.remove(self.log)
         pasted = self.paste_into_zsh(lines)
         self.assertNotIn("quote>", pasted)
-        self.assertEqual(len(self.calls("wrangler")), 5, pasted)
+        self.assertEqual(len(self.calls("wrangler")), 7, pasted)
         self.assertEqual(self.git("-C", self.origin, "cat-file", "-t", TAG), "tag")
         self.assertEqual(self.git("-C", self.origin, "rev-parse", TAG + "^{commit}"), commit)
         self.assertEqual(self.released(), self.gh_release(*self.assets(), commit=commit), pasted)
 
     def test_a_failed_upload_in_the_recovery_file_stops_the_uploads_after_it(self) -> None:
-        status, output = self.run_release(stdin="\n" * 4, **self.signed_settings())
-        self.assertEqual(status, 40, output)
-        uploads = [line for line in self.recovery_lines() if " r2 object put " in line]
+        status, output = self.run_release(stdin="\n" * 8, **self.signed_settings())
+        self.assertEqual(status, 52, output)
+        lines = self.recovery_lines()
         os.remove(self.log)
-        # The disk image's second upload fails: the pointer and the feed after it never run.
+        # The disk image's upload fails: the package, the copies, the pointer and the feed after
+        # it never run.
         pasted = self.paste_into_zsh(
-            ["export FAKE_WRANGLER_FAIL_ON=" + BUCKET + "/Downtimer.dmg"] + uploads
+            ["export FAKE_WRANGLER_FAIL_ON=" + BUCKET + "/" + DMG_OBJECT] + lines
         )
         uploaded = [line.split(" ")[4] for line in self.calls("wrangler")]
-        self.assertEqual(
-            uploaded,
-            [BUCKET + "/" + ZIP_OBJECT, BUCKET + "/" + DMG_OBJECT, BUCKET + "/Downtimer.dmg"],
-            pasted,
-        )
+        self.assertEqual(uploaded, [BUCKET + "/" + ZIP_OBJECT, BUCKET + "/" + DMG_OBJECT], pasted)
 
     def test_a_whole_recovery_file_pasted_with_a_failed_upload_makes_no_tag_or_release(
         self,
     ) -> None:
-        status, output = self.run_release(stdin="\n" * 4, **self.signed_settings())
-        self.assertEqual(status, 40, output)
+        # Stopped at the tag's prompt, so the tag and the release are the file's to make.
+        status, output = self.run_release(stdin="\n" * 3, **self.signed_settings())
+        self.assertEqual(status, 46, output)
         lines = self.recovery_lines()
         os.remove(self.log)
         pasted = self.paste_into_zsh(
-            ["export FAKE_WRANGLER_FAIL_ON=" + BUCKET + "/Downtimer.dmg"] + lines
+            ["export FAKE_WRANGLER_FAIL_ON=" + BUCKET + "/" + DMG_OBJECT] + lines
         )
         made = "\n".join(self.calls("gh"))
         self.assertNotIn("/git/tags ", made, pasted)
         self.assertNotIn("/git/refs ", made, pasted)
         self.assertNotIn("release create", made, pasted)
         self.assertEqual(self.tags(self.origin), [])
-        # With the tag already on GitHub, as a 41 leaves it, the release line is skipped too.
+        # With the tag already on GitHub, as a 47 leaves it, the release line is skipped too.
         self.tag_on_github()
-        self.paste_into_zsh(["export FAKE_WRANGLER_FAIL_ON=" + BUCKET + "/Downtimer.dmg"] + lines)
+        self.paste_into_zsh(["export FAKE_WRANGLER_FAIL_ON=" + BUCKET + "/" + DMG_OBJECT] + lines)
         self.assertNotIn("release create", "\n".join(self.calls("gh")))
         self.git("-C", self.origin, "tag", "-d", TAG)
         # Pasted again once the upload works, in the same shell: everything runs.
         os.remove(self.log)
         pasted = self.paste_into_zsh(
-            ["export FAKE_WRANGLER_FAIL_ON=" + BUCKET + "/Downtimer.dmg"]
+            ["export FAKE_WRANGLER_FAIL_ON=" + BUCKET + "/" + DMG_OBJECT]
             + lines
             + ["unset FAKE_WRANGLER_FAIL_ON"]
             + lines[1:]
@@ -2523,7 +2788,7 @@ class FirstUploadAndRecovery(GitHubFixture):
         status, output = self.run_release(
             stdin=EVERY_RETURN, FAKE_GH_REF_FAIL="1", **self.signed_settings()
         )
-        self.assertEqual(status, 41, output)
+        self.assertEqual(status, 46, output)
         self.assertIn("docs/releasing.md's row for this exit", output)
         self.assertNotIn("rerun", output)
         lines = self.recovery_lines()
@@ -2542,11 +2807,12 @@ class FirstUploadAndRecovery(GitHubFixture):
     def test_the_recovery_release_line_refuses_a_tag_that_is_not_annotated_on_the_commit(
         self,
     ) -> None:
-        status, output = self.run_release(stdin="\n" * 5, **self.signed_settings())
-        self.assertEqual(status, 41, output)
+        status, output = self.run_release(stdin="\n" * 3, **self.signed_settings())
+        self.assertEqual(status, 46, output)
         lines = self.recovery_lines()
         # The tag check and the release.
-        release = lines[-3:-1]
+        made = next(index for index, line in enumerate(lines) if "gh release create" in line)
+        release = lines[made - 1 : made + 1]
         # Lightweight, on the very commit: --verify-tag alone would release it.
         self.git("-C", self.origin, "tag", TAG, self.git("rev-parse", "HEAD"))
         os.remove(self.log)
@@ -2560,8 +2826,8 @@ class FirstUploadAndRecovery(GitHubFixture):
         self.assertEqual(self.released(), self.gh_release(*self.assets()), pasted)
 
     def test_no_run_empties_build_release_while_a_recovery_file_is_there(self) -> None:
-        status, output = self.run_release(stdin="\n" * 6, **self.signed_settings())
-        self.assertEqual(status, 43, output)
+        status, output = self.run_release(stdin="\n" * 4, **self.signed_settings())
+        self.assertEqual(status, 48, output)
         # A release with this build number is refused before this, by its tag on GitHub.
         for arguments in (("--dry-run",), ("--local",)):
             with self.subTest(arguments=arguments):
@@ -2611,8 +2877,8 @@ class GitHubToken(GitHubFixture):
             os.write(terminal, b"\n\x04")
 
         for stdin, prompt, code, said in (
-            ("\n" * 5, "Return to make the tag", 41, "no tag made"),
-            ("\n" * 6, "Return to create the GitHub release", 43, "no release made"),
+            ("\n" * 3, "Return to make the tag", 46, "no tag made"),
+            ("\n" * 4, "Return to create the GitHub release", 48, "no release made"),
         ):
             with self.subTest(code=code):
                 status, output = self.release_at_prompt(
@@ -2628,7 +2894,7 @@ class GitHubToken(GitHubFixture):
                 self.assertNotIn("release create", "\n".join(self.calls("gh")))
                 os.remove(self.origin + ".clock")
                 self.clear_recovery()
-                if code == 41:
+                if code == 46:
                     self.assertNotIn("/git/tags ", "\n".join(self.calls("gh")))
                 os.remove(self.log)
 
@@ -2707,30 +2973,30 @@ class ReleaseStep(GitHubFixture):
             os.remove(self.release_path(RELEASE_NAME + ".dmg"))
 
         status, output = self.return_after(
-            "\n" * 6, "Return to create the GitHub release", dmg_goes
+            "\n" * 4, "Return to create the GitHub release", dmg_goes
         )
-        self.assertEqual(status, 43, output)
+        self.assertEqual(status, 48, output)
         self.assertIn(RELEASE_NAME + ".dmg, one of its archives, is missing", output)
         self.assertNotIn("release create", "\n".join(self.calls("gh")))
 
     def test_ctrl_c_while_github_is_asked_stops_with_the_steps_code_and_line(self) -> None:
         status, output = self.interrupt_release(
-            "\n" * 6, "fake gh: waiting in tags", FAKE_GH_SLOW="tags", **self.signed_settings()
+            "\n" * 4, "fake gh: waiting in tags", FAKE_GH_SLOW="tags", **self.signed_settings()
         )
-        self.assertEqual(status, 41, output)
+        self.assertEqual(status, 46, output)
         self.assertIn(
-            "FATAL (exit 41): interrupted while the tag {} was being made".format(TAG), output
+            "FATAL (exit 46): interrupted while the tag {} was being made".format(TAG), output
         )
         self.clear_recovery()
         os.remove(self.log)
         status, output = self.interrupt_release(
-            "\n" * 7,
+            "\n" * 5,
             "fake gh: waiting in release",
             FAKE_GH_SLOW="release",
             **self.signed_settings(),
         )
-        self.assertEqual(status, 43, output)
-        self.assertIn("FATAL (exit 43): interrupted while gh release create ran", output)
+        self.assertEqual(status, 48, output)
+        self.assertIn("FATAL (exit 48): interrupted while gh release create ran", output)
         self.assertIn("gh release view {} --repo github.com/{}".format(TAG, GITHUB_REPO), output)
 
     def test_a_404_reading_the_tag_after_the_release_is_retried_not_called_moved(self) -> None:
@@ -2747,9 +3013,9 @@ class ReleaseStep(GitHubFixture):
         status, output = self.run_release(
             stdin=EVERY_RETURN, FAKE_RM_FAIL="recovery.txt", **self.signed_settings()
         )
-        self.assertEqual(status, 43, output)
+        self.assertEqual(status, 52, output)
         self.assertIn(
-            "the release {} is made and published, and {} could not be removed".format(
+            "the release {} is finished, and {} could not be removed".format(
                 TAG, self.recovery_file()
             ),
             output,
@@ -2759,7 +3025,7 @@ class ReleaseStep(GitHubFixture):
         status, output = self.run_release(
             stdin=EVERY_RETURN, FAKE_GH_READS_FAIL_AFTER_RELEASE="1", **self.signed_settings()
         )
-        self.assertEqual(status, 43, output)
+        self.assertEqual(status, 48, output)
         self.assertIn(
             "GitHub could not be asked whether it is published and its tag unchanged", output
         )
@@ -2773,15 +3039,17 @@ class ReleaseStep(GitHubFixture):
         status, output = self.run_release(
             stdin=EVERY_RETURN, FAKE_GH_RELEASE_DRAFT="1", **self.signed_settings()
         )
-        self.assertEqual(status, 43, output)
+        self.assertEqual(status, 48, output)
         self.assertIn("the release {} is a draft".format(TAG), output)
         self.assertIn("--clobber", output)
         self.assertTrue(os.path.exists(self.recovery_file()), "the recovery file is kept")
         lines = self.recovery_lines()
-        self.assertIn("/build/release && gh release create", lines[-2])
+        made = next(index for index, line in enumerate(lines) if "gh release create" in line)
+        self.assertIn("/build/release && gh release create", lines[made])
+        finish = lines[made + 1]
         os.remove(self.log)
-        # The view line says it is a draft; the last line finishes it.
-        pasted = self.paste_into_zsh([lines[-4], lines[-1]])
+        # The view line says it is a draft; the line after the release finishes it.
+        pasted = self.paste_into_zsh([lines[made - 2], finish])
         self.assertIn('"isDraft": true', pasted)
         calls = self.calls("gh")
         self.assertIn(
@@ -2797,15 +3065,15 @@ class ReleaseStep(GitHubFixture):
         )
         with open(self.origin + ".release") as handle:
             self.assertEqual(handle.read().strip(), "false")
-        # On a published release the last line does nothing.
+        # On a published release that line does nothing.
         os.remove(self.log)
-        self.paste_into_zsh([lines[-1]])
+        self.paste_into_zsh([finish])
         self.assertNotIn("release upload", "\n".join(self.calls("gh")))
 
     def test_ctrl_c_between_a_steps_return_and_its_operation_stops_with_its_code(self) -> None:
         for stdin, prompt, code in (
-            ("", "Return to upload " + ZIP_OBJECT, 36),
-            ("\n" * 5, "Return to make the tag", 41),
+            ("", "Return to upload " + ZIP_OBJECT, 43),
+            ("\n" * 3, "Return to make the tag", 46),
         ):
             with self.subTest(code=code):
                 status, output = self.interrupt_after_return(stdin, prompt, "compare")
@@ -2819,25 +3087,25 @@ class ReleaseStep(GitHubFixture):
                 if os.path.exists(self.recovery_file()):
                     self.clear_recovery()
         status, output = self.interrupt_after_return(
-            "\n" * 6, "Return to create the GitHub release", "readback"
+            "\n" * 4, "Return to create the GitHub release", "readback"
         )
-        self.assertEqual(status, 43, output)
+        self.assertEqual(status, 48, output)
         self.assertIn(
-            "FATAL (exit 43): interrupted after Return, before the GitHub release {}".format(TAG),
+            "FATAL (exit 48): interrupted after Return, before the GitHub release {}".format(TAG),
             output,
         )
         self.assertNotIn("release create", "\n".join(self.calls("gh")))
 
-    def test_ctrl_c_while_the_tag_is_read_back_stops_with_42(self) -> None:
+    def test_ctrl_c_while_the_tag_is_read_back_stops_with_47(self) -> None:
         status, output = self.interrupt_release(
-            "\n" * 6,
+            "\n" * 4,
             "fake gh: waiting in readback",
             FAKE_GH_SLOW="readback",
             **self.signed_settings(),
         )
-        self.assertEqual(status, 42, output)
+        self.assertEqual(status, 47, output)
         self.assertIn(
-            "FATAL (exit 42): interrupted while the tag {} was read back".format(TAG), output
+            "FATAL (exit 47): interrupted while the tag {} was read back".format(TAG), output
         )
         self.assertIn("built commit", output)
 
@@ -2845,9 +3113,9 @@ class ReleaseStep(GitHubFixture):
         status, output = self.run_release(
             stdin=EVERY_RETURN, FAKE_GH_RELEASE_DROPS_ASSET="1", **self.signed_settings()
         )
-        self.assertEqual(status, 43, output)
+        self.assertEqual(status, 48, output)
         self.assertIn(
-            "the release {} is published without {}.dmg. Attach the archives with".format(
+            "the release {} is published without {}.pkg. Attach the archives with".format(
                 TAG, RELEASE_NAME
             ),
             output,
@@ -2880,16 +3148,15 @@ class ReleaseStep(GitHubFixture):
                 for name in (".release", ".release.assets"):
                     os.remove(self.origin + name)
 
-    def test_ctrl_c_while_the_recovery_file_is_removed_stops_with_43(self) -> None:
-        # The release step's trap stays through its judgements and the recovery file's removal.
+    def test_ctrl_c_while_the_recovery_file_is_removed_stops_with_52(self) -> None:
+        # The feed's upload ends the release, and its code covers the recovery file's removal.
         status, output = self.interrupt_release(
             EVERY_RETURN, "fake rm: waiting", FAKE_RM_SLOW="recovery.txt", **self.signed_settings()
         )
-        self.assertEqual(status, 43, output)
+        self.assertEqual(status, 52, output)
         self.assertIn(
-            "FATAL (exit 43): interrupted while the release {} was checked; it was made".format(
-                TAG
-            ),
+            "FATAL (exit 52): interrupted while the recovery file was removed; the release is "
+            "finished",
             output,
         )
 
@@ -2897,7 +3164,7 @@ class ReleaseStep(GitHubFixture):
         status, output = self.run_release(
             stdin=EVERY_RETURN, FAKE_GH_RELEASE_MOVES_TAG="1", **self.signed_settings()
         )
-        self.assertEqual(status, 43, output)
+        self.assertEqual(status, 48, output)
         self.assertIn(
             "the release {} was made, and the tag on GitHub is no longer".format(TAG), output
         )
@@ -2911,9 +3178,9 @@ class ReleaseStep(GitHubFixture):
             self.git("-C", self.origin, "tag", "-f", TAG, self.git("rev-parse", "HEAD"))
 
         status, output = self.return_after(
-            "\n" * 6, "Return to create the GitHub release", lightweight
+            "\n" * 4, "Return to create the GitHub release", lightweight
         )
-        self.assertEqual(status, 43, output)
+        self.assertEqual(status, 48, output)
         self.assertIn(
             "is a commit naming {}, not an annotated tag".format(self.git("rev-parse", "HEAD")),
             output,
@@ -2926,9 +3193,9 @@ class ReleaseStep(GitHubFixture):
             self.git("-C", self.origin, "tag", "-d", TAG)
 
         status, output = self.return_after(
-            "\n" * 6, "Return to create the GitHub release", tag_goes
+            "\n" * 4, "Return to create the GitHub release", tag_goes
         )
-        self.assertEqual(status, 43, output)
+        self.assertEqual(status, 48, output)
         self.assertIn(
             "since the tag {} is gone from GitHub; make it with the recovery".format(TAG), output
         )
@@ -2941,9 +3208,9 @@ class ReleaseStep(GitHubFixture):
                 pass
 
         status, output = self.return_after(
-            "\n" * 6, "Return to create the GitHub release", github_fails
+            "\n" * 4, "Return to create the GitHub release", github_fails
         )
-        self.assertEqual(status, 43, output)
+        self.assertEqual(status, 48, output)
         self.assertIn("could not be read (gh: Service Unavailable (HTTP 503))", output)
         self.assertNotIn("-X DELETE", output)
 
@@ -2954,9 +3221,9 @@ class ReleaseStep(GitHubFixture):
             self.git("-C", self.origin, "tag", "-f", TAG, other)
 
         status, output = self.return_after(
-            "\n" * 6, "Return to create the GitHub release", tag_moves
+            "\n" * 4, "Return to create the GitHub release", tag_moves
         )
-        self.assertEqual(status, 43, output)
+        self.assertEqual(status, 48, output)
         self.assertIn("is a commit naming", output)
         self.assertIn("then make it with the recovery file's two tag lines", output)
         self.assertNotIn("release create", "\n".join(self.calls("gh")))
@@ -2982,9 +3249,10 @@ class Local(ReleaseFixture):
         name = "Downtimer-0.1.0-20261225.0100"
         self.assertTrue(os.path.isfile(self.release_path(name + ".zip")))
         self.assertTrue(os.path.isfile(self.release_path(name + ".dmg")))
+        self.assertTrue(os.path.isfile(self.release_path(name + ".pkg")))
         self.assertIn("local build finished " + name, output)
         submitted = [line for line in self.calls("xcrun") if " submit " in line]
-        self.assertEqual(len(submitted), 2, "the app and the dmg are notarized")
+        self.assertEqual(len(submitted), 3, "the app, the dmg and the pkg are notarized")
         self.assertEqual(self.calls("wrangler"), [])
         self.assertEqual(self.calls("gh"), [])
         self.assertEqual(self.calls("curl"), [], "the live feed is not read")
@@ -3043,17 +3311,20 @@ class TheExitCodesClimb(unittest.TestCase):
                 ("recovery.txt", "curl -q -sI", "never a release command"),
                 ("the message has the",),
             ),
-            36: (("main", "a tag of the name", "after its Return", "recovery file"), ()),
-            40: (("main", "a tag of the name", "after its Return", "300 seconds"), ()),
-            41: (("after Return", "no tag object or no ref", "Ctrl-C"), ("gh release create",)),
-            42: (
+            43: (("main", "a tag of the name", "after its Return", "recovery file"), ()),
+            46: (
+                ("main", "a tag of the name", "after Return", "no tag object or no ref", "Ctrl-C"),
+                ("gh release create",),
+            ),
+            47: (
                 ("three tries", "recovery file's tag check", "never a bare `gh release create`"),
                 ("the message has the recovery", "command above"),
             ),
-            43: (
-                ("tag stays on GitHub", "Ctrl-C", "a draft", "recovery file could not be removed"),
+            48: (
+                ("tag stays on GitHub", "Ctrl-C", "a draft"),
                 ("the message has the `gh release create` command",),
             ),
+            52: (("index.xml", "recovery file could not be removed", "Ctrl-C"), ()),
         }
         for code, (required, forbidden) in wording.items():
             with self.subTest(row=code):
@@ -3127,19 +3398,28 @@ class TheExitCodesClimb(unittest.TestCase):
             28: ("stapler staple",),
             29: ("stapler validate",),
             30: ("--type open",),
-            31: ("R2: curl",),
-            32: ("404 empty",),
-            33: ("anything else",),
-            34: ("--feed index.xml",),
-            35: ("latest.json",),
-            36: ("tag absent", " zip "),
-            37: (" dmg ",),
-            38: (" Downtimer.dmg ",),
-            39: (" latest.json ",),
-            40: (" index.xml ",),
-            41: ("tag absent", "POST git/"),
-            42: ("three tries: an annotated tag",),
-            43: ("archives are there", "gh release create", "not a draft"),
+            31: ("pkgbuild", "productbuild", "Distribution"),
+            32: ("productsign",),
+            33: ("notarytool submit",),
+            34: ("status Accepted",),
+            35: ("stapler staple",),
+            36: ("stapler validate",),
+            37: ("--type install",),
+            38: ("R2: curl",),
+            39: ("404 empty",),
+            40: ("anything else",),
+            41: ("--feed index.xml",),
+            42: ("latest.json",),
+            43: ("tag absent", " zip "),
+            44: (" dmg ",),
+            45: (" pkg ",),
+            46: ("tag absent", "POST git/"),
+            47: ("three tries: an annotated tag",),
+            48: ("archives are there", "gh release create", "not a draft"),
+            49: (" Downtimer.dmg ",),
+            50: (" Downtimer.pkg ",),
+            51: (" latest.json ",),
+            52: (" index.xml ",),
         }
         self.assertEqual(sorted(step_phrases), codes)
         for code, phrases in step_phrases.items():

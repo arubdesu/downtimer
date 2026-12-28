@@ -269,7 +269,8 @@ class ToolTests(unittest.TestCase):
         status, output, errors = self.remove("20261226.1050")
         self.assertEqual((status, errors), (0, ""))
         self.assertIn("the newest now build 20261226.0149", output)
-        self.assertIn("releases/latest.json and Downtimer.dmg may still name it", output)
+        still = "releases/latest.json, Downtimer.dmg and Downtimer.pkg may still name it"
+        self.assertIn(still, output)
         with open(self.feed) as handle:
             after = handle.read()
         removed = before[
@@ -314,6 +315,7 @@ class ToolTests(unittest.TestCase):
             ["--archive", self.archive, "--url", FIXTURE_URL],
             ["--key", self.key, "--archive", self.archive, "--url", FIXTURE_URL, "--pointer", "x"],
             ["--remove", "20261226.1050", "--pointer-dmg"],
+            ["--remove", "20261226.1050", "--pointer-pkg"],
         )
         for arguments in usage_errors:
             with (
@@ -354,13 +356,15 @@ class ToolTests(unittest.TestCase):
         self.publish("20261226.0149", self.versioned("20261226.0149"))
         self.publish("20261227.0900", self.versioned("20261227.0900"))
         pointer = self.path("latest.json")
-        status, output, errors = self.remove("20261227.0900", "--pointer", pointer, "--pointer-dmg")
+        status, output, errors = self.remove(
+            "20261227.0900", "--pointer", pointer, "--pointer-dmg", "--pointer-pkg"
+        )
         self.assertEqual((status, errors), (0, ""))
-        self.assertIn("Downtimer.dmg may still name it", output)
-        self.assertNotIn("latest.json and", output)
+        self.assertIn("Downtimer.dmg and Downtimer.pkg may still name it", output)
+        self.assertNotIn("latest.json,", output)
         folder = "/releases/0.2.0/20261226.1050/Downtimer-0.2.0-20261226.1050"
         expected = '{{"version": "0.2.0", "build": "20261226.1050", '
-        expected += '"zip": "{0}.zip", "dmg": "{0}.dmg"}}\n'
+        expected += '"zip": "{0}.zip", "dmg": "{0}.dmg", "pkg": "{0}.pkg"}}\n'
         with open(pointer) as handle:
             self.assertEqual(handle.read(), expected.format(folder))
 
@@ -369,7 +373,7 @@ class ToolTests(unittest.TestCase):
         pointer = self.path("latest.json")
         self.assertEqual(self.remove("20261226.1050", "--pointer", pointer)[0], 0)
         with open(pointer) as handle:
-            self.assertTrue(handle.read().endswith('"dmg": null}\n'))
+            self.assertTrue(handle.read().endswith('"dmg": null, "pkg": null}\n'))
 
     def test_a_flat_newest_build_gets_no_pointer_and_the_feed_is_kept(self) -> None:
         self.publish("20261212.1200", FIXTURE_URL)

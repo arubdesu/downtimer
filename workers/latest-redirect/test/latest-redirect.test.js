@@ -8,6 +8,7 @@ import worker, { latestRedirect, POINTER_KEY } from "../src/latest-redirect.js";
 const ORIGIN = "https://upd8s.downtimer.jp.net";
 const ZIP = "/releases/0.2.0/20261226.0700/Downtimer-0.2.0-20261226.0700.zip";
 const DMG = "/releases/0.2.0/20261226.0700/Downtimer-0.2.0-20261226.0700.dmg";
+const PKG = "/releases/0.2.0/20261226.0700/Downtimer-0.2.0-20261226.0700.pkg";
 
 /**
  * A bucket holding the given objects, by key, as text; it records every key asked for.
@@ -37,16 +38,17 @@ function published(pointer) {
     [POINTER_KEY]: JSON.stringify(pointer),
     [ZIP.slice(1)]: "zip",
     [DMG.slice(1)]: "dmg",
+    [PKG.slice(1)]: "pkg",
   });
 }
 
-const pointer = { version: "0.2.0", build: "20261226.0700", zip: ZIP, dmg: DMG };
+const pointer = { version: "0.2.0", build: "20261226.0700", zip: ZIP, dmg: DMG, pkg: PKG };
 
 /** @param {string} path */
 const at = (path) => new URL(path, ORIGIN);
 
-test("the dmg and the zip answer 302 to the pointer's paths, never cached", async () => {
-  for (const [name, path] of [["Downtimer.dmg", DMG], ["Downtimer.zip", ZIP]]) {
+test("the pkg, the dmg and the zip answer 302 to the pointer's paths, never cached", async () => {
+  for (const [name, path] of [["Downtimer.pkg", PKG], ["Downtimer.dmg", DMG], ["Downtimer.zip", ZIP]]) {
     const answer = await latestRedirect(at(`/releases/latest/${name}`), "GET", published(pointer));
     assert.ok(answer);
     assert.equal(answer.status, 302, name);
@@ -89,6 +91,26 @@ test("a pointer that does not read is a 404", async () => {
   }
 });
 
+test("the root's Downtimer.pkg and Downtimer.dmg redirect like their names under the prefix", async () => {
+  for (const [path, location] of [["/Downtimer.pkg", PKG], ["/Downtimer.dmg", DMG]]) {
+    const answer = await latestRedirect(at(path), "GET", published(pointer));
+    assert.equal(answer?.status, 302, path);
+    assert.equal(answer?.headers.get("Location"), ORIGIN + location);
+    assert.equal(answer?.headers.get("Cache-Control"), "no-store");
+  }
+  const post = await latestRedirect(at("/Downtimer.pkg"), "POST", published(pointer));
+  assert.equal(post?.status, 405);
+});
+
+test("a pointer from before the package gives a 404 for the pkg, never another release's", async () => {
+  const { pkg: _, ...older } = pointer;
+  for (const path of ["/releases/latest/Downtimer.pkg", "/Downtimer.pkg"]) {
+    const answer = await latestRedirect(at(path), "GET", published(older));
+    assert.equal(answer?.status, 404, path);
+    assert.equal(answer?.headers.get("Location"), null);
+  }
+});
+
 test("a --no-dmg pointer gives a 404 for the dmg and still redirects the zip", async () => {
   const bucket = published({ ...pointer, dmg: null });
   const dmg = await latestRedirect(at("/releases/latest/Downtimer.dmg"), "GET", bucket);
@@ -116,8 +138,8 @@ test("a path outside releases/, or climbing out of it, is a 404", async () => {
   }
 });
 
-test("a name under the prefix that is not the dmg or the zip is a 404 and reads nothing", async () => {
-  for (const name of ["", "Downtimer.pkg", "toString", "__proto__", "Downtimer.dmg/x"]) {
+test("a name under the prefix that is not the pkg, the dmg or the zip is a 404 and reads nothing", async () => {
+  for (const name of ["", "Downtimer.mpkg", "toString", "__proto__", "Downtimer.dmg/x"]) {
     const bucket = published(pointer);
     const answer = await latestRedirect(at(`/releases/latest/${name}`), "GET", bucket);
     assert.equal(answer?.status, 404, name);
@@ -125,9 +147,12 @@ test("a name under the prefix that is not the dmg or the zip is a 404 and reads 
   }
 });
 
-test("every path outside /releases/latest/ is left alone", async () => {
+test("every path outside /releases/latest/ but the root names is left alone", async () => {
   for (const path of [
-    "/Downtimer.dmg",
+    "/Downtimer.zip",
+    "/Downtimer.dmg/x",
+    "/downtimer.pkg",
+    "/__proto__",
     "/index.xml",
     "/releases/latest.json",
     "/releases/latest",

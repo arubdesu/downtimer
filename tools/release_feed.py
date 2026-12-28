@@ -21,7 +21,7 @@ used for signing a file the operator already trusts, never for verifying anythin
         --feed build/release/index.xml
     tools/release_feed.py --key ~/keys/downtimer-ed25519 --public-key
     tools/release_feed.py --remove 20261226.0149 --feed /tmp/pull/index.xml \\
-        --pointer /tmp/pull/latest.json --pointer-dmg
+        --pointer /tmp/pull/latest.json --pointer-dmg --pointer-pkg
 
 `--remove` pulls one build's item out of the feed and signs nothing, so it needs no key. Each item's
 `sparkle:edSignature` covers its own zip's bytes and nothing else, so the items it keeps are written
@@ -91,6 +91,11 @@ def main(argv: List[str]) -> int:
         help="with --pointer: that build has a disk image beside its zip (not a --no-dmg build)",
     )
     parser.add_argument(
+        "--pointer-pkg",
+        action="store_true",
+        help="with --pointer: that build has an installer package beside its zip",
+    )
+    parser.add_argument(
         "--feed",
         default=DEFAULT_FEED,
         help="the feed file to write; created when absent (default: build/{})".format(
@@ -102,11 +107,13 @@ def main(argv: List[str]) -> int:
     if args.remove is not None:
         if args.archive or args.url or args.public_key:
             parser.error("--remove takes no --archive, --url or --public-key")
-        if args.pointer_dmg and not args.pointer:
-            parser.error("--pointer-dmg needs --pointer")
-        return remove_build(args.remove, args.feed, args.pointer, args.pointer_dmg)
-    if args.pointer or args.pointer_dmg:
-        parser.error("--pointer and --pointer-dmg go with --remove")
+        if (args.pointer_dmg or args.pointer_pkg) and not args.pointer:
+            parser.error("--pointer-dmg and --pointer-pkg need --pointer")
+        return remove_build(
+            args.remove, args.feed, args.pointer, args.pointer_dmg, args.pointer_pkg
+        )
+    if args.pointer or args.pointer_dmg or args.pointer_pkg:
+        parser.error("--pointer, --pointer-dmg and --pointer-pkg go with --remove")
     if not args.key:
         parser.error("--key is required unless --remove is given")
     if not args.public_key and not (args.archive and args.url):
@@ -176,7 +183,9 @@ def main(argv: List[str]) -> int:
     return 0
 
 
-def remove_build(build: str, feed: str, pointer: Optional[str], pointer_dmg: bool) -> int:
+def remove_build(
+    build: str, feed: str, pointer: Optional[str], pointer_dmg: bool, pointer_pkg: bool
+) -> int:
     """Writes the feed without `build`'s item, the other items as they were read; nothing is
     re-signed, since each item's signature covers its own zip alone."""
     try:
@@ -215,10 +224,13 @@ def remove_build(build: str, feed: str, pointer: Optional[str], pointer_dmg: boo
             message = "FATAL: the newest build left, {}, has no zip under /releases/ ({!r}) to name"
             print(message.format(newest_build, zip_path), file=sys.stderr)
             return EXIT_POINTER_UNNAMEABLE
-        # tools/release.sh's printf, field for field: the disk image beside the zip, or null.
+        # tools/release.sh's printf, field for field: the disk image and the package beside the
+        # zip, or null for each the build does not have.
         dmg_path = zip_path[: -len(".zip")] + ".dmg" if pointer_dmg else None
+        pkg_path = zip_path[: -len(".zip")] + ".pkg" if pointer_pkg else None
         fields = {"version": newest.get("shortVersionString", ""), "build": newest_build}
-        pointer_text = json.dumps({**fields, "zip": zip_path, "dmg": dmg_path}) + "\n"
+        archives = {"zip": zip_path, "dmg": dmg_path, "pkg": pkg_path}
+        pointer_text = json.dumps({**fields, **archives}) + "\n"
         # Before the feed: a pointer that fails leaves the build in the feed, so a rerun works.
         try:
             write_atomically(pointer, pointer_text)
@@ -236,7 +248,8 @@ def remove_build(build: str, feed: str, pointer: Optional[str], pointer_dmg: boo
         print("{} names build {}: {}".format(pointer, newest_build, pointer_text.strip()))
     removed_key = build_key(build)
     if removed_key is not None and (newest_key is None or removed_key > newest_key):
-        still = "Downtimer.dmg" if pointer else "releases/latest.json and Downtimer.dmg"
+        still = "Downtimer.dmg and Downtimer.pkg"
+        still = still if pointer else "releases/latest.json, " + still
         print("build {} was the newest, and {} may still name it".format(build, still))
     return 0
 

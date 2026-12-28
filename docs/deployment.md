@@ -13,7 +13,7 @@ munkipkg packaging          # or: swiftpkg packaging
 sudo installer -pkg packaging/build/downtimer-arm64-<version>.pkg -target /
 ```
 
-That places `/Applications/Downtimer.app` and nothing else. The four agents ship *inside* that bundle and are registered by the app, so there is nothing in `/Library/LaunchAgents` to own and no installer script to do it — which is deliberate, and means the next two steps are yours.
+That places `/Applications/Downtimer.app` and nothing else. `-target /` installs for every account whichever package it is given: the release's package, `Downtimer-<version>-<build>.pkg`, and a swiftpkg build also offer a home-folder install in Installer.app, which a managed Mac does not use. The four agents ship *inside* that bundle and are registered by the app, so there is nothing in `/Library/LaunchAgents` to own and no installer script to do it — which is deliberate, and means the next two steps are yours.
 
 Confirm the thing on disk is the signed one, because every failure below this line reads as a permissions problem instead:
 
@@ -56,7 +56,16 @@ The app logs what the build gate decided, then one line per agent naming its sta
 
 **An agent can be switched off, and that is new.** Registered agents appear in **System Settings → General → Login Items & Extensions** under *Allow in the Background*, where the switch governs them. Turning it off stops the checks; the menu then names the stopped agent instead of letting its square go quietly stale.
 
-If this is ever installed by a management tool rather than by hand, the app still has to run once per user for that user's agents to exist — registration is per-user and nothing root does can substitute for it. That path is untested here.
+### A copy that Munki or another management tool installed
+
+None of this is tested on a managed Mac. Each statement below is from the code it names.
+
+- **Nothing runs until each user opens the app once.** `AgentRegistration` registers the agents per user through `SMAppService` when the app launches, and the package has no scripts (`postinstall_action` is `none`, and the release package expands to a Distribution and one component with no `Scripts`). A `com.apple.servicemanagement` profile, described in [The Login Items row](#the-login-items-row-and-whose-name-is-on-it), approves the agents but does not register them. So the options are to have each user open the app, or to deliver something of your own that opens it at login.
+- **`sudo installer -pkg Downtimer-<version>-<build>.pkg -target /` installs `/Applications/Downtimer.app` with no prompt.** The home-folder choice exists only in Installer.app.
+- **The updater leaves a root-owned copy alone, and says why.** Before it downloads anything, `UpdateOffer.ownershipRefusal` compares the copy's owner with the user. The reason is in About and in the Resolutions title bar: a standard user gets "nothing can be staged beside it", and an administrator on a managed Mac gets "this Mac is managed" (Munki's `ManagedInstalls.plist` or `/Library/Managed Installs`, Jamf, a forced updater key, or MDM enrollment). An administrator on an unmanaged Mac gets the one-time offer in [The one-time hand-over for a root-owned copy](auto-update.md#the-one-time-hand-over-for-a-root-owned-copy).
+- **To turn the updater off:** domain `com.github.arubdesu.downtimer`, key `UpdatesDisabled`, boolean `true`. The app reads it through the preference layers, so a profile's forced value wins over the user's.
+- **Two copies, such as `~/Applications` from *Install for me only* and `/Applications` from Munki, are not flagged.** `AgentRegistration` registers again whenever the launching bundle's path or build stamp differs from the last registration, so the copy opened last owns that user's agents. Nothing in the app or the checks looks for a second `Downtimer.app`.
+- **A pulled build stays.** See [Pull a build from the feed and R2](releasing.md#pull-a-build-from-the-feed-and-r2) for what it leaves on Macs and in a Munki repo.
 
 **Upgrading from a version that installed to `/Library/LaunchAgents` leaves those behind.** The package no longer ships them, and `installer` does not remove files a previous version placed, so they stay — and they stop the bundled agents from registering at all. Background Task Management matches each registration to the old *legacy agent* record by label, checks the code signature of the executable that record names, and refuses the registration as "Operation not permitted" when it cannot. Measured on 2026-10-21 with the old app deleted (`errSecCSStaticCodeNotFound` in the log), so no agent ran and the squares went stale. Removing the files is not always enough: macOS kept the records afterwards and went on refusing until a logout and login, after which all four registered. The app finds the plists on disk, names the block beside each failed registration in its launch log, and offers the removal line in its menu; nothing here runs it, because it needs `sudo`:
 

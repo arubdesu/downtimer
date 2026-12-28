@@ -6,7 +6,7 @@ Downtimer reads a Mac's software and hands over the commands that update or remo
 
 - **The app**: `Downtimer.app`, the `Downtimer Checks.app` helper inside it, the Python daemon in `Contents/Resources/daemon`, and the Swift helpers it runs. This includes every command the Resolutions window hands over: a command that does something other than what its row says, or that a file name or path on the disk can change, is a security defect.
 - **The updater**: how the app reads the feed, downloads, verifies, swaps and rolls back a build ([docs/auto-update.md](docs/auto-update.md)).
-- **The release feed and archives** at `https://upd8s.downtimer.jp.net`: `index.xml`, `releases/`, `Downtimer.dmg`, and every archive the feed names at the top level of that host, where 0.1.0's zip is, because it was published before releases had their own folders. The latest redirect in `workers/latest-redirect` is in scope as code, and is not served yet.
+- **The release feed and archives** at `https://upd8s.downtimer.jp.net`: `index.xml`, `releases/`, `Downtimer.pkg`, `Downtimer.dmg`, and every archive the feed names at the top level of that host, where 0.1.0's zip is, because it was published before releases had their own folders. The latest redirect in `workers/latest-redirect` is in scope as code, and is not served yet.
 - **The site** at `https://downtimer.jp.net`, from `site/` in this repository.
 
 Out of scope: defects in the tools Downtimer relies on, such as AutoPkg and its recipes, osquery, the macadmins osquery extension, MacAdmins Python, git and SOFA. Report those to their own projects. How Downtimer uses one of them is in scope.
@@ -41,7 +41,7 @@ An update is installed only when both of these hold:
 
 A stolen release key alone cannot deliver an update, and neither can a stolen Developer ID alone. Either way, the maintainer stops publishing and publishes an advisory.
 
-- **The release key.** A copy accepts exactly one release key and has no way to learn a new one. The maintainer makes a new key pair and announces it in the advisory, and every copy is installed again by hand from a new disk image built with it.
+- **The release key.** A copy accepts exactly one release key and has no way to learn a new one. The maintainer makes a new key pair and announces it in the advisory, and every copy is installed again by hand from a new installer package built with it.
 - **The Developer ID.** The updater's signature check does not ask whether a certificate is revoked, so revoking one does not make the updater refuse an archive signed with it. What stops a stolen certificate from delivering an update is the release key, which the archive also needs. The maintainer asks Apple to revoke the certificate, which makes Gatekeeper stop opening what it signed, and signs new builds with a new certificate from the same team, which the updater accepts because it checks the team. A copy Gatekeeper stops opening is installed again by hand from a new disk image.
 
 Until a fixed build is out, a person who controls Downtimer's settings can turn the updater off, and it takes effect the next time the app starts or looks at the feed. On a Mac an organization manages, a configuration profile that sets `UpdatesDisabled` takes precedence, so ask its administrator:

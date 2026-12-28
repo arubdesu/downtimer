@@ -16,7 +16,7 @@ flowchart LR
     end
     apple["Apple's notary service"]
     subgraph cloudflare["Cloudflare R2"]
-        nightly[("bucket downtimer-uwotm8s<br/>https://upd8s.downtimer.jp.net<br/>index.xml, Downtimer.dmg,<br/>releases/latest.json,<br/>releases/version/build/.zip and .dmg")]
+        nightly[("bucket downtimer-uwotm8s<br/>https://upd8s.downtimer.jp.net<br/>index.xml, Downtimer.pkg, Downtimer.dmg,<br/>releases/latest.json,<br/>releases/version/build/.zip, .dmg and .pkg")]
         stable[("planned stable bucket<br/>https://updates.downtimer.jp.net")]
     end
     subgraph workers["Cloudflare Workers"]
@@ -53,7 +53,7 @@ flowchart LR
     watcher --> installer
 ```
 
-The operator's Mac builds, notarizes, signs the feed and uploads. `tools/release.sh` runs `build.sh` with the public half of the key that `release_feed.py --public-key` derives from the private key file, so the private key never leaves the operator's Mac and the public key is sealed into every build as `DowntimerUpdatePublicEDKey`. The same build seals the feed URL as `DowntimerUpdateFeedURL`. Apple's notary service sees the zipped app and the disk image. The nightly bucket `downtimer-uwotm8s`, behind `https://upd8s.downtimer.jp.net`, holds `index.xml`, `Downtimer.dmg`, the pointer `releases/latest.json`, and each release's zip and disk image under `releases/<version>/<build>/` (0.1.0, published before that, stays at the root). The latest redirect in `workers/latest-redirect` reads the pointer through a bucket binding; it has no route or custom domain until the operator chooses how it is served (*The latest redirect*, below). The stable bucket on `https://updates.downtimer.jp.net` is planned and not created. On a Mac running Downtimer, `UpdateOffer` drives `UpdateStager` (fetch, download, verify with `ArchiveSignature` and `UpdateVerification`, stage), `UpdateInstaller` (swap) and `UpdateHealth` (arm, report, judge). Their files live in `.Downtimer-update.noindex` beside the app, and the rollback watcher is the previous version's own executable, started by a one-shot launchd agent.
+The operator's Mac builds, notarizes, signs the feed and uploads. `tools/release.sh` runs `build.sh` with the public half of the key that `release_feed.py --public-key` derives from the private key file, so the private key never leaves the operator's Mac and the public key is sealed into every build as `DowntimerUpdatePublicEDKey`. The same build seals the feed URL as `DowntimerUpdateFeedURL`. Apple's notary service sees the zipped app, the disk image and the package. The nightly bucket `downtimer-uwotm8s`, behind `https://upd8s.downtimer.jp.net`, holds `index.xml`, `Downtimer.pkg`, `Downtimer.dmg`, the pointer `releases/latest.json`, and each release's zip, disk image and package under `releases/<version>/<build>/` (0.1.0, published before that, stays at the root). The latest redirect in `workers/latest-redirect` reads the pointer through a bucket binding; it has no route or custom domain until the operator chooses how it is served (*The latest redirect*, below). The stable bucket on `https://updates.downtimer.jp.net` is planned and not created. On a Mac running Downtimer, `UpdateOffer` drives `UpdateStager` (fetch, download, verify with `ArchiveSignature` and `UpdateVerification`, stage), `UpdateInstaller` (swap) and `UpdateHealth` (arm, report, judge). Their files live in `.Downtimer-update.noindex` beside the app, and the rollback watcher is the previous version's own executable, started by a one-shot launchd agent.
 
 ## The release pipeline
 
@@ -65,6 +65,7 @@ sequenceDiagram
     participant B as build.sh
     participant N as notarytool and stapler
     participant H as hdiutil and codesign
+    participant P as pkgbuild, productbuild and productsign
     participant F as tools/release_feed.py
     participant W as wrangler
     participant R2 as R2 downtimer-uwotm8s
@@ -95,42 +96,56 @@ sequenceDiagram
             R->>R: spctl --assess --type open (30)
         end
     end
-    opt --local
-        R->>Op: the zip and dmg paths, then exit 0: no feed, upload, tag or release
+    R->>P: pkgbuild, productbuild --synthesize --product, the Distribution checked and given its title and two domains, productbuild (31)
+    alt --dry-run
+        R->>R: the pkg left unsigned
+    else signed
+        R->>P: productsign with the Installer identity (32)
+        R->>N: notarytool submit --wait (33), status Accepted (34)
+        R->>N: stapler staple (35), stapler validate (36)
+        R->>R: spctl --assess --type install (37)
     end
-    R->>R2: curl https://upd8s.downtimer.jp.net/index.xml?release=stamp (31 if curl fails)
-    R2-->>R: 200 kept, 404 empty (32 if its body cannot be removed), anything else, 403 included, stop (33)
-    R->>F: --key --archive zip --url https://domain/releases/version/build/zip --feed index.xml (34, a live feed that is not an appcast included)
-    R->>R: printf build/release/latest.json, dmg null under --no-dmg (35)
-    loop releases/version/build/ zip and dmg, the dmg again as Downtimer.dmg, releases/latest.json, then index.xml
+    opt --local
+        R->>Op: the zip, dmg and pkg paths, then exit 0: no feed, upload, tag or release
+    end
+    R->>R2: curl https://upd8s.downtimer.jp.net/index.xml?release=stamp (38 if curl fails)
+    R2-->>R: 200 kept, 404 empty (39 if its body cannot be removed), anything else, 403 included, stop (40)
+    R->>F: --key --archive zip --url https://domain/releases/version/build/zip --feed index.xml (41, a live feed that is not an appcast included)
+    R->>R: printf build/release/latest.json, dmg null under --no-dmg (42)
+    loop releases/version/build/ zip, dmg and pkg
         R->>Op: print the wrangler command in full
         Op->>R: Return
         opt the first upload
-            R->>GH: again: the token's expiry, compare main...commit, tag absent (36)
+            R->>GH: again: the token's expiry, compare main...commit, tag absent (43)
             R->>R: write build/release/recovery.txt, named by every later FATAL
         end
         R->>W: r2 object put bucket/key --remote
-        W->>R2: upload, a failure stopping the run: zip 36, dmg 37, Downtimer.dmg 38, latest.json 39, index.xml or, after its Return, the token expiring, main moving or a tag appearing 40
+        W->>R2: upload, a failure stopping the run: zip 43, dmg 44, pkg 45
     end
     opt not --dry-run
         R->>Op: print both gh api tag commands in full
         Op->>R: Return alone
-        R->>G: again: the token's expiry, compare main...commit, tag absent (41)
-        G->>GH: POST git/tags, the annotated tag object on the built commit (41)
-        G->>GH: POST git/refs, refs/tags/tag naming it (41)
+        R->>G: again: the token's expiry, compare main...commit, tag absent (46)
+        G->>GH: POST git/tags, the annotated tag object on the built commit (46)
+        G->>GH: POST git/refs, refs/tags/tag naming it (46)
         R->>Op: name build/release/recovery.txt for a stop from here
-        R->>GH: gh api git/ref/tags/tag, then git/tags/sha, three tries: an annotated tag on the commit built (42)
+        R->>GH: gh api git/ref/tags/tag, then git/tags/sha, three tries: an annotated tag on the commit built (47)
         R->>Op: print gh release create, only now the tag is judged
         Op->>R: Return alone
-        R->>GH: again: the token's expiry, an annotated tag naming the commit built, the archives are there (43)
-        R->>G: gh release create tag dmg zip --verify-tag --target commit --notes-file, --prerelease below 1.0 or with a -suffix such as -rc.1 (43)
+        R->>GH: again: the token's expiry, an annotated tag naming the commit built, the archives are there (48)
+        R->>G: gh release create tag pkg dmg zip --verify-tag --target commit --notes-file, --prerelease below 1.0 or with a -suffix such as -rc.1 (48)
         G->>GH: the release, its notes from CHANGELOG.md, the archives attached
-        R->>GH: three tries: the release published, not a draft, every archive attached, and the tag once more (43)
-        R->>R: remove build/release/recovery.txt
+        R->>GH: three tries: the release published, not a draft, every archive attached, and the tag once more (48)
+    end
+    loop the dmg again as Downtimer.dmg, the pkg again as Downtimer.pkg, releases/latest.json, then index.xml
+        R->>Op: print the wrangler command in full
+        Op->>R: Return
+        R->>W: r2 object put bucket/key --remote
+        W->>R2: upload, a failure stopping the run: Downtimer.dmg 49, Downtimer.pkg 50, latest.json 51, index.xml or the recovery file's removal after it 52
     end
 ```
 
-The numbers in parentheses are the script's exit codes, each stopping the run at that step. Nothing is built until the script knows it runs inside the checkout, with no wrangler config in or above the working directory, from a clean tree (a dirty one only for a dry run with `ALLOW_DIRTY=1`, or `--local`), with its settings and wrangler present, no other release holding `build/release.lock`, and the key readable. The build is never installed. The app is zipped for submission, notarized, stapled and assessed, then zipped again so the stapled ticket is inside the archive the updater downloads. Unless `--no-dmg`, the stapled app and a link to `/Applications` become a compressed APFS disk image, which is verified, signed, notarized, stapled and assessed on its own. A dry run signs the image ad hoc and skips every notarization step. The live feed is fetched with a cache-busting query so earlier entries are kept; only a 404 starts an empty feed, since a 403 is a refusal and a feed written from nothing would drop every earlier entry, and `release_feed.py` signs the zip into it with the zip's versioned URL, leaving every earlier item's URL as it was. The pointer `latest.json` names this release's zip and disk image, or `null` for the disk image under `--no-dmg`. Each upload is printed and waits for Return. Archives go up first, under `releases/<version>/<build>/`, so nothing names an archive that is not there; the pointer goes before the feed. With a disk image, the same file is uploaded a second time as `Downtimer.dmg` with `max-age=300`, the stable name the splash page at `https://downtimer.jp.net` links, so a release never redeploys the page. A dry run prints the five commands, or three with `--no-dmg`, and runs none. Last, after its own Return each (only an empty line goes ahead, at every prompt), the annotated tag `v<version>-<build>` on the commit that was built is made on GitHub through its API with `gh api`, never `git push`, and `gh release create` makes its GitHub release from that tag, with the disk image and the zip attached and the notes of the commit's `CHANGELOG.md` section that names the build, a prerelease below 1.0. After each Return the checks are asked again, since a prompt can wait any length of time: before the tag, that `main` contains the commit and no tag has the name; before the release, that the tag still names the commit. Once the tag is made, the run names the recovery file, reads the tag back and judges it, and only then prints the `gh release create` command, since `--verify-tag` asks only that a tag of the name exists. After the first upload's Return, `main` and the tag are asked again, and `build/release/recovery.txt` is written with every command that finishes the release by hand for the commit that was built; every later stop names it, no run starts while it is there, and a finished release removes it. Before anything is built, a release refuses, through `gh` and never `git fetch`, a `gh` that is missing, logged out or without push access, a commit GitHub's `main` does not contain, a tag of the release's name on GitHub, a build whose zip the update host already has, and a build no bullet in the commit's `CHANGELOG.md` names; a dry run reports each and carries on, and prints the tag and the release commands without running them. `--local` stops after the disk image, with a signed build and its archives and nothing published.
+The numbers in parentheses are the script's exit codes, each stopping the run at that step. Nothing is built until the script knows it runs inside the checkout, with no wrangler config in or above the working directory, from a clean tree (a dirty one only for a dry run with `ALLOW_DIRTY=1`, or `--local`), with its settings and wrangler present, no other release holding `build/release.lock`, and the key readable. The build is never installed. The app is zipped for submission, notarized, stapled and assessed, then zipped again so the stapled ticket is inside the archive the updater downloads. Unless `--no-dmg`, the stapled app alone becomes a compressed APFS disk image, the download for automated clients, which is verified, signed, notarized, stapled and assessed on its own. Then the stapled app becomes the installer package a person downloads: a distribution package for Apple silicon that offers the person's own `~/Applications` and every account's `/Applications`, signed with the Installer identity, notarized, stapled and assessed on its own. A dry run signs the image ad hoc, leaves the package unsigned, and skips every notarization step. The live feed is fetched with a cache-busting query so earlier entries are kept; only a 404 starts an empty feed, since a 403 is a refusal and a feed written from nothing would drop every earlier entry, and `release_feed.py` signs the zip into it with the zip's versioned URL, leaving every earlier item's URL as it was. The pointer `latest.json` names this release's zip, disk image and package, or `null` for the disk image under `--no-dmg`. Each upload is printed and waits for Return. The archives go up first, under `releases/<version>/<build>/`, so nothing names an archive that is not there. Then, after its own Return each (only an empty line goes ahead, at every prompt), the annotated tag `v<version>-<build>` on the commit that was built is made on GitHub through its API with `gh api`, never `git push`, and `gh release create` makes its GitHub release from that tag, with the package, the disk image and the zip attached and the notes of the commit's `CHANGELOG.md` section that names the build, a prerelease below 1.0. Only once the release is published do the rest go up: with a disk image, the same file a second time as `Downtimer.dmg` with `max-age=300`, the package a second time as `Downtimer.pkg`, the stable names the splash page at `https://downtimer.jp.net` links, so a release never redeploys the page, then the pointer, then the feed. So whoever reads the pointer or the feed finds the build's archives and its GitHub release. A dry run prints the seven upload commands, or five with `--no-dmg`, and runs none. After each Return the checks are asked again, since a prompt can wait any length of time: before the tag, that `main` contains the commit and no tag has the name; before the release, that the tag still names the commit. Once the tag is made, the run names the recovery file, reads the tag back and judges it, and only then prints the `gh release create` command, since `--verify-tag` asks only that a tag of the name exists. After the first upload's Return, `main` and the tag are asked again, and `build/release/recovery.txt` is written with every command that finishes the release by hand for the commit that was built; every later stop names it, no run starts while it is there, and the feed's upload, which finishes the release, removes it. Before anything is built, a release refuses, through `gh` and never `git fetch`, a `gh` that is missing, logged out or without push access, a commit GitHub's `main` does not contain, a tag of the release's name on GitHub, a build whose zip the update host already has, and a build no bullet in the commit's `CHANGELOG.md` names; a dry run reports each and carries on, and prints the tag and the release commands without running them. `--local` stops after the package, with a signed build and its archives and nothing published.
 
 Pulling a build is not part of the script. The operator fetches the live feed, runs `release_feed.py --remove <build>`, which writes the feed without that item and, with `--pointer`, a `latest.json` for the newest build left, and uploads them with wrangler, as [docs/releasing.md](releasing.md#pull-a-build-from-the-feed-and-r2) says. Nothing is re-signed, since each item's signature covers its own zip alone. On a Mac, the next look withdraws a staged copy of the build ([One update check in the app](#one-update-check-in-the-app)), never downgrades an installed one, and refuses the feed while its newest build is below the floor the pulled build set.
 
@@ -138,23 +153,25 @@ Pulling a build is not part of the script. The operator fetches the live feed, r
 
 ```mermaid
 flowchart TD
-    request["a request reaches the Worker"] --> prefix{"path starts<br/>/releases/latest/?"}
+    request["a request reaches the Worker"] --> root{"path is /Downtimer.pkg<br/>or /Downtimer.dmg?"}
+    root -- yes --> method
+    root -- no --> prefix{"path starts<br/>/releases/latest/?"}
     prefix -- no --> pass["fetch(request), unchanged"]
     prefix -- yes --> method{"GET or HEAD?"}
     method -- no --> m405["405, Allow: GET, HEAD"]
-    method -- yes --> name{"Downtimer.dmg<br/>or Downtimer.zip?"}
+    method -- yes --> name{"Downtimer.pkg, Downtimer.dmg<br/>or Downtimer.zip?"}
     name -- no --> n404["404"]
     name -- yes --> pointer{"bucket.get<br/>releases/latest.json"}
     pointer -- "null" --> p404["404: no release has been published"]
     pointer -- "not a JSON object" --> j404["404"]
-    pointer -- read --> path{"dmg or zip field is a string<br/>starting /releases/, no '..'?"}
-    path -- "no, or null under --no-dmg" --> f404["404"]
+    pointer -- read --> path{"pkg, dmg or zip field is a string<br/>starting /releases/, no '..'?"}
+    path -- "no, null under --no-dmg,<br/>or no pkg before 2026-12-28" --> f404["404"]
     path -- yes --> head{"bucket.head(path)"}
     head -- "null" --> h404["404: not in the bucket"]
     head -- found --> redirect["302, Location: OBJECT_ORIGIN + path"]
 ```
 
-`latestRedirect` in `workers/latest-redirect/src/latest-redirect.js` is the chart, and `node --test` runs it against a fake bucket in the `run-tests.sh` gate *worker (node --test)*. Every answer under the prefix carries `Cache-Control: no-store`, so neither a redirect nor a 404 outlives the next release, and the redirect is a 302 because browsers cache a 301 with no expiry. `OBJECT_ORIGIN` is `https://upd8s.downtimer.jp.net` in `wrangler.jsonc`, so the `Location` points at the bucket whichever hostname serves the Worker. That hostname is the operator's choice, open in T12: `get.downtimer.jp.net` as the Worker's Custom Domain, or a route `upd8s.downtimer.jp.net/releases/latest/*` checked with `curl -si` before anything links it, because Cloudflare's documentation does not say a route takes precedence over an R2 custom domain on the same hostname. [releasing.md](releasing.md)'s *Deploy the latest redirect* has the steps.
+`latestRedirect` in `workers/latest-redirect/src/latest-redirect.js` is the chart, and `node --test` runs it against a fake bucket in the `run-tests.sh` gate *worker (node --test)*. Every answer under the prefix or at a root name carries `Cache-Control: no-store`, so neither a redirect nor a 404 outlives the next release, and the redirect is a 302 because browsers cache a 301 with no expiry. `OBJECT_ORIGIN` is `https://upd8s.downtimer.jp.net` in `wrangler.jsonc`, so the `Location` points at the bucket whichever hostname serves the Worker. That hostname is the operator's choice, open in T12: `get.downtimer.jp.net` as the Worker's Custom Domain, or a route `upd8s.downtimer.jp.net/releases/latest/*`, with `upd8s.downtimer.jp.net/Downtimer.pkg` and `/Downtimer.dmg` for the root names, checked with `curl -si` before anything links it, because Cloudflare's documentation does not say a route takes precedence over an R2 custom domain on the same hostname. [releasing.md](releasing.md)'s *Deploy the latest redirect* has the steps.
 
 ## One update check in the app
 
@@ -303,7 +320,7 @@ flowchart TD
     record -- done --> feed
 ```
 
-The hand-over exists for a copy that root owns, which a package, munki, Jamf or an AutoPkg `.install` leaves in `/Applications`. A copy dragged into `~/Applications` from the disk image is the user's and never reaches this chart. A root-owned copy is offered once, and only when the user can write the folder above it (an administrator), no earlier answer is recorded, and every management signal says the Mac is not managed. A forced profile key, munki, Jamf or MDM enrollment means managed, and an unanswered or unreadable `profiles` means unknown, and both leave the updater idle with no button. Accepted, one administrator password runs `chown -R <user>:staff` on the bundle, the answer is recorded, and the feed is read at once. A declined or failed offer is recorded and never made again.
+The hand-over exists for a copy that root owns, which a package, munki, Jamf or an AutoPkg `.install` leaves in `/Applications`. A copy the package installs with *Install for me only*, in `~/Applications`, is the user's and never reaches this chart, and *Install for all users of this computer* leaves a root-owned copy in `/Applications` that does. A root-owned copy is offered once, and only when the user can write the folder above it (an administrator), no earlier answer is recorded, and every management signal says the Mac is not managed. A forced profile key, munki, Jamf or MDM enrollment means managed, and an unanswered or unreadable `profiles` means unknown, and both leave the updater idle with no button. Accepted, one administrator password runs `chown -R <user>:staff` on the bundle, the answer is recorded, and the feed is read at once. A declined or failed offer is recorded and never made again.
 
 ## The files in `.<bundle name>-update.noindex`
 

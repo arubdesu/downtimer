@@ -1,10 +1,11 @@
 #!/bin/bash
 # The operator's release: build signed, notarize and staple the app, zip it, optionally wrap it in
-# a notarized disk image for a first download, sign the zip into the update feed (index.xml), and
-# upload the archives under releases/<version>/<build>/, the disk image again as the splash page's
-# stable Downtimer.dmg, the releases/latest.json pointer, and then the feed to the nightly R2
-# bucket; then tag the commit that was built v<version>-<build> on GitHub, through gh's API, and
-# create its GitHub release with the archives attached. Run by hand and by nothing else: no
+# a notarized disk image for automated downloads, put it in a notarized installer package for a
+# person's first download, sign the zip into the update feed (index.xml), and upload the archives
+# under releases/<version>/<build>/ to the nightly R2 bucket; then tag the commit that was built
+# v<version>-<build> on GitHub, through gh's API, and create its GitHub release with the archives
+# attached; then upload the disk image and the package again as the stable Downtimer.dmg and
+# Downtimer.pkg, the releases/latest.json pointer, and the feed last. Run by hand and by nothing else: no
 # check, agent or test runs the upload half. Every upload, the tag and the release are printed
 # in full and wait for Return. docs/build-and-delivery.md, "Publishing an update", has the control flow and the exit codes.
 #
@@ -18,25 +19,28 @@ usage() {
 usage: tools/release.sh [--dry-run | --local] [--no-dmg] [--help]
 
 Builds, notarizes and staples Downtimer.app, zips it as Downtimer-<version>-<build>.zip, wraps
-it in a notarized Downtimer-<version>-<build>.dmg for a first download, signs the zip into
-index.xml (keeping the live feed's earlier entries), writes releases/latest.json naming both,
-then prints each upload and runs it after Return: the zip and the dmg under
-releases/<version>/<build>/, the same dmg again as Downtimer.dmg (the download the splash page
-at downtimer.jp.net links, cached for 300 seconds), releases/latest.json, then index.xml. Then,
-each after its own Return, it makes the annotated tag v<version>-<build> on the commit it built
-through GitHub's API (gh api, never git push), and runs gh release create for it with the dmg
-and the zip attached and the notes taken from the CHANGELOG.md section that names the build; a
-prerelease while the version is below 1.0 or has a SemVer prerelease suffix, such as 1.0.0-rc.1.
+it in a notarized Downtimer-<version>-<build>.dmg for automated downloads and a notarized
+Downtimer-<version>-<build>.pkg for a person's first download (Installer offers the person's
+own ~/Applications or every account's /Applications, on Apple silicon only), signs the zip into
+index.xml (keeping the live feed's earlier entries), writes releases/latest.json naming all
+three, then prints each step and runs it after Return: the zip, the dmg and the pkg uploaded
+under releases/<version>/<build>/; the annotated tag v<version>-<build> on the commit it built,
+made through GitHub's API (gh api, never git push); gh release create for it with the pkg, the
+dmg and the zip attached and the notes taken from the CHANGELOG.md section that names the build,
+a prerelease while the version is below 1.0 or has a SemVer prerelease suffix, such as
+1.0.0-rc.1; then the same dmg and pkg again as Downtimer.dmg and Downtimer.pkg (the splash page
+at downtimer.jp.net links them, cached for 300 seconds), releases/latest.json, and index.xml
+last, so whoever reads the pointer or the feed finds the build and its GitHub release whole.
 
   --dry-run   everything up to the uploads, with an ad hoc build, no notarization, a throwaway
               update key unless UPDATE_KEY_FILE is set, the checks below reported rather than
               refused, and the uploads, the tag and the release printed but not run
-  --local     a signed, notarized and stapled build, its zip and its dmg in build/release, and
+  --local     a signed, notarized and stapled build, its zip, dmg and pkg in build/release, and
               nothing else: no feed, upload, tag or GitHub release, none of the checks
               for them, and a dirty tree allowed (marked -mod); for test builds
   --no-dmg    no disk image, so no second notarization round and no Downtimer.dmg upload;
               latest.json names no dmg, the feed never names one, and the GitHub release
-              has the zip alone
+              has the pkg and the zip
   --help      this text
 
 Run it from inside the downtimer checkout. It refuses a directory with a wrangler config in it
@@ -49,6 +53,9 @@ fetches or pushes; GitHub answers through gh. After the first upload's Return, a
 build/release/recovery.txt, the commands that finish it by hand should it stop, and no run starts
 while that file is there. Every FATAL line names its exit code, since a pipe
 through tee hides it.
+
+The package's identifier, version, minimum macOS, title and Developer ID Installer identity are
+packaging/build-info.plist's, the munkipkg project's own, and its version must be build.sh's.
 
 Settings, from the environment:
   SIGNING_IDENTITY   Developer ID Application identity (required unless --dry-run)
@@ -100,19 +107,28 @@ EXIT_DMG_NOT_ACCEPTED=27
 EXIT_DMG_STAPLE=28
 EXIT_DMG_VALIDATE=29
 EXIT_DMG_GATEKEEPER=30
-EXIT_FEED_FETCH=31
-EXIT_FEED_EMPTY=32
-EXIT_FEED_STATUS=33
-EXIT_FEED_WRITE=34
-EXIT_POINTER_WRITE=35
-EXIT_UPLOAD_ZIP=36
-EXIT_UPLOAD_DMG=37
-EXIT_UPLOAD_DMG_ALIAS=38
-EXIT_UPLOAD_POINTER=39
-EXIT_UPLOAD_FEED=40
-EXIT_TAG_CREATE=41
-EXIT_TAG_VERIFY=42
-EXIT_GITHUB_RELEASE=43
+EXIT_PKG_CREATE=31
+EXIT_PKG_SIGN=32
+EXIT_PKG_SUBMIT=33
+EXIT_PKG_NOT_ACCEPTED=34
+EXIT_PKG_STAPLE=35
+EXIT_PKG_VALIDATE=36
+EXIT_PKG_GATEKEEPER=37
+EXIT_FEED_FETCH=38
+EXIT_FEED_EMPTY=39
+EXIT_FEED_STATUS=40
+EXIT_FEED_WRITE=41
+EXIT_POINTER_WRITE=42
+EXIT_UPLOAD_ZIP=43
+EXIT_UPLOAD_DMG=44
+EXIT_UPLOAD_PKG=45
+EXIT_TAG_CREATE=46
+EXIT_TAG_VERIFY=47
+EXIT_GITHUB_RELEASE=48
+EXIT_UPLOAD_DMG_ALIAS=49
+EXIT_UPLOAD_PKG_ALIAS=50
+EXIT_UPLOAD_POINTER=51
+EXIT_UPLOAD_FEED=52
 EXIT_USAGE=64
 
 DRY_RUN=0
@@ -210,10 +226,13 @@ RELEASES_PREFIX="releases"
 POINTER_NAME="latest.json"
 POINTER_OBJECT="${RELEASES_PREFIX}/${POINTER_NAME}"
 POINTER_CACHE="max-age=300"
-# The splash page's download, the newest disk image under a name that never changes, so a release
-# never redeploys the page. Its content changes with every release, so it is cached like the feed.
+# The splash page's downloads, the newest disk image and package under names that never change, so
+# a release never redeploys the page. Their content changes with every release, so they are cached
+# like the feed. workers/latest-redirect answers the same names under releases/latest/ from the
+# pointer, and these copies stay until that Worker has a route and the page links it.
 DMG_ALIAS_NAME="Downtimer.dmg"
-DMG_ALIAS_CACHE="max-age=300"
+PKG_ALIAS_NAME="Downtimer.pkg"
+ALIAS_CACHE="max-age=300"
 
 stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # The code is in the text too: through `| tee`, the shell's $? is tee's. Once the recovery file is
@@ -396,6 +415,26 @@ RELEASE_NAME="Downtimer-${VERSION}-${BUILD}"
 RELEASE_FOLDER="${RELEASES_PREFIX}/${VERSION}/${BUILD}"
 ZIP_OBJECT="${RELEASE_FOLDER}/${RELEASE_NAME}.zip"
 DMG_OBJECT="${RELEASE_FOLDER}/${RELEASE_NAME}.dmg"
+PKG_OBJECT="${RELEASE_FOLDER}/${RELEASE_NAME}.pkg"
+# The package's settings, read from the munkipkg project rather than repeated here, so a package
+# munkipkg or swiftpkg builds and this one install the same receipt. build-info.plist's version is
+# build.sh's, as tools/docs_audit.py also holds it; the release's package and its receipt are
+# <version>.<build>, such as 0.1.0.20261226.0149, so receipts order nightlies of one version as
+# CFBundleVersion does.
+PKG_INFO="${REPO_ROOT}/packaging/build-info.plist"
+package_value() { plutil -extract "$1" raw -o - "${PKG_INFO}" 2>/dev/null || true; }
+PKG_IDENTIFIER="$(package_value identifier)"
+PKG_INFO_VERSION="$(package_value version)"
+PKG_MIN_OS="$(package_value min-os-version)"
+PKG_TITLE="$(package_value title)"
+INSTALLER_IDENTITY="$(package_value signing_info.identity)"
+for setting in PKG_IDENTIFIER PKG_MIN_OS PKG_TITLE INSTALLER_IDENTITY; do
+    [ -n "${!setting}" ] \
+        || fatal "${EXIT_RELEASE_NAME}" "${PKG_INFO} names no ${setting#PKG_}; the package is built from its identifier, min-os-version, title and signing_info identity"
+done
+[ "${PKG_INFO_VERSION}" = "${VERSION}" ] \
+    || fatal "${EXIT_RELEASE_NAME}" "${PKG_INFO}'s version is '${PKG_INFO_VERSION}', not build.sh's ${VERSION}"
+PKG_VERSION="${VERSION}.${BUILD}"
 NOTES="${RELEASE_DIR}/release-notes.md"
 
 # The commit the build comes from, which the tag will name, and the checks that would otherwise
@@ -485,12 +524,12 @@ ask_github() {
 # runs this one array, and prints it once the tag is read back and judged, so the operator can
 # make the release from the files in build/release. --target names the commit built, beside
 # --verify-tag and the annotated-tag checks. Its archives are the run's
-# own: the disk image unless --no-dmg, then the zip. --repo names the host, since the operator's
+# own: the package, the disk image unless --no-dmg, then the zip. --repo names the host, since the operator's
 # shell has no GH_HOST from this script. gh reads a # in an asset's path as the start of its label,
 # so the archives are named by their file names alone and gh runs in build/release.
 release_command() {
     local asset
-    RELEASE_ASSETS=()
+    RELEASE_ASSETS=("${RELEASE_DIR}/${RELEASE_NAME}.pkg")
     [ "${DMG}" = 1 ] && RELEASE_ASSETS+=("${RELEASE_DIR}/${RELEASE_NAME}.dmg")
     RELEASE_ASSETS+=("${RELEASE_DIR}/${RELEASE_NAME}.zip")
     RELEASE_ASSET_NAMES=()
@@ -600,6 +639,7 @@ else
     TAG_MADE_NEXT="No recovery file names that run, so check what it published before making the release by hand, as docs/releasing.md says for this exit:"
     published=("${ZIP_OBJECT}")
     [ "${DMG}" != 1 ] || published+=("${DMG_OBJECT}" "${DMG_ALIAS_NAME}")
+    published+=("${PKG_OBJECT}" "${PKG_ALIAS_NAME}")
     for object in "${published[@]}" "${POINTER_OBJECT}" "${FEED_NAME}"; do
         TAG_MADE_NEXT+=" curl -q -sI https://${RELEASE_DOMAIN}/${object};"
     done
@@ -997,16 +1037,16 @@ ditto -c -k --keepParent "${APP}" "${RELEASE_ZIP}" \
     || fatal "${EXIT_RELEASE_ZIP}" "ditto could not zip the stapled ${APP}"
 echo "$(stamp) ${RELEASE_ZIP}"
 
-# The disk image for a first download: the stapled app beside a link to /Applications. ULMO is
-# LZMA, readable from macOS 10.15, under the app's floor of 13, and about 30% smaller than ULFO.
-# Signed, then notarized and stapled on its own, since its ticket is not the app's. The feed
-# never names it.
+# The disk image for automated downloads, the smaller one: the stapled app alone, with no link to
+# /Applications, since a person installs from the package and a drag onto that link would make a
+# copy owned by root. ULMO is LZMA, readable from macOS 10.15, under the app's floor of 13, and
+# about 30% smaller than ULFO. Signed, then notarized and stapled on its own, since its ticket is
+# not the app's. The feed never names it.
 RELEASE_DMG=""
 if [ "${DMG}" = 1 ]; then
     RELEASE_DMG="${RELEASE_DIR}/${RELEASE_NAME}.dmg"
     DMG_ROOT="${RELEASE_DIR}/dmg-root"
-    { mkdir -p "${DMG_ROOT}" && ditto "${APP}" "${DMG_ROOT}/Downtimer.app" \
-        && ln -s /Applications "${DMG_ROOT}/Applications"; } \
+    { mkdir -p "${DMG_ROOT}" && ditto "${APP}" "${DMG_ROOT}/Downtimer.app"; } \
         || fatal "${EXIT_DMG_CREATE}" "could not stage ${DMG_ROOT}"
     hdiutil create -fs APFS -format ULMO -volname Downtimer -srcfolder "${DMG_ROOT}" "${RELEASE_DMG}" \
         || fatal "${EXIT_DMG_CREATE}" "hdiutil could not create ${RELEASE_DMG}"
@@ -1031,12 +1071,122 @@ if [ "${DMG}" = 1 ]; then
     echo "$(stamp) ${RELEASE_DMG}"
 fi
 
+# The installer package for a person's first download, the splash page's button: the stapled app
+# at Applications/Downtimer.app, in a distribution package whose Installer offers two
+# destinations, "Install for me only" (the person's own ~/Applications, no administrator password,
+# owned by them, so the updater replaces it in place) and "Install for all users of this computer"
+# (/Applications, owned by root). productbuild --synthesize writes both domains, the arm64-only
+# hostArchitectures and the minimum macOS from the --product requirements, which
+# packaging/product-requirements.plist holds for swiftpkg; the Distribution is then given its title,
+# loses the third domain (any volume), and is checked. Bundle relocation is off for every bundle,
+# as munkipkg's suppress_bundle_relocation does. Signed with the Developer ID Installer identity,
+# then notarized and stapled on its own; a dry run leaves it unsigned.
+# Every bundle in pkgbuild --analyze's list, the app's nested ones included, with relocation off.
+PKG_COMPONENT_SCRIPT='
+import plistlib, sys
+def fixed(bundles):
+    for bundle in bundles:
+        bundle["BundleIsRelocatable"] = False
+        fixed(bundle.get("ChildBundles", []))
+with open(sys.argv[1], "rb") as handle:
+    bundles = plistlib.load(handle)
+fixed(bundles)
+with open(sys.argv[1], "wb") as handle:
+    plistlib.dump(bundles, handle)
+'
+# What productbuild --synthesize --product reads, as packaging/product-requirements.plist has it:
+# the home folder offered, Apple silicon alone, and the minimum macOS given.
+PKG_REQUIREMENTS_SCRIPT='
+import plistlib, sys
+with open(sys.argv[1], "wb") as handle:
+    plistlib.dump({"arch": ["arm64"], "home": True, "os": [sys.argv[2]]}, handle)
+'
+# The synthesized Distribution, checked, then given the title and the two destinations: it fails,
+# naming what is wrong, unless hostArchitectures is arm64 alone, the minimum macOS is the one given
+# and the home folder and the whole computer are both offered. enable_anywhere goes to false, so
+# Installer offers no other volume, and customize stays never, so there is no package to untick.
+PKG_DISTRIBUTION_SCRIPT='
+import sys
+import xml.etree.ElementTree as ElementTree
+path, title, min_os = sys.argv[1:4]
+tree = ElementTree.parse(path)
+root = tree.getroot()
+options = root.find("options")
+domains = root.find("domains")
+os_version = root.find("volume-check/allowed-os-versions/os-version")
+problems = []
+if options is None or options.get("hostArchitectures") != "arm64":
+    problems.append("hostArchitectures is not arm64 alone")
+if os_version is None or os_version.get("min") != min_os:
+    problems.append("the minimum macOS is not " + min_os)
+if domains is None or not all(domains.get(name) == "true" for name in ("enable_currentUserHome", "enable_localSystem")):
+    problems.append("the home folder and the whole computer are not both offered")
+if problems:
+    print("; ".join(problems))
+    sys.exit(1)
+options.set("customize", "never")
+domains.set("enable_anywhere", "false")
+for old in root.findall("title"):
+    root.remove(old)
+element = ElementTree.Element("title")
+element.text = title
+root.insert(0, element)
+ElementTree.indent(tree, space="    ")
+tree.write(path, encoding="utf-8", xml_declaration=True)
+'
+RELEASE_PKG="${RELEASE_DIR}/${RELEASE_NAME}.pkg"
+PKG_WORK="${RELEASE_DIR}/pkg-work"
+PKG_ROOT="${PKG_WORK}/root"
+PKG_COMPONENT="${PKG_WORK}/Downtimer-component.pkg"
+PKG_DISTRIBUTION="${PKG_WORK}/Distribution"
+PKG_UNSIGNED="${RELEASE_PKG}"
+[ "${DRY_RUN}" = 1 ] || PKG_UNSIGNED="${PKG_WORK}/unsigned.pkg"
+{ mkdir -p "${PKG_ROOT}/Applications" && ditto "${APP}" "${PKG_ROOT}/Applications/Downtimer.app"; } \
+    || fatal "${EXIT_PKG_CREATE}" "could not stage ${PKG_ROOT}"
+pkgbuild --analyze --root "${PKG_ROOT}" "${PKG_WORK}/component.plist" \
+    || fatal "${EXIT_PKG_CREATE}" "pkgbuild could not list the bundles in ${PKG_ROOT}"
+"${PYTHON}" -c "${PKG_COMPONENT_SCRIPT}" "${PKG_WORK}/component.plist" \
+    || fatal "${EXIT_PKG_CREATE}" "could not turn off bundle relocation in ${PKG_WORK}/component.plist"
+pkgbuild --root "${PKG_ROOT}" --component-plist "${PKG_WORK}/component.plist" \
+    --identifier "${PKG_IDENTIFIER}" --version "${PKG_VERSION}" --install-location / \
+    --ownership recommended "${PKG_COMPONENT}" \
+    || fatal "${EXIT_PKG_CREATE}" "pkgbuild could not build ${PKG_COMPONENT}"
+"${PYTHON}" -c "${PKG_REQUIREMENTS_SCRIPT}" "${PKG_WORK}/requirements.plist" "${PKG_MIN_OS}" \
+    || fatal "${EXIT_PKG_CREATE}" "could not write ${PKG_WORK}/requirements.plist"
+productbuild --synthesize --product "${PKG_WORK}/requirements.plist" --package "${PKG_COMPONENT}" \
+    "${PKG_DISTRIBUTION}" \
+    || fatal "${EXIT_PKG_CREATE}" "productbuild could not write ${PKG_DISTRIBUTION}"
+if ! DISTRIBUTION_PROBLEM="$("${PYTHON}" -c "${PKG_DISTRIBUTION_SCRIPT}" "${PKG_DISTRIBUTION}" \
+    "${PKG_TITLE}" "${PKG_MIN_OS}" 2>&1)"; then
+    fatal "${EXIT_PKG_CREATE}" "${PKG_DISTRIBUTION} is not the one a release ships: ${DISTRIBUTION_PROBLEM}"
+fi
+productbuild --distribution "${PKG_DISTRIBUTION}" --package-path "${PKG_WORK}" --version "${PKG_VERSION}" \
+    "${PKG_UNSIGNED}" \
+    || fatal "${EXIT_PKG_CREATE}" "productbuild could not build ${PKG_UNSIGNED}"
+if [ "${DRY_RUN}" = 1 ]; then
+    echo "$(stamp) dry run: not signing, notarizing, stapling or assessing ${RELEASE_PKG}"
+else
+    productsign --sign "${INSTALLER_IDENTITY}" --timestamp "${PKG_UNSIGNED}" "${RELEASE_PKG}" \
+        || fatal "${EXIT_PKG_SIGN}" "productsign could not sign ${RELEASE_PKG} as ${INSTALLER_IDENTITY}, packaging/build-info.plist's Installer identity"
+    notarize "${RELEASE_PKG}" "${EXIT_PKG_SUBMIT}" "${EXIT_PKG_NOT_ACCEPTED}"
+    xcrun stapler staple "${RELEASE_PKG}" || fatal "${EXIT_PKG_STAPLE}" "stapling ${RELEASE_PKG} failed"
+    xcrun stapler validate "${RELEASE_PKG}" \
+        || fatal "${EXIT_PKG_VALIDATE}" "the ticket stapled to ${RELEASE_PKG} does not validate"
+    # --type install is what Installer decides when the package is opened; the default type
+    # answers about an executable and passes a package Gatekeeper refuses.
+    spctl --assess --type install --verbose=2 "${RELEASE_PKG}" \
+        || fatal "${EXIT_PKG_GATEKEEPER}" "Gatekeeper refuses ${RELEASE_PKG}"
+fi
+rm -rf "${PKG_WORK}"
+echo "$(stamp) ${RELEASE_PKG}"
+
 # --local ends here: a signed, notarized and stapled build and its archives, published nowhere.
 if [ "${LOCAL}" = 1 ]; then
     echo
     echo "$(stamp) local build finished ${RELEASE_NAME}; nothing uploaded, tagged or released"
     echo "  zip      ${RELEASE_ZIP}"
     [ -n "${RELEASE_DMG}" ] && echo "  dmg      ${RELEASE_DMG}"
+    echo "  pkg      ${RELEASE_PKG}"
     exit 0
 fi
 
@@ -1063,34 +1213,50 @@ esac
 
 # The pointer the latest redirect reads: paths on the bucket's own host, so the redirect can be
 # served from this host or another. With --no-dmg it names no dmg, and the redirect then answers
-# 404 for the dmg rather than send anyone to the previous release's.
+# 404 for the dmg rather than send anyone to the previous release's. Every release has a pkg.
 POINTER="${RELEASE_DIR}/${POINTER_NAME}"
 POINTER_DMG="null"
 [ -n "${RELEASE_DMG}" ] && POINTER_DMG="\"/${DMG_OBJECT}\""
-printf '{"version": "%s", "build": "%s", "zip": "/%s", "dmg": %s}\n' \
-    "${VERSION}" "${BUILD}" "${ZIP_OBJECT}" "${POINTER_DMG}" >"${POINTER}" \
+printf '{"version": "%s", "build": "%s", "zip": "/%s", "dmg": %s, "pkg": "/%s"}\n' \
+    "${VERSION}" "${BUILD}" "${ZIP_OBJECT}" "${POINTER_DMG}" "${PKG_OBJECT}" >"${POINTER}" \
     || fatal "${EXIT_POINTER_WRITE}" "could not write ${POINTER}"
 
-# 8. The uploads: archives first, so neither the pointer nor the feed ever names one that is not
-# there yet, and the pointer before the feed, so the redirect is never older than the feed. Each
-# is printed in full, and run only after Return, under the object key it names.
+# 8. The uploads, in two groups around the tag and the GitHub release. First the versioned
+# archives: the zip, the disk image and the package. Then, after the GitHub release has them, the
+# objects a reader follows to them: the root copies Downtimer.dmg and Downtimer.pkg, the pointer,
+# and the feed last. So anyone who reads the pointer or the feed, the app and AutoPkg recipes
+# included, finds the build whole: its archives on R2 and its GitHub release with its assets.
+# Each upload is printed in full, and run only after Return, under the object key it names. The
+# codes of the second group are added after the release step, where the ladder reaches them.
 UPLOAD_FILES=("${RELEASE_ZIP}")
 UPLOAD_TYPES=(application/zip)
 UPLOAD_CACHES=("${ARCHIVE_CACHE}")
 UPLOAD_CODES=("${EXIT_UPLOAD_ZIP}")
 UPLOAD_OBJECTS=("${ZIP_OBJECT}")
 if [ -n "${RELEASE_DMG}" ]; then
-    UPLOAD_FILES+=("${RELEASE_DMG}" "${RELEASE_DMG}")
-    UPLOAD_TYPES+=(application/x-apple-diskimage application/x-apple-diskimage)
-    UPLOAD_CACHES+=("${ARCHIVE_CACHE}" "${DMG_ALIAS_CACHE}")
-    UPLOAD_CODES+=("${EXIT_UPLOAD_DMG}" "${EXIT_UPLOAD_DMG_ALIAS}")
-    UPLOAD_OBJECTS+=("${DMG_OBJECT}" "${DMG_ALIAS_NAME}")
+    UPLOAD_FILES+=("${RELEASE_DMG}")
+    UPLOAD_TYPES+=(application/x-apple-diskimage)
+    UPLOAD_CACHES+=("${ARCHIVE_CACHE}")
+    UPLOAD_CODES+=("${EXIT_UPLOAD_DMG}")
+    UPLOAD_OBJECTS+=("${DMG_OBJECT}")
 fi
-UPLOAD_FILES+=("${POINTER}" "${FEED}")
-UPLOAD_TYPES+=(application/json application/xml)
-UPLOAD_CACHES+=("${POINTER_CACHE}" "${FEED_CACHE}")
-UPLOAD_CODES+=("${EXIT_UPLOAD_POINTER}" "${EXIT_UPLOAD_FEED}")
-UPLOAD_OBJECTS+=("${POINTER_OBJECT}" "${FEED_NAME}")
+UPLOAD_FILES+=("${RELEASE_PKG}")
+UPLOAD_TYPES+=(application/octet-stream)
+UPLOAD_CACHES+=("${ARCHIVE_CACHE}")
+UPLOAD_CODES+=("${EXIT_UPLOAD_PKG}")
+UPLOAD_OBJECTS+=("${PKG_OBJECT}")
+# The index of the first upload after the GitHub release.
+LATE_UPLOADS=${#UPLOAD_OBJECTS[@]}
+if [ -n "${RELEASE_DMG}" ]; then
+    UPLOAD_FILES+=("${RELEASE_DMG}")
+    UPLOAD_TYPES+=(application/x-apple-diskimage)
+    UPLOAD_CACHES+=("${ALIAS_CACHE}")
+    UPLOAD_OBJECTS+=("${DMG_ALIAS_NAME}")
+fi
+UPLOAD_FILES+=("${RELEASE_PKG}" "${POINTER}" "${FEED}")
+UPLOAD_TYPES+=(application/octet-stream application/json application/xml)
+UPLOAD_CACHES+=("${ALIAS_CACHE}" "${POINTER_CACHE}" "${FEED_CACHE}")
+UPLOAD_OBJECTS+=("${PKG_ALIAS_NAME}" "${POINTER_OBJECT}" "${FEED_NAME}")
 upload_command() {
     UPLOAD_COMMAND=("${WRANGLER}" r2 object put "${RELEASE_BUCKET}/${UPLOAD_OBJECTS[$1]}"
         --file "${UPLOAD_FILES[$1]}" --content-type "${UPLOAD_TYPES[$1]}"
@@ -1117,8 +1283,8 @@ RECOVERY_TITLE="echo 'Downtimer ${VERSION} (${BUILD}), built commit ${COMMIT}, t
 # Before the release, the tag must be an annotated tag object naming the commit: --verify-tag asks
 # only that a tag of the name exists.
 printf -v TAG_TARGET_COMMAND '%q ' gh api --hostname "${GITHUB_HOST}"
-# In a shell where an upload line failed, the lines that make the tag and the release do nothing;
-# a fresh shell, where 41 to 43 are finished, has no UPLOAD_FAILED.
+# In a shell where an archive's upload line failed, the lines after them do nothing; a fresh
+# shell, where the steps from the tag on are finished, has no UPLOAD_FAILED.
 UPLOADS_DONE='[ -z "${UPLOAD_FAILED-}" ] &&'
 # gh release create makes a draft, uploads the archives, then publishes it: one stopped between
 # leaves a draft, which gh release view finds. The last line finishes a draft: the archives again,
@@ -1134,25 +1300,37 @@ TAG_CHECK_LINE="{ TAG_REF=\"\$(${TAG_READ_LINE})\" && [ \"\${TAG_REF%% *}\" = ta
 
 # The recovery file, written after the first upload's Return and before it runs: from then on a
 # run with this build number is refused (the archive may be there), so a stop is finished by hand
-# from build/release, with the commands below and the commit that was built. A finished release
+# from build/release, with the commands below and the commit that was built. The feed's upload
 # removes it.
+# The uploads after the release run only once it is published: in a shell where an archive's upload
+# failed they do nothing, and otherwise they wait on gh's answer that the release is no draft.
+RELEASE_PUBLISHED="[ \"\$(${DRAFT_READ% })\" = false ]"
 write_recovery() {
     local index last UPLOAD_COMMAND contents line partial="${RELEASE_DIR}/recovery.txt.partial"
     last=$((${#UPLOAD_OBJECTS[@]} - 1))
     contents="${RECOVERY_TITLE}"$'\n'
     for index in "${!UPLOAD_OBJECTS[@]}"; do
+        if [ "${index}" = "${LATE_UPLOADS}" ]; then
+            contents+="${TAG_READ_LINE}"$'\n'"${UPLOADS_DONE} ${TAG_OBJECT_LINE} &&"$'\n'"${TAG_REF_LINE}"$'\n'
+            contents+="${RELEASE_VIEW_LINE}"$'\n'"${UPLOADS_DONE} ${TAG_CHECK_LINE} &&"$'\n'"${RECOVERY}"$'\n'
+            contents+="${UPLOADS_DONE} ${TAG_CHECK_LINE} && ${DRAFT_FINISH_LINE}"$'\n'
+            contents+="${UPLOADS_DONE} ${RELEASE_PUBLISHED} &&"$'\n'
+        fi
         upload_command "${index}"
         printf -v line '(cd %q && ' "${RELEASE_DIR}"
         contents+="${line}"
         printf -v line '%q ' "${UPLOAD_COMMAND[@]}"
         contents+="${line}"
-        # The last upload sets UPLOAD_FAILED when any before it failed, and clears it when all
-        # ran, so the tag and release lines after it run only after every upload.
-        [ "${index}" = "${last}" ] && contents+=$') && UPLOAD_FAILED= || UPLOAD_FAILED=1\n' || contents+=$') &&\n'
+        # The last archive sets UPLOAD_FAILED when any before it failed, and clears it when all
+        # ran, so the tag, release and later lines run only after every archive.
+        if [ "${index}" = $((LATE_UPLOADS - 1)) ]; then
+            contents+=$') && UPLOAD_FAILED= || UPLOAD_FAILED=1\n'
+        elif [ "${index}" = "${last}" ]; then
+            contents+=$')\n'
+        else
+            contents+=$') &&\n'
+        fi
     done
-    contents+="${TAG_READ_LINE}"$'\n'"${UPLOADS_DONE} ${TAG_OBJECT_LINE} &&"$'\n'"${TAG_REF_LINE}"$'\n'
-    contents+="${RELEASE_VIEW_LINE}"$'\n'"${UPLOADS_DONE} ${TAG_CHECK_LINE} &&"$'\n'"${RECOVERY}"$'\n'
-    contents+="${UPLOADS_DONE} ${TAG_CHECK_LINE} && ${DRAFT_FINISH_LINE}"$'\n'
     # Written whole beside it, then renamed into place, so recovery.txt is never half written.
     if ! printf '%s' "${contents}" >"${partial}" || ! mv -f "${partial}" "${RELEASE_DIR}/recovery.txt"; then
         rm -f "${partial}" 2>/dev/null || true
@@ -1162,8 +1340,9 @@ write_recovery() {
     echo "$(stamp) wrote the commands that finish this release, should it stop, to ${RECOVERY_FILE}"
 }
 
-last_upload=$((${#UPLOAD_OBJECTS[@]} - 1))
-for index in "${!UPLOAD_OBJECTS[@]}"; do
+# One upload, by its index: printed, then run after Return; a dry run prints it alone.
+upload_one() {
+    local index="$1" object failure not_uploaded uploaded
     upload_command "${index}"
     object="${UPLOAD_OBJECTS[$index]}"
     failure="${UPLOAD_CODES[$index]}"
@@ -1172,28 +1351,26 @@ for index in "${!UPLOAD_OBJECTS[@]}"; do
     echo
     if [ "${DRY_RUN}" = 1 ]; then
         echo "$(stamp) dry run: not uploaded"
-        continue
+        return 0
     fi
     # From the second upload on, the earlier ones are on R2 and the recovery file is written, so a
     # stop names what is up already and where the rest is.
     not_uploaded="nothing uploaded"
     if [ "${index}" != 0 ]; then
         printf -v uploaded '%s, ' "${UPLOAD_OBJECTS[@]:0:${index}}"
-        not_uploaded="${object} not uploaded; on R2 already: ${uploaded%, }; ${RECOVERY_FILE} has the commands that finish the release"
+        not_uploaded="${object} not uploaded; on R2 already: ${uploaded%, }"
+        [ "${index}" -lt "${LATE_UPLOADS}" ] \
+            || not_uploaded+="; the tag ${TAG} and its GitHub release are made"
+        not_uploaded+="; ${RECOVERY_FILE} has the commands that finish the release"
     fi
     confirm "Return to upload ${object}, anything else to stop: " "${failure}" \
         "no confirmation for ${object}; ${not_uploaded}"
-    # The token must outlive the run's GitHub steps before the first upload commits this build
-    # number and before the feed makes it live: the prompts before either can wait any length of
-    # time, and a token that ran out after the feed would leave a live build with no tag.
-    if [ "${index}" = 0 ] || [ "${index}" = "${last_upload}" ]; then
+    # The first upload commits this build number, so the token must outlive the run's GitHub
+    # steps and the checks that would refuse its tag are asked again after its Return: the prompt
+    # can wait any length of time.
+    if [ "${index}" = 0 ]; then
         token_lasts "${TOKEN_STEP_MARGIN_SECONDS}" \
-            || fatal "${failure}" "${not_uploaded}, since gh's token for ${GITHUB_HOST} expires within ${TOKEN_STEP_MARGIN_SECONDS} seconds (${TOKEN_LEFT} left); run gh auth login, then $([ "${index}" = 0 ] && echo "run again" || echo "finish from the recovery file")"
-    fi
-    # The first upload commits this build number and the feed makes it live, so the checks that
-    # would refuse its tag are asked again after their Return: the prompt can wait any length of
-    # time, and a feed made live for a tag that cannot be made stops at the tag with no tag.
-    if [ "${index}" = 0 ] || [ "${index}" = "${last_upload}" ]; then
+            || fatal "${failure}" "${not_uploaded}, since gh's token for ${GITHUB_HOST} expires within ${TOKEN_STEP_MARGIN_SECONDS} seconds (${TOKEN_LEFT} left); run gh auth login, then run again"
         on_main && contained=0 || contained=$?
         [ "${contained}" = 0 ] \
             || fatal "${failure}" "${not_uploaded}, since GitHub's main no longer shows ${COMMIT:0:8}, or could not be asked: ${GH_ANSWER}"
@@ -1207,10 +1384,13 @@ for index in "${!UPLOAD_OBJECTS[@]}"; do
         || fatal "${failure}" "the upload of ${UPLOAD_FILES[$index]} as ${object} failed"
     trap - INT
     echo "$(stamp) uploaded ${object}"
+}
+for ((index = 0; index < LATE_UPLOADS; index++)); do
+    upload_one "${index}"
 done
 
-# 9. The tag and the GitHub release, after the feed, so GitHub never lists a release the feed does
-# not have yet. The tag is made on GitHub through its API, with gh's own token, never pushed with
+# 9. The tag and the GitHub release, after the archives and before the pointer and the feed, so
+# neither names a build whose GitHub release is not there yet. The tag is made on GitHub through its API, with gh's own token, never pushed with
 # git: a push uses git's credentials, which can prompt, and goes wherever origin's push URLs say.
 # It is annotated, on the commit that was built: a tag object, then the ref naming it. The
 # checks are asked again after Return, since the prompt can wait for any length of time. The
@@ -1223,7 +1403,7 @@ if [ "${DRY_RUN}" = 1 ]; then
     echo "$(stamp) dry run: no tag made"
 else
     confirm "Return to make the tag ${TAG} on GitHub, anything else to stop: " "${EXIT_TAG_CREATE}" \
-        "no confirmation for the tag ${TAG}; no tag made, and the archives and the feed are live"
+        "no confirmation for the tag ${TAG}; no tag made, and the archives are on R2, named by no pointer or feed yet"
     token_lasts "${TOKEN_STEP_MARGIN_SECONDS}" \
         || fatal "${EXIT_TAG_CREATE}" "no tag made, since gh's token for ${GITHUB_HOST} expires within ${TOKEN_STEP_MARGIN_SECONDS} seconds or its expiry could not be read (${TOKEN_LEFT}); run gh auth login, then finish from the recovery file"
     on_main && contained=0 || contained=$?
@@ -1314,10 +1494,23 @@ else
     done
     [ -z "${missing}" ] \
         || fatal "${EXIT_GITHUB_RELEASE}" "the release ${TAG} is published without ${missing% }. Attach the archives with ${DRAFT_UPLOAD% }; the recovery file is kept"
+    trap - INT
+fi
+
+# 10. The second group of uploads, once the release is published: the root copies, the pointer,
+# then the feed, which makes the build live. The feed's upload ends the release, so it removes the
+# recovery file.
+[ -z "${RELEASE_DMG}" ] || UPLOAD_CODES+=("${EXIT_UPLOAD_DMG_ALIAS}")
+UPLOAD_CODES+=("${EXIT_UPLOAD_PKG_ALIAS}" "${EXIT_UPLOAD_POINTER}" "${EXIT_UPLOAD_FEED}")
+for ((index = LATE_UPLOADS; index < ${#UPLOAD_OBJECTS[@]}; index++)); do
+    upload_one "${index}"
+done
+if [ "${DRY_RUN}" != 1 ]; then
+    trap 'echo >&2; fatal "${EXIT_UPLOAD_FEED}" "interrupted while the recovery file was removed; the release is finished, so remove ${RELEASE_DIR}/recovery.txt by hand if it is there"' INT
     finished="${RECOVERY_FILE}"
     RECOVERY_FILE=""
     rm -f "${finished}" \
-        || fatal "${EXIT_GITHUB_RELEASE}" "the release ${TAG} is made and published, and ${finished} could not be removed; remove it by hand, since no run starts while it is there"
+        || fatal "${EXIT_UPLOAD_FEED}" "the release ${TAG} is finished, and ${finished} could not be removed; remove it by hand, since no run starts while it is there"
     trap - INT
 fi
 
@@ -1330,6 +1523,8 @@ if [ -n "${RELEASE_DMG}" ]; then
     echo "  download https://${RELEASE_DOMAIN}/${DMG_OBJECT}"
     echo "  newest   https://${RELEASE_DOMAIN}/${DMG_ALIAS_NAME}"
 fi
+echo "  install  https://${RELEASE_DOMAIN}/${PKG_OBJECT}"
+echo "  newest   https://${RELEASE_DOMAIN}/${PKG_ALIAS_NAME}"
 echo "  tag      ${TAG} on ${COMMIT:0:8}"
 echo "  release  https://${GITHUB_HOST}/${GITHUB_REPO}/releases/tag/${TAG}"
 exit 0

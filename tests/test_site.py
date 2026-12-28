@@ -1,12 +1,12 @@
 """site/, the splash page at downtimer.jp.net, checked as files: no part of it is served here.
 
-The page's download link is compared with what tools/release.sh prints for its Downtimer.dmg
-upload in a dry run against fakes (test_release_script's fixture), so the page and the release
-cannot name different objects. Every page is parsed for scripts, inline styles, external origins
-and local references, every page is regenerated from its source in docs/ (the splash page from
-docs/landing.md), and the build's source fingerprint is shown to ignore site/ so that editing the
-page never marks an installed build stale. The splash page's wording is checked in index.html,
-which the regeneration test holds equal to what docs/landing.md renders to.
+The page's download links are compared with what tools/release.sh prints for its Downtimer.pkg
+and Downtimer.dmg uploads in a dry run against fakes (test_release_script's fixture), so the page
+and the release cannot name different objects. Every page is parsed for scripts, inline styles,
+external origins and local references, every page is regenerated from its source in docs/ (the
+splash page from docs/landing.md), and the build's source fingerprint is shown to ignore site/ so
+that editing the page never marks an installed build stale. The splash page's wording is checked
+in index.html, which the regeneration test holds equal to what docs/landing.md renders to.
 """
 
 import datetime
@@ -37,7 +37,9 @@ import source_fingerprint  # noqa: E402  pylint: disable=wrong-import-position
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE = os.path.join(REPO_ROOT, "site")
-DOWNLOAD_URL = "https://upd8s.downtimer.jp.net/Downtimer.dmg"
+# The button, a person's download, and the line for AI agents and other automated clients.
+DOWNLOAD_URL = "https://upd8s.downtimer.jp.net/Downtimer.pkg"
+AGENT_DOWNLOAD_URL = "https://upd8s.downtimer.jp.net/Downtimer.dmg"
 # The site's own host, which an absolute-URL rule in `_headers` names.
 SITE_HOST = "downtimer.jp.net"
 POLICY = "default-src 'self'; img-src 'self'; style-src 'self'"
@@ -83,17 +85,32 @@ def site_pages_on_disk() -> List[str]:
 
 
 class TheDownloadIsWhatTheReleaseUploads(test_release_script.ReleaseFixture):
-    def test_the_page_links_the_url_release_sh_uploads_as_downtimer_dmg(self) -> None:
+    def test_the_page_links_the_urls_release_sh_uploads_as_downtimer_pkg_and_dmg(self) -> None:
         # Empty, so release.sh falls back to its own defaults: the nightly bucket and domain.
         status, output = self.run_release("--dry-run", RELEASE_DOMAIN="", RELEASE_BUCKET="")
         self.assertEqual(status, 0, output)
-        alias = re.findall(r"^\S*wrangler r2 object put \S+/(Downtimer\.dmg) ", output, re.M)
-        self.assertEqual(alias, ["Downtimer.dmg"], output)
+        alias = re.findall(
+            r"^\S*wrangler r2 object put \S+/(Downtimer\.(?:dmg|pkg)) ", output, re.M
+        )
+        self.assertEqual(alias, ["Downtimer.dmg", "Downtimer.pkg"], output)
         newest = re.findall(r"^  newest +(\S+)$", output, re.M)
-        self.assertEqual(newest, [DOWNLOAD_URL], output)
+        self.assertEqual(newest, [AGENT_DOWNLOAD_URL, DOWNLOAD_URL], output)
         page = Page(os.path.join(SITE, "index.html"))
-        buttons = [url for tag, name, url in page.urls if url.endswith(".dmg")]
-        self.assertEqual(buttons, newest)
+        buttons = [
+            attributes.get("href")
+            for tag, attributes in page.tags
+            if tag == "a" and attributes.get("class") == "button"
+        ]
+        self.assertEqual(buttons, [DOWNLOAD_URL])
+        disk_images = [url for tag, name, url in page.urls if url.endswith(".dmg")]
+        self.assertEqual(disk_images, [AGENT_DOWNLOAD_URL])
+
+    def test_the_page_sends_agents_to_the_disk_image(self) -> None:
+        with open(os.path.join(SITE, "index.html")) as handle:
+            text = handle.read()
+        line = re.search(r"<li>AI agents and other automated clients:.*?</li>", text, re.S)
+        assert line is not None, "the page has no line for AI agents"
+        self.assertIn('href="{}"'.format(AGENT_DOWNLOAD_URL), line.group(0))
 
 
 # The security policy, which the splash page's footer and security.txt both name.
@@ -121,7 +138,9 @@ class ThePagesLoadNothingFromElsewhere(unittest.TestCase):
         page = Page(os.path.join(SITE, "index.html"))
         external = [url for tag, name, url in page.urls if EXTERNAL.match(url)]
         self.assertIn(DOWNLOAD_URL, external)
-        self.assertEqual(sorted(set(external) - {DOWNLOAD_URL}), sorted(SOURCE_LINKS))
+        self.assertIn(AGENT_DOWNLOAD_URL, external)
+        downloads = {DOWNLOAD_URL, AGENT_DOWNLOAD_URL}
+        self.assertEqual(sorted(set(external) - downloads), sorted(SOURCE_LINKS))
 
     def test_no_page_loads_anything_from_another_origin(self) -> None:
         # A rendered guide may link out, as its source does, but loads only its own files.
