@@ -992,7 +992,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `Contents/Resources/Downtimer.help`. A build without the book, such as `swift run`, gets
     /// the system's own "Help isn't available" alert. The target is injected so a test checks the
     /// wiring without touching `NSApp`.
-    static func aboutAndHelpMenuItems(target: AnyObject?, helpTarget: AnyObject?) -> [NSMenuItem] {
+    ///
+    /// *Report an Issue…* follows Help, as in the application menu's Help menu: most people use
+    /// this menu and never open a window, so the bug report form has to be reachable from here.
+    static func aboutAndHelpMenuItems(
+        target: AnyObject?, helpTarget: AnyObject?, reportTarget: AnyObject? = nil
+    ) -> [NSMenuItem] {
         let about = NSMenuItem(
             title: localized("About Downtimer"), action: #selector(showAbout), keyEquivalent: ""
         )
@@ -1002,7 +1007,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keyEquivalent: ""
         )
         help.target = helpTarget
-        return [about, help]
+        let report = NSMenuItem(
+            title: localized("Report an Issue…"),
+            action: #selector(IssueReporter.reportIssue(_:)), keyEquivalent: ""
+        )
+        // `IssueReporter.shared` here and not as the default: a default argument is evaluated
+        // outside the main actor.
+        report.target = reportTarget ?? IssueReporter.shared
+        return [about, help, report]
     }
 
     /// The build's local date as one disabled row, for a menu with no status header to put it
