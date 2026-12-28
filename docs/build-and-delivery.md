@@ -280,11 +280,11 @@ There is no source-to-destination mapping table because there is no mapping. `pa
 | `version` | matches `APP_VERSION` | `tools/docs_audit.py` fails the suite when they drift, because the Installer compares versions against the receipt to decide upgrade-or-not |
 | `min-os-version` + `distribution_style` | `13.0`, true | The app declares `LSMinimumSystemVersion 13.0`; without the gate the package installs on 12 and delivers a bundle that cannot launch. The check lives in the distribution XML, so it needs `productbuild` |
 | `suppress_bundle_relocation` | true | Otherwise a stray `Downtimer.app` in `~/Downloads` becomes the upgrade target and `/Applications` never receives the build |
-| `ownership` | `recommended` | Records `root:wheel` and `644` on the agents, which is what launchd requires before it will load one |
+| `ownership` | `recommended` | Records `root:wheel` on everything installed into `/Applications`, rather than whatever ownership the build host had. Installed into a home folder (*Install for me only*), the files belong to that person instead |
 
 **There are no installer scripts, and that is the design rather than an omission.** Pre- and postinstall scripts run as root, are hard to inspect, and behave differently under `installer`, MDM `InstallApplication` and the GUI. Everything a script would do here is expressible as payload. Three properties make that possible:
 
-- **Absolute paths only.** launchd cannot expand `~` or `$HOME` inside a plist, so the app lives at `/Applications` rather than a per-user path, and nothing needs rewriting per machine.
+- **The agents are registered by the app, not installed.** Their plists ship inside the bundle, and the app registers them for the person running it through `SMAppService` on first launch, so the same payload works in `/Applications` and in `~/Applications` and nothing needs rewriting per Mac or per user.
 - **The daemon owns its own log.** Rather than `StandardOutPath` pointing somewhere under a home directory that would need substituting, `dtcommon.open_log_file()` computes `~/Library/Logs/Downtimer/<checks>.log` at runtime for the invoking user, with single-generation rotation at 5 MB. Each agent gets its own file, named for the checks it runs.
 - **No configuration payload.** Settings come from the preference domain, so there is no file to seed and nothing to merge on upgrade. A configuration profile could supply defaults centrally if that is ever wanted.
 
