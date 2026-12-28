@@ -4,8 +4,9 @@
 temp directory, with hiutil answered by a scripted runner: it writes an index file where `-f`
 points and lists back the anchors it finds in the pages, as `hiutil -F` does, so the generator's
 own check that the index includes every key is exercised without spawning anything. Every source
-document, the Help book's own pages in docs/help/ included, is required, and every relative link in
-the built book must name a page and anchor it contains, with every page reachable from the front.
+document, the Help book's own pages in docs/help/ included, is required, and every relative link and
+image in the built book must name a file and anchor it contains, with every page reachable from the
+front. An image comes from docs/help/images, here tests/fixtures/help-images, and no other place.
 """
 
 import os
@@ -21,6 +22,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "too
 import help_book  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPOSITORY_IMAGES = os.path.join(ROOT, help_book.IMAGE_FOLDER)
+FIXTURE_IMAGES = os.path.join(ROOT, "tests", "fixtures", "help-images")
 TASKS = """# Tasks
 
 ## Tasks
@@ -216,15 +219,67 @@ class HelpBookFromFixtures(unittest.TestCase):
     def test_the_link_check_sees_a_dead_link_and_an_orphan(self) -> None:
         self.build()
         with open(os.path.join(self.localized, "orphan.html"), "w") as handle:
-            handle.write('<a href="missing.html">x</a> <a href="lights.html#nowhere">y</a>')
+            handle.write(
+                '<a href="missing.html">x</a> <a href="lights.html#nowhere">y</a>'
+                ' <img src="images/gone.png" alt="">'
+            )
         self.assertEqual(
             unresolved_links(self.localized),
             [
                 "orphan.html -> missing.html",
                 "orphan.html -> lights.html#nowhere (no such anchor)",
+                "orphan.html -> images/gone.png",
                 "unreachable: orphan.html",
             ],
         )
+
+    def test_every_page_has_the_band_and_the_stylesheet_both_appearances(self) -> None:
+        self.build()
+        self.assertIn("<header>Downtimer Help</header>\n<main>", self.read(help_book.ACCESS_PAGE))
+        self.assertIn(
+            '<header><a href="../index.html">Downtimer Help</a></header>',
+            self.read("walkthroughs/remove-copy.html"),
+        )
+        style = self.read(help_book.STYLESHEET)
+        self.assertIn("@media (prefers-color-scheme: dark)", style)
+        # Nothing the book loads may come from the network: Help Viewer may be offline.
+        self.assertNotRegex(style, r"url\(|@import|https?:")
+
+    def test_an_image_in_the_help_folder_is_copied_beside_the_pages(self) -> None:
+        sources = fixture_sources(
+            TASKS.replace("2. Press", "2. Look: ![The row](help/images/square.png)\n\n  3. Press")
+        )
+        sources[help_book.FRONT_PAGE_DOCUMENT] += "\n![The three squares](images/square.png)\n"
+        help_book.build_book(sources, self.output, "7", ScriptedHiutil(), FIXTURE_IMAGES)
+        with open(os.path.join(FIXTURE_IMAGES, "square.png"), "rb") as handle:
+            expected = handle.read()
+        with open(os.path.join(self.localized, "images", "square.png"), "rb") as handle:
+            self.assertEqual(handle.read(), expected)
+        self.assertIn(
+            '<img src="images/square.png" alt="The three squares" loading="lazy">',
+            self.read(help_book.ACCESS_PAGE),
+        )
+        self.assertIn('src="../images/square.png"', self.read("walkthroughs/refresh-things.html"))
+        self.assertEqual(unresolved_links(self.localized), [])
+
+    def test_an_image_from_anywhere_else_fails_the_build(self) -> None:
+        for source in (
+            "https://example.com/square.png",
+            "/tmp/square.png",
+            "images/absent.png",
+            "../../tests/fixtures/help-images/square.png",
+            "images/notes.txt",
+        ):
+            with self.subTest(source=source):
+                sources = fixture_sources()
+                sources[help_book.LIGHTS_DOCUMENT] += "\n![A light]({})\n".format(source)
+                runner = ScriptedHiutil()
+                with self.assertRaises(help_book.BookError) as raised:
+                    help_book.build_book(sources, self.output, "7", runner, FIXTURE_IMAGES)
+                self.assertEqual(raised.exception.code, help_book.EXIT_SOURCE)
+                self.assertIn(help_book.LIGHTS_DOCUMENT, str(raised.exception))
+                self.assertIn(source, str(raised.exception))
+                self.assertFalse(os.path.exists(self.output))
 
     def test_every_source_document_is_required(self) -> None:
         for number, missing in enumerate(fixture_sources()):
@@ -325,7 +380,7 @@ class HelpBookFromTheRepository(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory(prefix="help-book-repo-") as scratch:
             output = os.path.join(scratch, "Downtimer.help")
-            keys = help_book.build_book(sources, output, "1", ScriptedHiutil())
+            keys = help_book.build_book(sources, output, "1", ScriptedHiutil(), REPOSITORY_IMAGES)
             localized = os.path.join(output, "Contents", "Resources", help_book.LOCALIZATION)
             for key in expected:
                 with open(os.path.join(localized, "walkthroughs", key + ".html")) as handle:
@@ -341,7 +396,7 @@ class HelpBookFromTheRepository(unittest.TestCase):
         sources = help_book.read_sources(ROOT)
         with tempfile.TemporaryDirectory(prefix="help-book-repo-") as scratch:
             output = os.path.join(scratch, "Downtimer.help")
-            help_book.build_book(sources, output, "1", ScriptedHiutil())
+            help_book.build_book(sources, output, "1", ScriptedHiutil(), REPOSITORY_IMAGES)
             localized = os.path.join(output, "Contents", "Resources", help_book.LOCALIZATION)
             for page in ("index.html", "lights.html", "work-mac.html"):
                 self.assertTrue(os.path.isfile(os.path.join(localized, page)), page)
@@ -372,7 +427,7 @@ class HelpBookFromTheRepository(unittest.TestCase):
         self.assertIn(r'"\(walkthroughDirectory)/\($0).html#\($0)"', swift)
         sources = help_book.read_sources(ROOT)
         walkthroughs = help_book.walkthrough_sections(sources[help_book.TASKS_DOCUMENT])
-        pages = help_book.book_pages(walkthroughs, sources)
+        pages = help_book.book_pages(walkthroughs, sources, REPOSITORY_IMAGES)
         for key, _ in walkthroughs:
             page = "{}/{}.html".format(constants.get("walkthroughDirectory"), key)
             self.assertIn('id="{}"'.format(key), pages.get(page, ""), page)

@@ -33,6 +33,7 @@ TREE_FILES = {
     "docs/work-mac.md": "# Managed\n",
     "docs/help/front-page.md": "# Help\n",
     "docs/help/lights.md": "# Lights\n",
+    "docs/help/images/squares.png": "an image a Help page shows\n",
     "tools/help_book.py": "print('book')\n",
     "docs/resolution-ranking.md": "# Ranking\n",
     "tools/resolution_ranking.py": "print(1)\n",
