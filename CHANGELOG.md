@@ -4,6 +4,9 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [Unreleased]
 
+## [0.1.1+20261228.0930] - 2026-12-28
+
+- The nightly build `0.1.1 (20261228.0930)`.
 - A link to `https://downtimer.jp.net/` pasted into Slack or another chat app or social site shows the app icon in its preview, not an empty gray box. The splash page names `social.png`, 1200 by 630, in Open Graph and Twitter tags, and the site sends that one file with `Cross-Origin-Resource-Policy: cross-origin` so another origin can load it. Every other file is still sent with `same-origin`.
 - A repository on a Mac's usual case-insensitive disk no longer fails the Git square for uncommitted files that `git status` does not show. A file whose name differs only in case from one git tracks, as in novaksam-recipes, whose `HandBrake/` and `Handbrake/` folders the disk stores as one, is that tracked file: its finding says so and counts no uncommitted path, and *Remove from disk* is still not offered for it.
 
@@ -85,6 +88,7 @@ Every release of Downtimer that is published to its update feed is listed here, 
 - The splash page at `https://downtimer.jp.net`, from `site/`, published the same day, with the download, the getting-started guide rendered on the site, and a disclosure of how the app was made.
 
 [Unreleased]: https://github.com/arubdesu/downtimer/commits/main
+[0.1.1+20261228.0930]: https://upd8s.downtimer.jp.net/releases/0.1.1/20261228.0930/Downtimer-0.1.1-20261228.0930.dmg
 [0.1.1]: https://upd8s.downtimer.jp.net/releases/0.1.1/20261228.0505/Downtimer-0.1.1-20261228.0505.dmg
 [0.1.0+20261227.1320]: https://upd8s.downtimer.jp.net/releases/0.1.0/20261227.1320/Downtimer-0.1.0-20261227.1320.dmg
 [0.1.0+20261226.1050]: https://upd8s.downtimer.jp.net/releases/0.1.0/20261226.1050/Downtimer-0.1.0-20261226.1050.dmg
