@@ -18,10 +18,17 @@ used for signing a file the operator already trusts, never for verifying anythin
     tools/release_feed.py --archive build/release/Downtimer-0.2.0-20261224.0700.zip \\
         --key ~/keys/downtimer-ed25519 \\
         --url https://u.example/releases/0.2.0/20261224.0700/Downtimer-0.2.0-20261224.0700.zip \\
-        --feed build/release/index.xml
+        --feed build/release/index.xml --notes build/release/release-notes.md
     tools/release_feed.py --key ~/keys/downtimer-ed25519 --public-key
     tools/release_feed.py --remove 20261226.0149 --feed /tmp/pull/index.xml \\
         --pointer /tmp/pull/latest.json --pointer-dmg --pointer-pkg
+
+`--notes` is the build's CHANGELOG.md section, the file `tools/release.sh` writes for its GitHub
+release, and becomes the item's `<description sparkle:format="plain-text">`, in CDATA. Plain text
+and not HTML: the app shows it as text and never renders it, so nothing in it can link or run
+anything, and Sparkle 2.4 and later show a `plain-text` description as text too. Older builds of
+the app, and AutoPkg's `SparkleUpdateInfoProvider`, which reads only the enclosure and versions
+unless a recipe asks for the description, ignore it. Items already in the feed keep theirs.
 
 `--remove` pulls one build's item out of the feed and signs nothing, so it needs no key. Each item's
 `sparkle:edSignature` covers its own zip's bytes and nothing else, so the items it keeps are written
@@ -54,7 +61,8 @@ EXIT_BUILD_NOT_IN_FEED = 8
 EXIT_FEED_WOULD_BE_EMPTY = 9
 EXIT_POINTER_UNNAMEABLE = 10
 EXIT_POINTER_WRITE_FAILED = 11
-EXIT_FEED_WRITE_FAILED = 12
+EXIT_NOTES_UNREADABLE = 12
+EXIT_FEED_WRITE_FAILED = 13
 
 # The feed's file name, and where it is written when --feed is not given. tools/release.sh passes
 # --feed itself, after fetching the live copy there.
@@ -72,7 +80,16 @@ SPARKLE_NAMESPACE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 FEED_TITLE = "Downtimer"
 # The item fields this tool reads back from an existing feed and writes again. It owns the feed,
 # so anything else in an item is not preserved.
-ITEM_FIELDS = ("title", "pubDate", "version", "shortVersionString", "minimumSystemVersion")
+ITEM_FIELDS = (
+    "title",
+    "pubDate",
+    "version",
+    "shortVersionString",
+    "minimumSystemVersion",
+    "description",
+)
+# Sparkle 2.4's attribute for a description shown as text rather than rendered as HTML.
+DESCRIPTION_FORMAT = "plain-text"
 
 
 def main(argv: List[str]) -> int:
@@ -103,10 +120,13 @@ def main(argv: List[str]) -> int:
         ),
     )
     parser.add_argument("--date", help="the item's pubDate, RFC 2822 (default: now, UTC)")
+    parser.add_argument(
+        "--notes", help="the build's CHANGELOG.md section, written as the item's description"
+    )
     args = parser.parse_args(argv)
     if args.remove is not None:
-        if args.archive or args.url or args.public_key:
-            parser.error("--remove takes no --archive, --url or --public-key")
+        if args.archive or args.url or args.public_key or args.notes:
+            parser.error("--remove takes no --archive, --url, --public-key or --notes")
         if (args.pointer_dmg or args.pointer_pkg) and not args.pointer:
             parser.error("--pointer-dmg and --pointer-pkg need --pointer")
         return remove_build(
@@ -168,6 +188,13 @@ def main(argv: List[str]) -> int:
     except (OSError, ElementTree.ParseError, ValueError) as feed_error:
         print("FATAL: feed {}: {}".format(args.feed, feed_error), file=sys.stderr)
         return EXIT_FEED_UNREADABLE
+    if args.notes:
+        try:
+            with open(args.notes, encoding="utf-8") as handle:
+                item["description"] = handle.read().strip()
+        except (OSError, UnicodeDecodeError) as notes_error:
+            print("FATAL: notes {}: {}".format(args.notes, notes_error), file=sys.stderr)
+            return EXIT_NOTES_UNREADABLE
     # Newest first, and one item per build: re-signing a build replaces its item.
     items = [item] + [kept for kept in existing if kept.get("version") != item["version"]]
     try:
@@ -452,6 +479,15 @@ def render_feed(items: List[Dict[str, str]]) -> str:
             "      <sparkle:minimumSystemVersion>{}</sparkle:minimumSystemVersion>".format(
                 escape(item.get("minimumSystemVersion", ""))
             ),
+        ]
+        description = item.get("description", "").strip()
+        if description:
+            lines.append(
+                "      <description sparkle:format={}>{}</description>".format(
+                    quoteattr(DESCRIPTION_FORMAT), cdata(description)
+                )
+            )
+        lines += [
             '      <enclosure url={} length={} type="application/octet-stream" '
             "sparkle:edSignature={}/>".format(
                 quoteattr(item.get("url", "")),
@@ -462,6 +498,18 @@ def render_feed(items: List[Dict[str, str]]) -> str:
         ]
     lines += ["  </channel>", "</rss>", ""]
     return "\n".join(lines)
+
+
+def cdata(text: str) -> str:
+    """`text` as CDATA. A `]]>` inside it is split across two sections, and characters XML 1.0
+    does not allow, such as NUL, are dropped, so any changelog text gives a feed that parses."""
+    # Every character but the C0 controls other than tab, newline and return, and U+FFFE/U+FFFF.
+    allowed = "".join(
+        character
+        for character in text
+        if character in "\t\n\r" or (ord(character) >= 0x20 and character not in "\ufffe\uffff")
+    )
+    return "<![CDATA[" + allowed.replace("]]>", "]]]]><![CDATA[>") + "]]>"
 
 
 def write_atomically(path: str, text: str) -> None:

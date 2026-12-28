@@ -42,6 +42,10 @@ python3 tools/instrumentation_map.py --write
 
 `./build.sh` builds `build/Downtimer.app`, including the Help book. A test needs none of it, and AGENTS.md says what a test may and may not touch on the computer that runs it.
 
+## Reporting a problem
+
+Open an issue at [github.com/arubdesu/downtimer/issues](https://github.com/arubdesu/downtimer/issues/new/choose) and pick a form: *Bug report* for something wrong, or *Idea or confusing thing* for a first impression. A blank issue is fine when neither fits. *Report an Issue…*, in the menu of Downtimer's square in the menu bar and in the Help menu, opens the bug report form with the version, build and macOS filled in, and nothing is sent until you submit it. Screenshots are public, so crop out repository names, host names and paths first. To talk it over instead, message @allister on the [MacAdmins Slack](https://www.macadmins.org). A security problem goes privately, as [SECURITY.md](SECURITY.md) describes.
+
 ## Sending a change
 
 A security problem is not sent as a change or an issue: report it privately, as [SECURITY.md](SECURITY.md) describes.

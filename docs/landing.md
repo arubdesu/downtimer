@@ -82,6 +82,8 @@ The source is on GitHub: [github.com/arubdesu/downtimer](https://github.com/arub
 
 Tell me what works, what breaks and what confuses you: open an issue at [github.com/arubdesu/downtimer/issues](https://github.com/arubdesu/downtimer/issues), or message me, @allister, on the [MacAdmins Slack](https://www.macadmins.org).
 
+*Report an Issue…*, in Downtimer's menu, opens the bug report form in your browser with your Downtimer and macOS versions filled in. Nothing is sent until you submit it.
+
 ---
 
 Downtimer is released under the MIT license. This page loads nothing from anywhere else and has no scripts or trackers - blame Cloudflare if things go pear-shaped. To report a security problem, see the [security policy](https://github.com/arubdesu/downtimer/blob/main/SECURITY.md).

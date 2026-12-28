@@ -1681,6 +1681,8 @@ class DryRun(ReleaseFixture):
             [item["url"] for item in items], ["https://{}/{}".format(DOMAIN, ZIP_OBJECT)]
         )
         self.assertEqual(items[0]["version"], BUILD)
+        # The feed item's notes are the section the GitHub release gets, as the commit has it.
+        self.assertEqual(items[0]["description"], NIGHTLY_NOTES.strip())
         self.assertIn("starting an empty feed", output)
         # The seven upload commands, printed in order, each in full.
         printed = re.findall(r"^\S*wrangler r2 object put (\S+) .*$", output, re.M)

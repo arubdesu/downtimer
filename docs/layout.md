@@ -123,6 +123,7 @@ app/…/FindingPane.swift       what the pane says about a row, for both windows
 app/…/DetailScrollView.swift  the Resolutions pane's detail: height follows its text, fade on overflow
 app/…/Walkthrough.swift       a row's (i) walkthrough, from the bundled tasks document
 app/…/HelpBook.swift          the (i) popover's Open in Help: a walkthrough key to its Help page
+app/…/IssueReport.swift       Help > Report an Issue…: the bug report form's URL with version and macOS
 app/…/SideQuests.swift       the side-quests wheel: what is on it, grouping by path, weights, sudo
 app/…/SideQuestsModel.swift  the Side Quests window's state: spin, landing, the panel's actions
 app/…/SideQuestsView.swift   the Side Quests window, in SwiftUI: its layout and the detail panel
@@ -149,6 +150,7 @@ app/…/UpdateStaging.swift     download and stage beside the app; swap under th
 app/…/UpdateHealth.swift      the health check after a restart, and the --rollback watcher
 app/…/UpdateOffer.swift       the updater's preferences, its isStaged state and the restart
 app/…/UpdateHandover.swift    a root-owned copy: whether the Mac is managed, the one-time chown
+app/…/UpdateCheckWindow.swift Check for Updates…: names a newer build and its notes, Install, the restart
 app/Tests/DowntimerTests/ XCTest: model decoding, typography, icon geometry, layout
 osquery-extensions/       Thrift extensions: toolchains, providers, bootstrap
 docs/coverage-gaps.md     what the lights cover; generated locally, not committed
