@@ -177,6 +177,34 @@ final class TitlebarTests: XCTestCase {
         XCTAssertEqual(roots, 2, "two lights and no struck-through rows")
     }
 
+    /// What the category column draws for `category`: its verdict's words.
+    private func verdict(_ category: SidebarCategory, in window: ResolutionWindow) -> String? {
+        window.sidebar.sections.flatMap(\.rows).first { $0.category == category }?.verdict.summary
+    }
+
+    /// The clean-Mac report of 2026-12-28: AutoPkg's own `make-override` is the only *CLI tools*
+    /// row, and Expert hides it. The category reads as nothing to do rather than *1 optional*
+    /// with no row to show, and Expert on counts it again.
+    func testTheColumnLeavesOutWhatTheExpertSwitchHides() throws {
+        let rows = [
+            row(.cliTools, title: "1 command-line tool AutoPkg could keep current",
+                blocking: false, itemCommand: "autopkg make-override AutoPkg-Release.install"),
+        ]
+        let shown = showingAll()
+        _ = shown.contentView(showing: try report(rows))
+        XCTAssertEqual(verdict(.cliTools, in: shown), SidebarVerdict.clean.summary)
+        shown.display.expert = true
+        XCTAssertEqual(verdict(.cliTools, in: shown), SidebarVerdict.optional(1).summary)
+        shown.display.expert = false
+        XCTAssertEqual(verdict(.cliTools, in: shown), SidebarVerdict.clean.summary)
+        // A blocking expert row is never hidden, so it is never left out of the count.
+        let blocking = showingAll()
+        _ = blocking.contentView(showing: try report([
+            row(.rosetta, title: "blocking sudo", blocking: true, command: "sudo rm /x"),
+        ]))
+        XCTAssertEqual(verdict(.rosetta, in: blocking), SidebarVerdict.blocking(1).summary)
+    }
+
     func testHideKeepsEveryFindingAndCommand() throws {
         let rows = [
             row(.gitRepos, title: "a", blocking: true, command: "git pull"),

@@ -462,8 +462,9 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
 
     /// The outline as the title bar's choices draw it: findings `ExpertKnowledge` hides while
     /// Expert is off are left out, and *Hide Optional* drops findings no light waits on. The sidebar's
-    /// verdicts are computed from every finding regardless, so a category never says less than the
-    /// report does; `describeCategory` says what Expert is keeping out of view.
+    /// verdicts leave out what Expert hides (`sidebarFindings`) and count everything else, so a
+    /// category never counts a row the outline cannot show. `describeCategory` says what Expert
+    /// is keeping out of view.
     private func displayedTree() -> [OutlineNode] {
         let expert = display.expert
         let hidesOptional = display.hidesOptional
@@ -538,6 +539,9 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
         sidebar.hidesQuiet = display.hidesAnything
         sidebar.hidesOptional = display.hidesOptional
         sidebar.hiddenLights = display.hiddenLights
+        // The Expert switch moves what the column counts, so its verdicts are recomputed. The
+        // same report, so the folds keep how they arrived.
+        populateSidebar(arrives: false)
         let current = currentKey()
         tree = displayedTree()
         headerField?.stringValue = headerText
@@ -1168,15 +1172,30 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
 
     /// Hands the report to the column. Called from `adopt`, so only a report that was read
     /// again - a rebuild - moves a verdict.
-    private func populateSidebar() {
+    private func populateSidebar(arrives: Bool = true) {
         let settings = config()
         sidebar.show(
-            resolutions: resolutions, verifications: verifications, checked: checkedCategories,
+            resolutions: Self.sidebarFindings(
+                resolutions, expert: display.expert, ranking: ranking
+            ),
+            verifications: verifications, checked: checkedCategories,
             notCompared: notCompared,
             palette: StatusIndicatorImage.effectivePalette(settings.indicatorPalette),
             showsEmoji: settings.sidebarEmoji, lightsOff: lightsOff, checksOff: checksOff,
-            snoozes: snoozes
+            snoozes: snoozes, arrives: arrives
         )
+    }
+
+    /// The findings the category column counts: every finding but those the Expert switch keeps
+    /// out of the outline. A category drawn as *1 optional* over a row nobody can see sent the
+    /// click to its *Checked* group and left the person with nothing to do under an orange
+    /// border. The header line and a category click still say how many Expert is hiding.
+    nonisolated static func sidebarFindings(
+        _ resolutions: [Resolution], expert: Bool, ranking: ResolutionRanking?
+    ) -> [Resolution] {
+        resolutions.filter {
+            !ExpertKnowledge.hiddenFromMainWindow($0, expert: expert, ranking: ranking)
+        }
     }
 
     /// A sidebar click: explain the category, then reveal where it lands in the outline.
@@ -1450,7 +1469,8 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
             noteField?.stringValue += " Findings here are listed under the \(name) heading, "
                 + "which the \(name) switch hides; turn it on to see them."
         }
-        // The category counts what Expert hides, so a click that selects nothing has to say why.
+        // The category leaves out what Expert hides, so the click says it is there and how to
+        // see it.
         let hidden = expertHidden(in: category.rawValue)
         if hidden > 0 {
             noteField?.stringValue += " " + localized("""

@@ -15,7 +15,9 @@ import artifacts
 import cli_tools
 import coverage_report
 import not_compared
+import pkg_receipts
 import resolutions
+from resolution_model import Verification
 
 MACHO = bytes.fromhex("cffaedfe") + b"\x00" * 12
 SCRIPT = b"#!/bin/sh\necho hi\n"
@@ -218,6 +220,77 @@ class RollupInTheReport(unittest.TestCase):
         built = resolutions.build_not_compared(self.status_path, {})
         self.assertEqual([entry["category"] for entry in built], ["cli-tools"])
         self.assertEqual(built[0]["light"], "thirdparty")
+
+    def publish_osquery(self, disposition: str, currency: str) -> str:
+        """The clean-Mac case of 2026-12-28: `osqueryi` has no recipe, and the package that
+        installed it is the one the receipt check compared. Returns the tool's path."""
+        osqueryi = os.path.join(self.support, "osqueryi")
+        ruff = os.path.join(self.support, "ruff")
+        for path in (osqueryi, ruff):
+            with open(path, "wb") as handle:
+                handle.write(MACHO)
+        tools = [tool("osqueryi", osqueryi, version="5.24.1"), tool("ruff", ruff)]
+        inventory = os.path.join(self.support, resolutions.CLI_TOOLS_FILENAME)
+        self.assertEqual(
+            artifacts.publish(inventory, cli_tools.INVENTORY_SCHEMA, {"tools": tools}), ""
+        )
+        record = pkg_receipts.new_record(
+            {
+                "package_id": "io.osquery.agent",
+                "version": "5.24.1",
+                "location": "/",
+                "install_epoch": 0,
+                "receipt_path": "/private/var/db/receipts/io.osquery.agent.plist",
+                "installer": "installer",
+            }
+        )
+        record["disposition"] = disposition
+        record["currency"] = currency
+        record["tools"] = [osqueryi]
+        pkg_receipts.publish(self.support, [record], pkg_receipts.SOURCE_PLISTS, "")
+        return osqueryi
+
+    def cli_confirmations(self) -> List[Verification]:
+        return [
+            entry
+            for entry in resolutions.build_verifications(self.status_path)
+            if entry["category"] == not_compared.CATEGORY
+        ]
+
+    def test_a_tool_a_current_package_installed_is_compared_and_named_with_it(self) -> None:
+        osqueryi = self.publish_osquery(
+            pkg_receipts.DISPOSITION_COMPARED, cli_tools.CURRENCY_CURRENT
+        )
+        built = resolutions.build_not_compared(self.status_path, {})
+        self.assertEqual(built[0]["count"], 1, "ruff alone is not compared")
+        self.assertEqual(built[0]["compared"], 1)
+        self.assertIn(
+            "1 of those compared was compared through the package that installed it",
+            built[0]["detail"],
+        )
+        self.assertNotIn(
+            osqueryi, [entry["path"] for group in built[0]["groups"] for entry in group["items"]]
+        )
+        confirmed = self.cli_confirmations()
+        self.assertEqual(confirmed[0]["title"], "1 command-line tool at the newest release")
+        self.assertEqual(
+            confirmed[0]["items"][0]["name"],
+            "osqueryi 5.24.1 — compared through its package, io.osquery.agent",
+        )
+
+    def test_a_behind_package_compares_its_tool_without_confirming_it(self) -> None:
+        # The package's own finding under Packages is the comparison, so the tool is on no row.
+        self.publish_osquery(pkg_receipts.DISPOSITION_COMPARED, cli_tools.CURRENCY_BEHIND)
+        built = resolutions.build_not_compared(self.status_path, {})
+        self.assertEqual((built[0]["count"], built[0]["compared"]), (1, 1))
+        self.assertEqual(self.cli_confirmations(), [])
+
+    def test_a_package_matched_by_name_alone_compares_nothing(self) -> None:
+        # No verdict on the package, so the tool stays in its reason group.
+        self.publish_osquery(pkg_receipts.DISPOSITION_NAME_ONLY, pkg_receipts.CURRENCY_NOT_COMPARED)
+        built = resolutions.build_not_compared(self.status_path, {})
+        self.assertEqual((built[0]["count"], built[0]["compared"]), (2, 0))
+        self.assertEqual(self.cli_confirmations(), [])
 
     def test_a_light_switched_off_drops_its_headings(self) -> None:
         report: Dict[str, Any] = {

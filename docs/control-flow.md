@@ -662,8 +662,8 @@ flowchart LR
     dark13["release_holds.py"]
     dark14["resolution_model.py"]
     dark15["override_trust.py"]
-    dark16["first_seen.py"]
-    dark17["not_compared.py"]
+    dark16["not_compared.py"]
+    dark17["first_seen.py"]
     dark18["clones.py"]
     dark19["app_provenance.py"]
     dark20["override_download.py"]
@@ -691,13 +691,13 @@ flowchart LR
 
 | Module | Lines | Log calls | Stage timers |
 | --- | --- | --- | --- |
-| `resolutions.py` | 6873 | 11 | **0** |
+| `resolutions.py` | 6895 | 11 | **0** |
 | `checks_git.py` | 5632 | 9 | 6 |
-| `checks_autopkg.py` | 3896 | 11 | 27 |
+| `checks_autopkg.py` | 3899 | 11 | 27 |
 | `cli_tools.py` | 3175 | 18 | **0** |
 | `checks_apple.py` | 2373 | 10 | 2 |
 | `resolvers_git.py` | 2133 | 2 | **0** |
-| `pkg_receipts.py` | 1626 | 2 | **0** |
+| `pkg_receipts.py` | 1679 | 2 | **0** |
 | `cli_removal.py` | 1393 | 2 | **0** |
 | `app_removal.py` | 1252 | 0 | **0** |
 | `dtcommon.py` | 1121 | 16 | **0** |
@@ -738,9 +738,9 @@ flowchart LR
 | `resolution_model.py` | 432 | 0 | **0** |
 | `ssh_multiplex.py` | 424 | 2 | **0** |
 | `override_trust.py` | 405 | 0 | **0** |
+| `not_compared.py` | 380 | 0 | **0** |
 | `first_seen.py` | 359 | 0 | **0** |
 | `version_memo.py` | 357 | 6 | **0** |
-| `not_compared.py` | 351 | 0 | **0** |
 | `clones.py` | 347 | 0 | **0** |
 | `app_provenance.py` | 336 | 0 | **0** |
 | `override_download.py` | 316 | 0 | **0** |

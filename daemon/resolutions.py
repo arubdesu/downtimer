@@ -1507,6 +1507,18 @@ def build_verifications(status_path: str) -> List[Verification]:
 
     tools = read_json_list(os.path.join(directory, "cli-tools.json"), "tools")
     current = [tool for tool in tools if tool.get("currency") == "current"]
+    # The tools no recipe compares whose package is at the newest release, named with it: the
+    # roll-up counts them as compared, so they are confirmed here rather than left unaccounted.
+    through = pkg_receipts.tools_compared_through_packages(status_path)
+    # A list comprehension over the tools a current package installed, each carrying its id.
+    current += [
+        dict(tool, compared_through=package["package_id"])
+        for tool in tools
+        for package in [through.get(str(tool.get("path", "")))]
+        if package
+        and package["currency"] == cli_tools.CURRENCY_CURRENT
+        and not_compared.classify(tool, through) == not_compared.THROUGH_PACKAGE
+    ]
     if current:
         found.append(
             {
@@ -1515,14 +1527,21 @@ def build_verifications(status_path: str) -> List[Verification]:
                     dtcommon.counted(len(current), "command-line tool")
                 ),
                 "count": len(current),
-                "detail": "Read from the binary and compared against what its recipe resolves.",
+                "detail": (
+                    "Read from the binary and compared against what its recipe resolves, or, "
+                    "for a tool with no recipe of its own, compared through the package that "
+                    "installed it, which Packages lists."
+                ),
                 "items": [
                     # A figure GitHub's refusal left standing is dated, since it is not this
                     # run's: "newest" is only as true as the day it was fetched.
                     item(
-                        "{} {}{}".format(
+                        "{} {}{}{}".format(
                             tool.get("name"),
                             tool.get("version"),
+                            " — compared through its package, {}".format(tool["compared_through"])
+                            if tool.get("compared_through")
+                            else "",
                             " (upstream as fetched {}; {})".format(
                                 tool.get("upstream_carried_from_utc"),
                                 github_budget.carried_because(
@@ -1956,7 +1975,10 @@ def build_not_compared(status_path: str, config: Dict[str, Any]) -> List[not_com
     tools, written = read_json_rows(path, "tools")
     if not written:
         return []
-    found = not_compared.rollup(tools, config)
+    # A tool whose package the receipt check compared is compared, through that package.
+    found = not_compared.rollup(
+        tools, config, pkg_receipts.tools_compared_through_packages(status_path)
+    )
     return [found] if found else []
 
 
