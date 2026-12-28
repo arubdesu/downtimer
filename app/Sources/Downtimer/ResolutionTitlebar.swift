@@ -297,6 +297,9 @@ struct UpdateCheckResult: Equatable {
             title = localized("Update refused: \(reason("refused: "))")
         } else if note.hasPrefix("updater idle: ") {
             title = localized("Updates off: \(reason("updater idle: "))")
+        } else if note.hasPrefix("available: ") {
+            // A look asked for here names the build in its window and downloads nothing.
+            title = localized("Update available")
         } else if note.hasPrefix("build "), note.hasSuffix(" is staged") {
             // Staged but not offered: a health check is in flight, or the build was withdrawn.
             title = localized("Downloaded, not offered yet")

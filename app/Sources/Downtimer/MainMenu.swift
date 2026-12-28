@@ -62,6 +62,13 @@ enum MainMenu {
             keyEquivalent: ""
         )
         about.target = settingsTarget
+        // Here as well as in the title bar while Option is held, so it is found where macOS apps
+        // put it. Both open one window and share one look (`AppDelegate.checkForUpdates`).
+        let check = menu.addItem(
+            withTitle: localized("Check for Updates…"),
+            action: #selector(AppDelegate.checkForUpdates), keyEquivalent: ""
+        )
+        check.target = settingsTarget
         menu.addItem(.separator())
         // `Settings…` and ⌘, because that is where macOS has put them since Ventura, and where
         // anybody looks first. The status item's own copy of this row cannot substitute: a

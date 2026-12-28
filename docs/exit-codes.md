@@ -107,7 +107,7 @@ The experimental updater has two exit statuses of its own and no fatal path in t
 
 | Code | Constant | Meaning |
 | --- | --- | --- |
-| 2 | (argparse) | a usage error: `--key` missing without `--remove`, `--archive` or `--url` missing without `--public-key` or `--remove`, `--remove` given with `--archive`, `--url` or `--public-key`, `--pointer` or `--pointer-dmg` without `--remove`, or `--pointer-dmg` without `--pointer`. `--feed` defaults to `build/index.xml` |
+| 2 | (argparse) | a usage error: `--key` missing without `--remove`, `--archive` or `--url` missing without `--public-key` or `--remove`, `--remove` given with `--archive`, `--url`, `--public-key` or `--notes`, `--pointer` or `--pointer-dmg` without `--remove`, or `--pointer-dmg` without `--pointer`. `--feed` defaults to `build/index.xml` |
 | 3 | `EXIT_KEY_UNREADABLE` | the key file is missing, or not a base64 32-byte seed or an unencrypted Ed25519 PKCS#8 PEM |
 | 4 | `EXIT_ARCHIVE_UNREADABLE` | the archive is missing, not a zip, or has no `Downtimer.app/Contents/Info.plist` |
 | 5 | `EXIT_ARCHIVE_INFO_INCOMPLETE` | that Info.plist lacks `CFBundleVersion`, `CFBundleShortVersionString` or `LSMinimumSystemVersion` |
@@ -117,7 +117,8 @@ The experimental updater has two exit statuses of its own and no fatal path in t
 | 9 | `EXIT_FEED_WOULD_BE_EMPTY` | `--remove`: the build is the feed's only item, and a feed with no item is not written |
 | 10 | `EXIT_POINTER_UNNAMEABLE` | `--remove --pointer`: the newest build left has no zip under `/releases/`, such as the flat 0.1.0 item, so no `latest.json` the latest redirect accepts can name it. Nothing is written |
 | 11 | `EXIT_POINTER_WRITE_FAILED` | `--remove --pointer`: the pointer could not be written beside itself and renamed into place. The feed is not written yet, so a rerun works |
-| 12 | `EXIT_FEED_WRITE_FAILED` | the feed could not be written beside itself and renamed into place |
+| 12 | `EXIT_NOTES_UNREADABLE` | `--notes`: the notes file is missing or not UTF-8, and nothing is written |
+| 13 | `EXIT_FEED_WRITE_FAILED` | the feed could not be written beside itself and renamed into place |
 
 `tools/release.sh` has its own map, under *Publishing an update* in *Build and delivery*.
 

@@ -149,6 +149,7 @@ app/…/UpdateStaging.swift     download and stage beside the app; swap under th
 app/…/UpdateHealth.swift      the health check after a restart, and the --rollback watcher
 app/…/UpdateOffer.swift       the updater's preferences, its isStaged state and the restart
 app/…/UpdateHandover.swift    a root-owned copy: whether the Mac is managed, the one-time chown
+app/…/UpdateCheckWindow.swift Check for Updates…: names a newer build and its notes, Install, the restart
 app/Tests/DowntimerTests/ XCTest: model decoding, typography, icon geometry, layout
 osquery-extensions/       Thrift extensions: toolchains, providers, bootstrap
 docs/coverage-gaps.md     what the lights cover; generated locally, not committed
