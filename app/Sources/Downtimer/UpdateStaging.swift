@@ -452,6 +452,8 @@ struct UpdateStager {
 
     enum StageOutcome: Equatable {
         case staged(StagedRecord)
+        /// A look that downloads nothing found this newer build, which may be staged already.
+        case available(UpdateFeedItem)
         case current(String)
         case refused(String)
         case failed(String)
@@ -460,7 +462,7 @@ struct UpdateStager {
         func noting(_ note: String?) -> StageOutcome {
             guard let note else { return self }
             switch self {
-            case .staged: return self
+            case .staged, .available: return self
             case .current(let why): return .current("\(why); \(note)")
             case .refused(let why): return .refused("\(why); \(note)")
             case .failed(let why): return .failed("\(why); \(note)")
@@ -479,7 +481,10 @@ struct UpdateStager {
 
     var installer: UpdateInstaller { UpdateInstaller(layout: layout, lockDirectory: lockDirectory) }
 
-    func stage(feedURL: URL) async -> StageOutcome {
+    /// `downloads` false is a look that names the newer build and downloads nothing, as *Check for
+    /// Updates…* does before *Install*: every step before the download runs as in a staging look,
+    /// so what the feed stopped listing is withdrawn and a feed below its floor is refused alike.
+    func stage(feedURL: URL, downloads: Bool = true) async -> StageOutcome {
         guard let publicKey, !publicKey.isEmpty else {
             return .refused("this build has no \(ArchiveSignature.publicKeyInfoKey)")
         }
@@ -520,7 +525,8 @@ struct UpdateStager {
         if let replay = floorRefusal(parsed.items, feedURL: feedURL) {
             return StageOutcome.refused(replay).noting(withdrawn)
         }
-        return await select(parsed, publicKey: publicKey, feedURL: feedURL).noting(withdrawn)
+        return await select(parsed, publicKey: publicKey, feedURL: feedURL, downloads: downloads)
+            .noting(withdrawn)
     }
 
     /// Under `update.lock`, when it is free: `incoming/` folders and `previous-aside-` bundles
@@ -562,7 +568,8 @@ struct UpdateStager {
     }
 
     private func select(
-        _ parsed: (items: [UpdateFeedItem], dropped: [String]), publicKey: String, feedURL: URL
+        _ parsed: (items: [UpdateFeedItem], dropped: [String]), publicKey: String, feedURL: URL,
+        downloads: Bool
     ) async -> StageOutcome {
         let selection = UpdateFeed.select(
             parsed.items, runningBuild: runningBuild, system: system, refused: installer.refusedBuilds()
@@ -576,7 +583,7 @@ struct UpdateStager {
         }
         if let record = installer.stagedRecord(), record.build == item.build,
             FileManager.default.fileExists(atPath: layout.stagedApp.path) {
-            return .staged(record)
+            return downloads ? .staged(record) : .available(item)
         }
         // Said before any download: the final move would refuse it anyway, every day. A feed
         // whose newer builds are refused here leaves this Mac below its floor until the feed
@@ -587,6 +594,7 @@ struct UpdateStager {
                 + "build \(floor.build), the newest whose archive verified from it here; nothing is "
                 + "downloaded until the feed lists a build above it")
         }
+        guard downloads else { return .available(item) }
         return await download(item, publicKey: publicKey, feedURL: feedURL)
     }
 

@@ -25,6 +25,9 @@ enum MainMenu {
         main.addItem(applicationMenuItem(settingsTarget: NSApp.delegate, quitTarget: NSApp))
         main.addItem(editMenuItem())
         main.addItem(windowMenuItem())
+        let help = helpMenuItem(helpTarget: NSApp, reportTarget: IssueReporter.shared)
+        main.addItem(help)
+        NSApp.helpMenu = help.submenu
         NSApp.mainMenu = main
     }
 
@@ -62,6 +65,13 @@ enum MainMenu {
             keyEquivalent: ""
         )
         about.target = settingsTarget
+        // Here as well as in the title bar while Option is held, so it is found where macOS apps
+        // put it. Both open one window and share one look (`AppDelegate.checkForUpdates`).
+        let check = menu.addItem(
+            withTitle: localized("Check for Updates…"),
+            action: #selector(AppDelegate.checkForUpdates), keyEquivalent: ""
+        )
+        check.target = settingsTarget
         menu.addItem(.separator())
         // `Settings…` and ⌘, because that is where macOS has put them since Ventura, and where
         // anybody looks first. The status item's own copy of this row cannot substitute: a
@@ -131,6 +141,28 @@ enum MainMenu {
         )
         item.submenu = menu
         NSApp.windowsMenu = menu
+        return item
+    }
+
+    /// Help: the Help book, then *Report an Issue…*, which opens GitHub's bug report form in the
+    /// browser with the version and macOS filled in (`IssueReport`), for the person to read and
+    /// submit. Targets are injected, as for the application menu, so a test reads the structure
+    /// without `NSApp`.
+    static func helpMenuItem(helpTarget: AnyObject?, reportTarget: AnyObject?) -> NSMenuItem {
+        let item = NSMenuItem()
+        let menu = NSMenu(title: localized("Help"))
+        let book = menu.addItem(
+            withTitle: localized("Downtimer Help"), action: #selector(NSApplication.showHelp(_:)),
+            keyEquivalent: "?"
+        )
+        book.target = helpTarget
+        menu.addItem(.separator())
+        let report = menu.addItem(
+            withTitle: localized("Report an Issue…"),
+            action: #selector(IssueReporter.reportIssue(_:)), keyEquivalent: ""
+        )
+        report.target = reportTarget
+        item.submenu = menu
         return item
     }
 }

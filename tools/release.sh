@@ -1208,7 +1208,7 @@ case "${FEED_STATUS}" in
     *) fatal "${EXIT_FEED_STATUS}" "${FEED_URL} answered ${FEED_STATUS}; only 404 is an empty feed" ;;
 esac
 "${PYTHON}" "${REPO_ROOT}/tools/release_feed.py" --key "${UPDATE_KEY_FILE}" --archive "${RELEASE_ZIP}" \
-    --url "https://${RELEASE_DOMAIN}/${ZIP_OBJECT}" --feed "${FEED}" \
+    --url "https://${RELEASE_DOMAIN}/${ZIP_OBJECT}" --feed "${FEED}" --notes "${NOTES}" \
     || fatal "${EXIT_FEED_WRITE}" "release_feed.py could not write ${FEED}"
 
 # The pointer the latest redirect reads: paths on the bucket's own host, so the redirect can be

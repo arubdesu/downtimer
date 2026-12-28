@@ -235,15 +235,23 @@ class ToolTests(unittest.TestCase):
         self.assertEqual([item["url"] for item in items], [versioned, FIXTURE_URL])
         self.assertTrue(after.endswith(earlier_item + "\n  </channel>\n</rss>\n"), after)
 
-    def publish(self, build: str, url: str) -> None:
-        """Signs a build into the feed, as a release does."""
+    def publish(self, build: str, url: str, notes: str = "") -> None:
+        """Signs a build into the feed, as a release does, with `notes` as its section if given."""
         info = fixture_info()
         info["CFBundleVersion"] = build
         self.write_archive(info)
         arguments = ["--key", self.key, "--archive", self.archive, "--url", url]
         arguments += ["--feed", self.feed, "--date", FIXTURE_DATE]
+        if notes:
+            arguments += ["--notes", self.write_notes(notes)]
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(release_feed.main(arguments), 0)
+
+    def write_notes(self, text: str) -> str:
+        path = self.path("release-notes.md")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return path
 
     def remove(self, *arguments: str) -> Tuple[int, str, str]:
         output, errors = io.StringIO(), io.StringIO()
@@ -304,7 +312,8 @@ class ToolTests(unittest.TestCase):
         self.publish_three()
         os.unlink(self.key)
         self.assertEqual(self.remove("20261226.0149")[0], 0)
-        for extra in (["--archive", self.archive], ["--url", FIXTURE_URL], ["--public-key"]):
+        refused = (["--archive", self.archive], ["--url", FIXTURE_URL], ["--public-key"])
+        for extra in refused + (["--notes", self.archive],):
             with (
                 self.assertRaises(SystemExit) as stopped,
                 contextlib.redirect_stderr(io.StringIO()),
@@ -423,9 +432,64 @@ class ToolTests(unittest.TestCase):
             "EXIT_FEED_WOULD_BE_EMPTY",
             "EXIT_POINTER_UNNAMEABLE",
             "EXIT_POINTER_WRITE_FAILED",
+            "EXIT_NOTES_UNREADABLE",
             "EXIT_FEED_WRITE_FAILED",
         ]
-        self.assertEqual([getattr(release_feed, name) for name in names], list(range(3, 13)))
+        self.assertEqual([getattr(release_feed, name) for name in names], list(range(3, 14)))
+
+    def test_the_notes_become_a_plain_text_description_in_cdata(self) -> None:
+        notes = "- The nightly build `0.2.0 (20261212.1200)`.\n- A fix for <b>bold</b> & more.\n"
+        self.publish("20261212.1200", FIXTURE_URL, notes)
+        with open(self.feed) as handle:
+            text = handle.read()
+        expected = '<description sparkle:format="plain-text"><![CDATA[{}]]></description>'
+        self.assertIn(expected.format(notes.strip()), text)
+        (item,) = release_feed.read_feed_items(self.feed)
+        self.assertEqual(item["description"], notes.strip())
+
+    def test_the_description_leaves_the_enclosure_autopkg_reads_unchanged(self) -> None:
+        self.publish("20261212.1200", FIXTURE_URL)
+        with open(self.feed) as handle:
+            plain = handle.read()
+        self.publish("20261212.1200", FIXTURE_URL, "- Notes.")
+        with open(self.feed) as handle:
+            noted = handle.read()
+        enclosure = [line for line in plain.splitlines() if "<enclosure " in line]
+        self.assertEqual(enclosure, [line for line in noted.splitlines() if "<enclosure " in line])
+        description = '      <description sparkle:format="plain-text">'
+        description += "<![CDATA[- Notes.]]></description>"
+        self.assertEqual(noted.replace(description + "\n", ""), plain)
+
+    def test_any_changelog_text_gives_a_feed_that_parses(self) -> None:
+        notes = "Ends ]]> early, has a NUL\x00 and <a href='x'>a link</a>"
+        self.publish("20261212.1200", FIXTURE_URL, notes)
+        (item,) = release_feed.read_feed_items(self.feed)
+        self.assertEqual(item["description"], notes.replace("\x00", ""))
+
+    def test_no_notes_writes_no_description(self) -> None:
+        self.publish("20261212.1200", FIXTURE_URL)
+        with open(self.feed) as handle:
+            self.assertNotIn("<description", handle.read())
+        self.publish("20261226.0149", self.versioned("20261226.0149"), "   \n")
+        with open(self.feed) as handle:
+            self.assertNotIn("<description", handle.read(), "blank notes are no notes")
+
+    def test_items_already_in_the_feed_keep_their_notes(self) -> None:
+        self.publish("20261212.1200", FIXTURE_URL, "- The first.")
+        self.publish("20261226.0149", self.versioned("20261226.0149"), "- The second.")
+        self.publish("20261226.1050", self.versioned("20261226.1050"))
+        notes = [item.get("description") for item in release_feed.read_feed_items(self.feed)]
+        self.assertEqual(notes, [None, "- The second.", "- The first."])
+        self.assertEqual(self.remove("20261226.1050")[0], 0)
+        notes = [item.get("description") for item in release_feed.read_feed_items(self.feed)]
+        self.assertEqual(notes, ["- The second.", "- The first."])
+
+    def test_unreadable_notes_stop_before_the_feed_is_written(self) -> None:
+        self.write_archive(fixture_info())
+        status, errors = self.run_tool("--notes", self.path("missing.md"))
+        self.assertEqual(status, release_feed.EXIT_NOTES_UNREADABLE)
+        self.assertIn("FATAL: notes", errors)
+        self.assertFalse(os.path.exists(self.feed))
 
     def test_the_committed_fixtures_are_this_tools_output(self) -> None:
         with open(os.path.join(FIXTURES, "update-archive.zip"), "rb") as handle:

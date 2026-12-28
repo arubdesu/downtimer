@@ -551,6 +551,7 @@
     "Done" : {},
     "Done Editing" : {},
     "Downloaded, not offered yet" : {},
+    "Downtimer Help" : {},
     "Downtimer — Resolutions" : {},
     "Downtimer — Side Quests" : {},
     "Edit" : {},
@@ -689,6 +690,7 @@
       "comment" : "Accessibility label of the Resolutions pane's well when it holds a refused override's autopkg update-trust-info"
     },
     "Remove from disk" : {},
+    "Report an Issue…" : {},
     "Repositories…" : {},
     "Reset" : {},
     "Reset the %@ path" : {},
