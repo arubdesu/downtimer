@@ -4,6 +4,8 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [Unreleased]
 
+- A repository on a Mac's usual case-insensitive disk no longer fails the Git square for uncommitted files that `git status` does not show. A file whose name differs only in case from one git tracks, as in novaksam-recipes, whose `HandBrake/` and `Handbrake/` folders the disk holds as one, is that tracked file: its row says so and counts no uncommitted path, and *Remove from disk* is still not offered for it.
+
 ## [0.1.1] - 2026-12-28
 
 - The build `0.1.1 (20261228.0505)`.

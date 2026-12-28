@@ -273,8 +273,9 @@ STATUS_DETACHED_HEAD = "(detached)"
 UNBORN_PHRASE = "no commits yet"
 UNBORN_EMPTY = UNBORN_PHRASE + ", empty"
 # `tree_status`'s answer: the branch, `upstream_divergence`'s (behind, ahead, note) or None for
-# a `branch.ab` line it could not read, and (dirty paths, days since the newest, submodules).
-TreeStatus = Tuple[Optional[str], Optional[Tuple[int, int, Optional[str]]], Tuple[int, int]]
+# a `branch.ab` line it could not read, (dirty paths, days since the newest), and how many
+# untracked paths it left out as a tracked file's case twin (`case_twins`).
+TreeStatus = Tuple[Optional[str], Optional[Tuple[int, int, Optional[str]]], Tuple[int, int], int]
 # How long since your own last commit before a checkout stops being a working repository. A
 # year rather than a month: seasonal work on a repo is still work, and what sits on the other
 # side of this line is only ever a suggestion about disk.
@@ -2002,8 +2003,9 @@ def inspect_repo(
         # asked on their own and only the tree is unknown.
         branch = current_branch(repo_path, git_path)
         dirty: Tuple[int, int] = (-1, -1)
+        twin_count = 0
     else:
-        branch, divergence, dirty = tree
+        branch, divergence, dirty, twin_count = tree
     is_recipe_repo = RECIPE_REPO_MARKER in repo_path
     unborn = unborn_branch(repo_path, git_path) if branch is None else None
     if unborn is not None:
@@ -2043,6 +2045,9 @@ def inspect_repo(
     local = tree_findings(branch, default_branch, activity)
     problems = local["problems"]
     descriptions = local["descriptions"]
+    if twin_count:
+        # Said, never a problem: `git status` in the checkout reads it clean.
+        descriptions.append(CASE_TWINS_NOTE.format(dtcommon.counted(twin_count, "path")))
     if status_said and status_said[0] and STATUS_UNREAD_PROBLEM in descriptions:
         # The problem stays the constant every reader matches; the row says why.
         descriptions[descriptions.index(STATUS_UNREAD_PROBLEM)] = "{} (git said: {})".format(
@@ -2200,6 +2205,7 @@ def inspect_repo(
             (ownership["submodule_local_work"],) if "submodule_local_work" in ownership else None,
             walk_budget,
             patch_matches,
+            twin_count,
         ),
     }
     record["remediation_class"] = classify_repo(record)
@@ -3086,6 +3092,7 @@ def local_work_fields(
     walked: Optional[Tuple[Optional[List[str]]]] = None,
     walk_budget: Optional["WalkBudget"] = None,
     patch_matches: Optional[PatchMatches] = None,
+    twin_count: int = 0,
 ) -> Dict[str, Any]:
     """What a checkout has that exists nowhere else, and the commands the app hands over.
 
@@ -3108,6 +3115,9 @@ def local_work_fields(
     nothing of its own whose removal that withholds reads `LOCAL_WORK_SUBMODULES` when the walk
     found something and `unknown` otherwise, so the duplicate-recipe row, the light and every
     other reader of `local_work` take it as work, not as safely reproducible.
+
+    `twin_count` is `tree_status`'s case twins, which `dirty_count` leaves out: named, and the
+    removal withheld (`CASE_TWINS_NOTE`).
     """
     worktree_of = linked_worktree_of(repo_path, git_path)
     # Once for the checkout: every read below takes the same shared refs.
@@ -3148,6 +3158,10 @@ def local_work_fields(
     linked = worktree_phrase(own_git_dir(repo_path)) if worktree_of == "" else ""
     if linked:
         withheld.append(linked + LINKED_WORKTREES_LOOK)
+    # `tree_status`'s case twins: not counted as uncommitted, and a removal reads names exactly
+    # (`CASE_EXACT_READ`), so it withholds rather than trust the volume's folding.
+    if twin_count:
+        withheld.append(CASE_TWINS_NOTE.format(dtcommon.counted(twin_count, "path")))
     for phrase in withheld:
         removable = False
         detail.insert(len(detail) - 1, phrase)
@@ -4154,7 +4168,8 @@ def tree_status(
 
     The age is the heuristic that keeps work in progress from reading as rot, measured from the
     dirty paths themselves rather than the repo directory, which build output and `.git` churn
-    would keep fresh. Decision *Recent uncommitted work is not rot*.
+    would keep fresh. Decision *Recent uncommitted work is not rot*. An untracked path that is a
+    tracked file under another case is no dirty path, and is counted apart (`case_twins`).
 
     When it returns None, `said` gets what git said (`status_complaint`), "" for nothing.
     """
@@ -4184,10 +4199,16 @@ def tree_status(
         return None
     headers: Dict[str, str] = {}
     dirty: List[str] = []
+    untracked: List[str] = []
     for kind, changed, submodule, path in status_entries(stdout, headers):
         if submodule_pointer_unchanged(kind, changed, submodule):
             continue
         dirty.append(path)
+        if kind == "?":
+            untracked.append(path)
+    twins = case_twins(repo_path, git_path, untracked)
+    # A list comprehension of the dirty paths that are not a tracked file under another case.
+    dirty = [path for path in dirty if path not in twins]
     head = headers.get("branch.head", "")
     unborn = headers.get("branch.oid") == STATUS_UNBORN_OID
     branch = None if unborn or head in ("", "HEAD", STATUS_DETACHED_HEAD) else head
@@ -4204,9 +4225,77 @@ def tree_status(
         except OSError:
             continue  # deleted, or a directory entry git names but stat cannot follow
     if not dirty or newest <= 0:
-        return branch, divergence, (len(dirty), -1)
+        return branch, divergence, (len(dirty), -1), len(twins)
     age = max(0, int((time.time() - newest) // SECONDS_PER_DAY))
-    return branch, divergence, (len(dirty), age)
+    return branch, divergence, (len(dirty), age), len(twins)
+
+
+def case_twins(repo_path: str, git_path: str, untracked: List[str]) -> Set[str]:
+    """The untracked entries of `tree_status` that are a tracked file under a name differing
+    only in case, on a case-insensitive volume; an empty set on a case-sensitive one.
+
+    `CASE_EXACT_READ` lists such a name as untracked, where git with the repo's own
+    `core.ignorecase=true` reads the tree clean: an upstream tracking `Handbrake/` and
+    `HandBrake/`, which this volume holds as one folder, read as 2 uncommitted paths that
+    `git status --short` did not show. A name counts only when `os.lstat` of it and of the
+    tracked path it casefolds to is one file, so a hard link or a stale `core.ignorecase` on a
+    case-sensitive volume still counts, and an edit to the file is the tracked path's own
+    entry. An untracked folder counts only when every file in it does. One `ls-files -z`, an
+    index read with no walk, and only when something is untracked on a case-insensitive volume.
+    """
+    if not untracked or not case_insensitive_volume(repo_path):
+        return set()
+    code, stdout, _ = git(repo_path, own_work_tree(repo_path) + ["ls-files", "-z"], git_path)
+    if code != 0:
+        return set()
+    # A dict comprehension from each tracked path, casefolded, to the path as the index has it.
+    tracked = {path.casefold(): path for path in stdout.split("\0") if path}
+    twins: Set[str] = set()
+    for entry in untracked:
+        names = untracked_files(repo_path, entry) if entry.endswith("/") else [entry]
+        # Every name is the file a tracked path names; `all` of none is no twin.
+        if names and all(
+            same_file(repo_path, name, tracked.get(name.casefold(), "")) for name in names
+        ):
+            twins.add(entry)
+    return twins
+
+
+def case_insensitive_volume(repo_path: str) -> bool:
+    """Whether the checkout's `.git` and `.GIT` are one file, which only a volume that ignores
+    case answers; False when either does not read."""
+    try:
+        exact = os.lstat(os.path.join(repo_path, ".git"))
+        swapped = os.lstat(os.path.join(repo_path, ".GIT"))
+    except OSError:
+        return False
+    return os.path.samestat(exact, swapped)
+
+
+def untracked_files(repo_path: str, folder: str) -> List[str]:
+    """Every file and link under an untracked folder `git status` named, relative to the
+    checkout; a link to a folder is one name, as git lists it, and is not followed."""
+    names: List[str] = []
+    for parent, folders, files in os.walk(os.path.join(repo_path, folder)):
+        # A list comprehension of the links among the folders, which `os.walk` does not enter.
+        linked = [name for name in folders if os.path.islink(os.path.join(parent, name))]
+        for name in files + linked:
+            names.append(os.path.relpath(os.path.join(parent, name), repo_path))
+    return names
+
+
+def same_file(repo_path: str, untracked: str, tracked: str) -> bool:
+    """Whether `os.lstat` reads the two relative paths as one file; False for no tracked path
+    and for either one that does not read."""
+    if not tracked or tracked == untracked:
+        return False
+    try:
+        return os.path.samestat(
+            os.lstat(os.path.join(repo_path, untracked)),
+            os.lstat(os.path.join(repo_path, tracked)),
+        )
+    except OSError:
+        return False
 
 
 def current_branch(repo_path: str, git_path: str) -> Optional[str]:
@@ -5036,9 +5125,13 @@ def submodule_findings(
 # Every read of a work tree a removal depends on compares names exactly: a stale
 # `core.ignorecase=true` on a case-sensitive volume, copied or restored there, hid an untracked
 # `README` beside a tracked `Readme`, and the walk read clean. On a case-insensitive volume a
-# name differing from the index only in case then reads as a deleted file and an untracked one,
-# which only withholds.
+# name differing from the index only in case then reads as an untracked one, which withholds a
+# removal, and which `case_twins` keeps out of the dirty count when it is the tracked file.
 CASE_EXACT_READ = ["-c", "core.ignorecase=false"]
+# What a row says of `case_twins`, which neither counts as uncommitted nor fails the light.
+CASE_TWINS_NOTE = (
+    "{} named only in case apart from tracked files, which this volume holds as one file"
+)
 
 
 def own_work_tree(repo_path: str) -> List[str]:

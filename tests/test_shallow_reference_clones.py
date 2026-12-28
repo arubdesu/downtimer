@@ -1167,7 +1167,16 @@ class RemoveFromDiskReadsEverySubmodule(unittest.TestCase):
             self.assertNotEqual(top, "vendor")
             os.rename(os.path.join(path, top), os.path.join(path, top.swapcase()))
             scene.git(path, "config", "core.ignorecase", "true")
-            self.assertGreater(self.inspect(path)["dirty_count"], 0)
+            record = self.inspect(path)
+            self.assertEqual(record["removal_command"], "", "rm -rf over a renamed file")
+            if checks_git.case_insensitive_volume(path):
+                # One file under two names: no uncommitted path, as `git status` there says,
+                # and named where the removal is withheld.
+                note = checks_git.CASE_TWINS_NOTE.format("1 path")
+                self.assertEqual(record["dirty_count"], 0)
+                self.assertIn(note, record["local_work_detail"])
+            else:
+                self.assertGreater(record["dirty_count"], 0)
 
     def test_a_linked_worktree_of_the_checkout_withholds_the_removal(self) -> None:
         # `rm -rf` of the main checkout deletes `.git/worktrees/<name>`: the linked worktree's

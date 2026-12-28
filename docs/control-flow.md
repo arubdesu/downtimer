@@ -692,7 +692,7 @@ flowchart LR
 | Module | Lines | Log calls | Stage timers |
 | --- | --- | --- | --- |
 | `resolutions.py` | 6895 | 11 | **0** |
-| `checks_git.py` | 5632 | 9 | 6 |
+| `checks_git.py` | 5725 | 9 | 6 |
 | `checks_autopkg.py` | 3899 | 11 | 27 |
 | `cli_tools.py` | 3175 | 18 | **0** |
 | `checks_apple.py` | 2373 | 10 | 2 |

@@ -1189,7 +1189,7 @@ class ADirtySubmoduleIsNotADirtyRepo(unittest.TestCase):
 
         with unittest.mock.patch.object(checks_git, "git", counting_git):
             tree = checks_git.tree_status(self.directory, "/usr/bin/git")
-        self.assertEqual(tree, ("topic", (3, 2, None), (0, -1)), "behind 3, ahead 2")
+        self.assertEqual(tree, ("topic", (3, 2, None), (0, -1), 0), "behind 3, ahead 2")
         self.assertEqual(len(calls), 1, "one status call, not two")
 
 
