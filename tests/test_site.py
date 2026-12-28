@@ -624,7 +624,8 @@ class TheHeaders(unittest.TestCase):
     def declarations(self, path: str, header: str) -> List[Tuple[str, str]]:
         """(rule, value) for every rule that matches `path` and sets `header`, in any case.
 
-        Pages joins the values of a header that two matching rules set. A rule may be a path or
+        Pages joins the values of a header that two matching rules set, and applies the rules in
+        file order, so a `! Name` line drops what the rules above it set. A rule may be a path or
         an absolute URL, a `*` matches anything and a `:name` placeholder one segment.
         """
         found: List[Tuple[str, str]] = []
@@ -637,6 +638,8 @@ class TheHeaders(unittest.TestCase):
             )
             if not any(re.fullmatch(expression, target) for target in targets):
                 continue
+            if "! " + header in {name.lower() for name in headers}:
+                found = []
             found.extend(
                 (pattern, value) for name, value in headers.items() if name.lower() == header
             )
@@ -659,6 +662,55 @@ class TheHeaders(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", every["Content-Security-Policy"])
         self.assertEqual(every["X-Content-Type-Options"], "nosniff")
         self.assertEqual(every["Referrer-Policy"], "no-referrer")
+
+    def test_only_the_link_preview_is_served_to_other_origins(self) -> None:
+        # A chat app or social site loads the preview from its own origin, which same-origin CORP
+        # refuses. Every other file keeps it.
+        for path in ("/", "/index.html", "/icon.png", "/style.css"):
+            with self.subTest(path=path):
+                declared = self.declarations(path, "cross-origin-resource-policy")
+                self.assertEqual(declared, [("/*", "same-origin")])
+        preview = "/" + site_pages.SOCIAL_IMAGE
+        declared = self.declarations(preview, "cross-origin-resource-policy")
+        self.assertEqual(declared, [(preview, "cross-origin")])
+        self.assertEqual(
+            self.declarations(preview, "cache-control"), [(preview, "public, max-age=86400")]
+        )
+
+
+class TheSplashPageHasALinkPreview(unittest.TestCase):
+    """The Open Graph and Twitter tags a chat app or social site reads to unfurl the URL."""
+
+    def test_the_head_names_the_preview_by_its_absolute_url(self) -> None:
+        page = Page(os.path.join(SITE, "index.html"))
+        # A dict comprehension of each <meta>'s property or name and its content.
+        meta = {
+            str(attributes.get("property") or attributes.get("name")): str(
+                attributes.get("content")
+            )
+            for tag, attributes in page.tags
+            if tag == "meta" and (attributes.get("property") or attributes.get("name"))
+        }
+        self.assertEqual(meta["og:type"], "website")
+        self.assertEqual(meta["og:site_name"], "Downtimer")
+        self.assertEqual(meta["og:description"], meta["description"])
+        self.assertTrue(meta["og:title"].startswith("Downtimer"))
+        self.assertEqual(meta["og:url"], "https://" + SITE_HOST + "/")
+        self.assertEqual(meta["twitter:card"], "summary_large_image")
+        self.assertTrue(meta["og:image:alt"].strip())
+        image = urlsplit(meta["og:image"])
+        self.assertEqual((image.scheme, image.netloc), ("https", SITE_HOST))
+        path = os.path.join(SITE, image.path.lstrip("/"))
+        self.assertTrue(os.path.isfile(path), path)
+        self.assertEqual(site_pages.image_size(path), (1200, 630))
+        self.assertEqual((meta["og:image:width"], meta["og:image:height"]), ("1200", "630"))
+
+    def test_the_preview_is_an_8_bit_png_with_no_alpha(self) -> None:
+        with open(os.path.join(SITE, site_pages.SOCIAL_IMAGE), "rb") as handle:
+            header = handle.read(26)
+        self.assertEqual(header[:8], site_pages.PNG_SIGNATURE)
+        # IHDR's bit depth and color type: 8 and 2, truecolor without alpha.
+        self.assertEqual((header[24], header[25]), (8, 2))
 
 
 class TheSecurityPolicyIsPublished(unittest.TestCase):

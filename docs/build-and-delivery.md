@@ -475,9 +475,10 @@ It uploads nothing and reads nothing from the network. Never removed: a build th
 | `site/favicon.png`, `site/favicon-dark.png` | the favicons, 64 by 64: Icon Composer's *Default* and *Dark* renders. Each page names `favicon.png` once without `media`, for a browser that ignores it, then each file with `media` for its scheme |
 | `site/favicon.ico` | `favicon.png` as an ICO, for a browser that asks for `/favicon.ico` whatever the page names. Without it, Pages, which treats a site with no `404.html` as a single-page app, answers that request with `index.html` |
 | `site/apple-touch-icon.png` | the icon a home screen shows, 180 by 180, Icon Composer's iOS *Default* render. Apple's touch icon has no dark variant |
+| `site/social.png` | the link preview a chat app or social site shows when the page's URL is pasted, 1200 by 630, an 8-bit sRGB PNG with no alpha: Icon Composer's *Default* render at 520 pixels, centered on the page's light background, `#ffffff`. The splash page's head names it by its absolute URL, `https://downtimer.jp.net/social.png`, in `og:image`, which *The link preview* below describes |
 | `site/screenshots/` | the guide's screenshots of each macOS prompt, JPEGs about 640 pixels on the long side, cropped from Retina captures of a macOS 27 VM |
 | `site/getting-started.html` | `docs/getting-started.md`, rendered by `tools/site_pages.py`; never edited by hand |
-| `site/_headers` | Cloudflare Pages' response headers: the security headers on every path, `Cache-Control: public, max-age=300, must-revalidate` on each page, an hour on the stylesheet, a day on each icon and favicon, and `Content-Type: text/plain; charset=utf-8` with a day's cache on `/.well-known/security.txt` |
+| `site/_headers` | Cloudflare Pages' response headers: the security headers on every path, `Cache-Control: public, max-age=300, must-revalidate` on each page, an hour on the stylesheet, a day on each icon and favicon, `Cross-Origin-Resource-Policy: cross-origin` and a day's cache on `/social.png`, and `Content-Type: text/plain; charset=utf-8` with a day's cache on `/.well-known/security.txt` |
 
 The page has no JavaScript, no web fonts and no trackers, and loads nothing from another origin: a `Content-Security-Policy` meta tag of `default-src 'self'; img-src 'self'; style-src 'self'`, repeated in `_headers` with `base-uri`, `form-action` and `frame-ancestors` added, refuses anything else, and nothing in it is inline. Its links to other origins are the download, the source, its author's GitHub profile and `SECURITY.md`, and it loads none of them. `Cache-Control` is set once per path and never under `/*`, because Pages joins the values of a header that two matching rules set; whether Pages' own default for HTML gives way to it is not measured, and `curl -sI https://downtimer.jp.net/` after a deploy shows what is sent.
 
@@ -528,6 +529,17 @@ sips --padToHeightWidth 182 182 app/.build/site-icon/touch.png --out app/.build/
 sips -c 180 180 app/.build/site-icon/touch-padded.png --out site/apple-touch-icon.png
 sips -s format ico site/favicon.png --out site/favicon.ico
 ```
+
+**The link preview.** The splash page's head has the Open Graph tags a chat app or social site reads when someone pastes `https://downtimer.jp.net/`: `og:type` `website`, `og:site_name` `Downtimer`, `og:title` and `og:description` with the text of `<title>` and `<meta name="description">`, `og:url` `https://downtimer.jp.net/`, `og:image` `https://downtimer.jp.net/social.png` with its `og:image:width` 1200, `og:image:height` 630 and `og:image:alt`, and `twitter:card` `summary_large_image`. `landing_html` writes them from `SITE_URL` and the `SOCIAL_IMAGE` constants in `tools/site_pages.py`. The guide's page has none, because its source has no description. Before these tags, a Slack preview of the page showed its title and description beside an empty gray image. That the empty image came from `Cross-Origin-Resource-Policy: same-origin` on every file is likely but not measured: that header tells a browser to refuse a file to a page from another origin, as the preview is when Slack's client shows it. `site/_headers` keeps `same-origin` on every other path and gives `/social.png` a rule after `/*` that removes it with `! Cross-Origin-Resource-Policy` and sends `cross-origin`. Pages applies the rules in file order and joins two values of one header, so a `cross-origin` line without the `!` line would be sent as `same-origin, cross-origin` ([Cloudflare Pages headers](https://developers.cloudflare.com/pages/configuration/headers/)). `tests/test_site.py` fails if the head lacks one of these tags, `og:image` is not an `https` URL on `downtimer.jp.net` whose file in `site/` is a 1200 by 630 PNG with 8-bit RGB and no alpha, or `_headers` sends `/social.png` anything but `cross-origin` alone or any page, the stylesheet or `icon.png` anything but `same-origin` from `/*`. Pillow is not installed and `sips` cannot draw one image over another, so `tools/social_image.swift` flattens the render onto the background with CoreGraphics and writes the PNG with ImageIO:
+
+```bash
+export ICTOOL="$(xcode-select -p)/../Applications/Icon Composer.app/Contents/Executables/ictool"
+mkdir -p app/.build/site-icon
+"$ICTOOL" app/Icon/Downtimer.icon --export-image --output-file app/.build/site-icon/social-icon.png --platform macOS --rendition Default --width 520 --height 520 --scale 1
+swift tools/social_image.swift app/.build/site-icon/social-icon.png site/social.png
+```
+
+A chat app caches a preview, so after a deploy that changes the image, Slack shows the old one until its cache expires.
 
 To deploy, from the downtimer checkout, with the pinned wrangler installed by `npm ci` in `workers/latest-redirect`, as [docs/releasing.md](releasing.md) says, and wrangler's own Cloudflare login:
 

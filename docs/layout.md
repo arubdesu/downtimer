@@ -202,8 +202,9 @@ tools/release.sh              the operator's release: build, notarize, zip, dmg,
 tools/clean_mac_vm.sh         the clean-Mac test VMs on Tart: base, new, install, timeline, ssh, shot
 tools/vm_window.py            the window number of a Tart VM's window, for clean_mac_vm.sh shot
 tools/site_pages.py           renders docs/landing.md and docs/getting-started.md into site/
+tools/social_image.swift      flattens an Icon Composer render into site/social.png, the link preview
 site/                     the splash page at downtimer.jp.net: index.html, style.css, icon.png, icon-dark.png,
-                          the favicons, apple-touch-icon.png, _headers,
+                          the favicons, apple-touch-icon.png, social.png, _headers,
                           .well-known/security.txt
 tools/footprint_run.py        the operator's measuring run: each light once against a support-folder copy
 config/config.example.json  the lower-precedence JSON settings layer

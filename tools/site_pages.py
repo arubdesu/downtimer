@@ -74,6 +74,12 @@ HEAD_ICONS = (
     ' media="(prefers-color-scheme: dark)">\n'
     '<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">\n'
 )
+# The splash page's link preview, for a chat app or social site that unfurls its URL: Open Graph
+# needs absolute URLs, and 1200 by 630 is the size their large previews use.
+SITE_URL = "https://downtimer.jp.net/"
+SOCIAL_IMAGE = "social.png"
+SOCIAL_IMAGE_SIZE = (1200, 630)
+SOCIAL_IMAGE_ALT = "The Downtimer app icon on a white background"
 # Exit codes, ascending in the order a run can first reach them.
 EXIT_SOURCE = 1
 EXIT_STALE = 2
@@ -237,6 +243,16 @@ def landing_html(markdown: str, links: Dict[str, str]) -> str:
         '<meta name="color-scheme" content="light dark">\n'
         '<meta name="description" content="{description}">\n'
         "<title>{title}</title>\n"
+        '<meta property="og:type" content="website">\n'
+        '<meta property="og:site_name" content="Downtimer">\n'
+        '<meta property="og:title" content="{title}">\n'
+        '<meta property="og:description" content="{description}">\n'
+        '<meta property="og:url" content="{url}">\n'
+        '<meta property="og:image" content="{url}{image}">\n'
+        '<meta property="og:image:width" content="{image_width}">\n'
+        '<meta property="og:image:height" content="{image_height}">\n'
+        '<meta property="og:image:alt" content="{image_alt}">\n'
+        '<meta name="twitter:card" content="summary_large_image">\n'
         '{icons}<link rel="stylesheet" href="{style}">\n</head>\n<body>\n'
         '<header class="hero">\n{icon}\n<h1>{name}</h1>\n<p class="tagline">{tagline}</p>\n'
         "</header>\n<main>\n"
@@ -247,6 +263,11 @@ def landing_html(markdown: str, links: Dict[str, str]) -> str:
         policy=CONTENT_SECURITY_POLICY,
         description=html.escape(fields["description"]),
         title=html.escape(fields["title"]),
+        url=SITE_URL,
+        image=SOCIAL_IMAGE,
+        image_width=SOCIAL_IMAGE_SIZE[0],
+        image_height=SOCIAL_IMAGE_SIZE[1],
+        image_alt=html.escape(SOCIAL_IMAGE_ALT),
         style=STYLESHEET,
         icon=ICON,
         icons=HEAD_ICONS,
