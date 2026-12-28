@@ -1933,6 +1933,65 @@ final class UpdaterTests: XCTestCase {
         XCTAssertTrue(request.contains("accept-encoding: identity\r\n"), request)
     }
 
+    /// T60: the update session neither stores nor sends a cookie. A loopback feed sets one with a
+    /// redirect, which the same session follows, and sets another with its answer. Without the
+    /// fix the redirected request carries `Cookie: session=abc`. Each transfer has a session of
+    /// its own, so the second look starts with no cookie either way.
+    func testTheUpdateSessionSendsNoCookieBack() async throws {
+        let recorded = root.appendingPathComponent("cookies.txt")
+        let script = """
+            import http.server, sys
+            class Handler(http.server.BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.0"
+                def do_GET(self):
+                    with open(sys.argv[1], "a") as record:
+                        record.write("%s cookie=%s\\n" % (self.path, self.headers.get("Cookie")))
+                    if self.path == "/index.xml":
+                        self.send_response(302)
+                        self.send_header("Set-Cookie", "session=abc; Path=/")
+                        self.send_header("Location", "/moved.xml")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    self.send_response(200)
+                    self.send_header("Set-Cookie", "later=def; Path=/")
+                    self.send_header("Content-Length", "2")
+                    self.end_headers()
+                    self.wfile.write(b"ok")
+                def log_message(self, *args):
+                    pass
+            server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+            print("port", server.server_address[1], flush=True)
+            server.serve_forever()
+            """
+        let server = Process()
+        server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        server.arguments = ["-I", "-B", "-c", script, recorded.path]
+        let output = Pipe()
+        server.standardOutput = output
+        server.standardError = FileHandle.nullDevice
+        try server.run()
+        defer { server.terminate() }
+        let port = try XCTUnwrap(Self.servedPort(output.fileHandleForReading))
+        let transport = URLSessionTransport()
+        for _ in 0..<2 {
+            let body = try await transport.fetch(
+                URL(string: "http://127.0.0.1:\(port)/index.xml")!, maximumBytes: 1_024
+            )
+            XCTAssertEqual(body, Data("ok".utf8))
+        }
+        let lines = String(decoding: try Data(contentsOf: recorded), as: UTF8.self)
+            .split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines, [
+            "/index.xml cookie=None", "/moved.xml cookie=None",
+            "/index.xml cookie=None", "/moved.xml cookie=None",
+        ])
+        let configuration = CappedTransfer.configuration()
+        XCTAssertNil(configuration.httpCookieStorage)
+        XCTAssertFalse(configuration.httpShouldSetCookies)
+        XCTAssertEqual(configuration.httpCookieAcceptPolicy, .never)
+    }
+
     // MARK: - Round 5
 
     /// `launchctl print` output for an SMAppService menubar job, laid out from the lines the

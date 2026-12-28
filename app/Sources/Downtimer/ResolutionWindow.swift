@@ -2176,9 +2176,12 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
     @objc private func copyCommand() {
         guard let shown = selectedNode()?.command, !shown.isEmpty else { return }
         let command: String
+        let withCredential: Bool
         switch CommandCredential.filled(shown, from: Self.mirrorCredentials) {
         case .command(let filled):
-            command = filled
+            (command, withCredential) = (filled, false)
+        case .withCredential(let filled):
+            (command, withCredential) = (filled, true)
         case .refused(let notice):
             // Never the command without its credential: it would not reach the mirror.
             copyButton?.title = localized("Not Copied")
@@ -2197,8 +2200,7 @@ final class ResolutionWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSourc
             }
             return
         }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(command, forType: .string)
+        CopiedCommand.write(command, withCredential: withCredential, to: NSPasteboard.general)
         copyButton?.title = localized("Copied")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             let entry = self?.selectedNode()

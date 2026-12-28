@@ -439,7 +439,6 @@ Each was answered and has no build yet. None needs a decision.
 - **[The hook-tool processor in arubdesu-recipes](design-blockage-and-todos.md#t35--absorb-an-external-pre-commit-tool-check-and-fan-version-discovery-into-processors)** that reports each pre-commit hook tool's upstream release.
 - **[*Check for Updates…* in the application menu](design-blockage-and-todos.md#t63--put-check-for-updates-in-the-application-menu-and-name-the-build-before-installing-it)**, with the window that names a build before it installs. The open part is the question above.
 - **[The latest URLs on the page, and no root copies](decisions.md#171-the-root-downtimerdmg-stays-uploaded-with-every-disk-image):** once a route sends `/releases/latest/*`, `/Downtimer.pkg` and `/Downtimer.dmg` on `upd8s.downtimer.jp.net` to `workers/latest-redirect` and `curl -sI` shows the 302, the page and the guide link `/releases/latest/Downtimer.pkg` and `.dmg`, `tools/release.sh` stops uploading the root `Downtimer.pkg` and `Downtimer.dmg`, and you delete those two objects. How the Worker is served is still yours, in [decision 170](decisions.md#170-a-latest-url-is-a-302-a-worker-answers-from-releaseslatestjson-and-how-it-is-served-waits-on-the-operator).
-- **[No cookie from the updater](design-blockage-and-todos.md#t60--send-no-cookie-from-the-updater)** and **[a copied command with a credential marked concealed](design-blockage-and-todos.md#t62--copy-a-command-with-a-credential-as-concealed-and-for-this-mac-only)**, review findings with one fix each.
 
 ## Where it stands
 

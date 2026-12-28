@@ -169,15 +169,25 @@ final class CappedTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
 
     /// No cache and no cookies: the feed is read fresh, and nothing is sent but the GET.
     /// `.ephemeral` alone still caches in memory, and a static host's `Last-Modified` lets it
-    /// answer a second look at the feed from that cache.
-    static func run(_ url: URL, maximumBytes: Int, write: @escaping (Data) throws -> Void) async throws {
-        let transfer = CappedTransfer(url: url, maximumBytes: maximumBytes, write: write)
+    /// answer a second look at the feed from that cache. It also keeps cookies in memory for the
+    /// session, so a cookie set with a redirect went with the redirected request, measured against
+    /// a loopback server: the cookie store is removed, and none is accepted or sent.
+    static func configuration() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
         // A transfer that has not finished in this time is given up, so a stalled one does not
         // hold its `incoming/` folder for URLSession's default of seven days.
         configuration.timeoutIntervalForResource = UpdateStager.transferLimit
+        return configuration
+    }
+
+    static func run(_ url: URL, maximumBytes: Int, write: @escaping (Data) throws -> Void) async throws {
+        let transfer = CappedTransfer(url: url, maximumBytes: maximumBytes, write: write)
+        let configuration = Self.configuration()
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         let session = URLSession(configuration: configuration, delegate: transfer, delegateQueue: queue)
