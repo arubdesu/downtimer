@@ -554,10 +554,14 @@ class ReleaseFixture(unittest.TestCase):
             os.makedirs(os.path.dirname(target), exist_ok=True)
             shutil.copy2(os.path.join(REPO_ROOT, "tools", tool), target)
         write_executable(os.path.join(self.root, "build.sh"), FAKE_BUILD)
-        # The munkipkg project the package's settings are read from, as the checkout has it.
+        # The munkipkg project the package's settings are read from, as the checkout has it, with
+        # the fake build's version, so bumping the real APP_VERSION does not fail every test here.
         os.makedirs(os.path.join(self.root, "packaging"))
-        build_info = os.path.join(REPO_ROOT, "packaging", "build-info.plist")
-        shutil.copy2(build_info, os.path.join(self.root, "packaging"))
+        with open(os.path.join(REPO_ROOT, "packaging", "build-info.plist"), "rb") as handle:
+            build_info = plistlib.load(handle)
+        build_info["version"] = "0.1.0"
+        with open(os.path.join(self.root, "packaging", "build-info.plist"), "wb") as handle:
+            plistlib.dump(build_info, handle)
         with open(os.path.join(self.root, "CHANGELOG.md"), "w") as handle:
             handle.write(CHANGELOG)
         # What the fake build writes, ignored as the real checkout ignores build/; a file as well,

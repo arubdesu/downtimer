@@ -38,7 +38,7 @@ HELP_BOOK_ID="${BUNDLE_ID}.help"
 # The app icon: app/Icon/<name>.icon, compiled by actool, which names Assets.car's icon and the
 # .icns after it. tests/test_app_icon.py reads this value back.
 ICON_NAME="Downtimer"
-APP_VERSION="0.1.0"                       # CFBundleShortVersionString: semver, bumped by hand
+APP_VERSION="0.1.1"                       # CFBundleShortVersionString: semver, bumped by hand
 # CFBundleVersion: UTC build stamp, monotonic across builds so macOS and munki can order two
 # bundles that share a marketing version. Overridable so a packaging run can pin one value across
 # repeated builds of the same commit.

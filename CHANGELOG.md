@@ -4,6 +4,9 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-28
+
+- The build `0.1.1 (20261228.0505)`.
 - The Resolutions sidebar, the window's header and the status menu's *Resolutions… (n)* and light submenus no longer count a finding the Expert switch hides. *CLI tools* read *1 optional* in an orange dashed border on a clean Mac after Setup, though its only finding, an AutoPkg override for AutoPkg itself, was hidden. The header still says how many findings Expert is hiding. With Expert on, all three count those findings, and optional work is still drawn dashed, never with the solid outline of a blocked light.
 - `osqueryi` and `osqueryctl` from Setup's osquery package are no longer listed as *not compared*. A command-line tool with no recipe of its own is compared through the package that installed it, and *N command-line tools at the newest release* names that package, such as *compared through its package, io.osquery.agent*.
 - The updater accepts no cookie and sends none. Before, a cookie its host set with a redirect went with the redirected request.
@@ -79,6 +82,7 @@ Every release of Downtimer that is published to its update feed is listed here, 
 - The splash page at `https://downtimer.jp.net`, from `site/`, published the same day, with the download, the getting-started guide rendered on the site, and a disclosure of how the app was made.
 
 [Unreleased]: https://github.com/arubdesu/downtimer/commits/main
+[0.1.1]: https://upd8s.downtimer.jp.net/releases/0.1.1/20261228.0505/Downtimer-0.1.1-20261228.0505.dmg
 [0.1.0+20261227.1320]: https://upd8s.downtimer.jp.net/releases/0.1.0/20261227.1320/Downtimer-0.1.0-20261227.1320.dmg
 [0.1.0+20261226.1050]: https://upd8s.downtimer.jp.net/releases/0.1.0/20261226.1050/Downtimer-0.1.0-20261226.1050.dmg
 [0.1.0]: https://upd8s.downtimer.jp.net/Downtimer-0.1.0-20261224.0757.dmg

@@ -17,7 +17,7 @@
 	     because a package version that disagrees with the bundle it carries breaks exactly the
 	     upgrade detection the identifier above exists to enable. -->
 	<key>version</key>
-	<string>0.1.0</string>
+	<string>0.1.1</string>
 	<key>install_location</key>
 	<string>/</string>
 	<!-- root:wheel for everything in /Applications, and what avoids shipping whatever ownership
