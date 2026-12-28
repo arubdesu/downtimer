@@ -1,7 +1,9 @@
 // @ts-check
-// The "latest" redirect: /releases/latest/Downtimer.dmg and /releases/latest/Downtimer.zip answer
-// 302 to the newest release's versioned archive, read from releases/latest.json, which
-// tools/release.sh uploads after the archives and before index.xml. docs/build-and-delivery.md's
+// The "latest" redirect: /releases/latest/Downtimer.pkg, /releases/latest/Downtimer.dmg and
+// /releases/latest/Downtimer.zip answer 302 to the newest release's versioned archive, read from
+// releases/latest.json, which tools/release.sh uploads after the archives and before index.xml.
+// /Downtimer.pkg and /Downtimer.dmg at the root answer the same way once a route sends them here,
+// so the stable names already linked never serve an old build. docs/build-and-delivery.md's
 // "The latest redirect" has the control flow, and docs/decisions.md the decision behind it.
 //
 // latestRedirect is a plain function over a URL and anything with R2's get and head, so
@@ -11,8 +13,11 @@
 export const LATEST_PREFIX = "/releases/latest/";
 export const POINTER_KEY = "releases/latest.json";
 // Only these names redirect, each to the pointer field of the same kind.
-export const LATEST_NAMES = { "Downtimer.dmg": "dmg", "Downtimer.zip": "zip" };
-// Every answer under the prefix, 404s included: a cached redirect would outlive the next release,
+export const LATEST_NAMES = { "Downtimer.pkg": "pkg", "Downtimer.dmg": "dmg", "Downtimer.zip": "zip" };
+// The stable names at the root, which tools/release.sh uploads as copies until a route sends them
+// to this Worker; each redirects like its name under the prefix.
+export const ROOT_NAMES = { "/Downtimer.pkg": "pkg", "/Downtimer.dmg": "dmg" };
+// Every answer under the prefix or at a root name, 404s included: a cached redirect would outlive the next release,
 // and a cached 404 from before the first release would outlive that release.
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -22,8 +27,8 @@ const NO_STORE = { "Cache-Control": "no-store" };
  */
 
 /**
- * The answer for a request under /releases/latest/, or null for any other path, which the
- * caller passes on untouched.
+ * The answer for a request under /releases/latest/ or for one of ROOT_NAMES, or null for any
+ * other path, which the caller passes on untouched.
  * @param {URL} url
  * @param {string} method
  * @param {Bucket} bucket
@@ -31,7 +36,8 @@ const NO_STORE = { "Cache-Control": "no-store" };
  * @returns {Promise<Response | null>}
  */
 export async function latestRedirect(url, method, bucket, objectOrigin) {
-  if (!url.pathname.startsWith(LATEST_PREFIX)) {
+  const atRoot = Object.hasOwn(ROOT_NAMES, url.pathname);
+  if (!atRoot && !url.pathname.startsWith(LATEST_PREFIX)) {
     return null;
   }
   if (method !== "GET" && method !== "HEAD") {
@@ -40,7 +46,7 @@ export async function latestRedirect(url, method, bucket, objectOrigin) {
       headers: { ...NO_STORE, Allow: "GET, HEAD" },
     });
   }
-  const name = url.pathname.slice(LATEST_PREFIX.length);
+  const name = atRoot ? url.pathname.slice(1) : url.pathname.slice(LATEST_PREFIX.length);
   const kind = Object.hasOwn(LATEST_NAMES, name)
     ? LATEST_NAMES[/** @type {keyof typeof LATEST_NAMES} */ (name)]
     : undefined;
@@ -59,7 +65,7 @@ export async function latestRedirect(url, method, bucket, objectOrigin) {
   }
   const path = pointer !== null && typeof pointer === "object" ? pointer[kind] : undefined;
   // A path on the archives' host, inside releases/, and never climbing out of it. --no-dmg
-  // writes null for the dmg, which lands here too.
+  // writes null for the dmg, and a pointer from before the package names no pkg, which land here too.
   if (typeof path !== "string" || !path.startsWith("/releases/") || path.includes("..")) {
     return notFound(`the latest release has no ${kind}`);
   }
@@ -90,7 +96,8 @@ export default {
       env.BUCKET,
       env.OBJECT_ORIGIN,
     );
-    // Outside the prefix the request goes on to whatever is behind this hostname, unchanged.
+    // Outside the prefix and the root names the request goes on to whatever is behind this
+    // hostname, unchanged.
     return answer ?? fetch(request);
   },
 };

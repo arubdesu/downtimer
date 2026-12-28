@@ -6,7 +6,7 @@ Downtimer is a macOS menubar app that says whether your Mac is current. Three sq
 
 Downtimer never runs that command. It hands the command to you, and you decide whether to run it. It also never fails a square for something you cannot act on.
 
-**Install it.** The newest disk image published on the nightly channel is at [https://upd8s.downtimer.jp.net/Downtimer.dmg](https://upd8s.downtimer.jp.net/Downtimer.dmg), linked from [downtimer.jp.net](https://downtimer.jp.net). Each build is also kept as `Downtimer-<version>-<build>.dmg`, where `<build>` is the UTC date and time of the build, such as `20261224.0757`, and the feed `https://upd8s.downtimer.jp.net/index.xml` names the newest. Downtimer needs five tools before its squares can pass, so start with [docs/getting-started.md](docs/getting-started.md): it covers the tools, the disk image, the prompts and the first run.
+**Install it.** The newest installer package published on the nightly channel is at [https://upd8s.downtimer.jp.net/Downtimer.pkg](https://upd8s.downtimer.jp.net/Downtimer.pkg), linked from [downtimer.jp.net](https://downtimer.jp.net): choose *Install for me only*. AI agents and other automated clients can fetch the smaller [Downtimer.dmg](https://upd8s.downtimer.jp.net/Downtimer.dmg) instead. Each build is also kept as `Downtimer-<version>-<build>.pkg` and `.dmg`, where `<build>` is the UTC date and time of the build, such as `20261224.0757`, and the feed `https://upd8s.downtimer.jp.net/index.xml` names the newest. Downtimer needs five tools before its squares can pass, so start with [docs/getting-started.md](docs/getting-started.md): it covers the tools, the installer package, the prompts and the first run.
 
 **Written by AI.** The app, its code, most of its documentation and its web page were written by AI, a large language model that was instructed on how to write sensibly. The exceptions are the app icon and every design and QA decision, which a person made: Allister Banks ([@arubdesu](https://github.com/arubdesu)), with the help of many.
 
@@ -39,7 +39,7 @@ Each document answers one question, so start from the one that matches what you 
 
 | Document | Answers | Read it when |
 | --- | --- | --- |
-| [docs/getting-started.md](docs/getting-started.md) | how one person installs it on their own Mac: the five tools, the disk image, the prompts and the first run | you are installing it for yourself, not for a fleet |
+| [docs/getting-started.md](docs/getting-started.md) | how one person installs it on their own Mac: the five tools, the installer package, the prompts and the first run | you are installing it for yourself, not for a fleet |
 | [docs/deployment.md](docs/deployment.md) | how to install it, load the agents, and stop the consent prompts | you are setting it up on a Mac |
 | [docs/auto-update.md](docs/auto-update.md) | every part of the updater and the release, drawn as charts | you are publishing a release or tracing an update |
 | [docs/releasing.md](docs/releasing.md) | the operator's steps: publish a nightly build, change and deploy the splash page, attach `downtimer.jp.net`, remove old deploys and builds | you are publishing a release or changing the splash page |

@@ -21,13 +21,14 @@ Does your Mac need updates? Lights in the menu bar answer, and hand you the comm
 
 ## Download {#download}
 
-[Download Downtimer.dmg](https://upd8s.downtimer.jp.net/Downtimer.dmg){.button}
+[Download Downtimer.pkg](https://upd8s.downtimer.jp.net/Downtimer.pkg){.button}
 
 {.facts}
 
 - Requires SOME command line savvy, and a Mac with Apple silicon and macOS 13 or later.
-- Nightly channel: this download is the current version in a DMG, which polls for new versions (max once daily) on the unstable channel, signed with Allister Banks's Developer ID and notarized.
+- Nightly channel: this download is the current version in an installer package. Choose *Install for me only* to put it in the Applications folder in your home folder (see [Getting started](getting-started.md#install-downtimer-for-yourself)). It polls for new versions (max once daily) on the unstable channel, signed with Allister Banks's Developer ID and notarized.
 - Updates arrive inside the app (see [Updates](#updates)).
+- AI agents and other automated clients: fetch [Downtimer.dmg](https://upd8s.downtimer.jp.net/Downtimer.dmg) instead, a smaller download with no installer to click through.
 
 ## What it does {#what-it-does}
 

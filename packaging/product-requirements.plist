@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- The requirements productbuild's synthesize mode reads from its product option, which
+     swiftpkg passes it. munkipkg passes it too, but beside its own Distribution, and productbuild
+     ignores the product option given a distribution, so a munkipkg build has neither the home
+     folder nor the arm64-only gate.
+     tools/release.sh writes the same requirements from build-info.plist's min-os-version, and
+     tests/test_release_script.py holds this file equal to them.
+     - arch: Apple silicon alone, so Installer refuses an Intel Mac, which nothing here can test.
+     - home: Installer offers "Install for me only", into ~/Applications, beside "Install for all
+       users of this computer", into /Applications.
+     - os: build-info.plist's min-os-version, the app's LSMinimumSystemVersion. -->
+<dict>
+	<key>arch</key>
+	<array>
+		<string>arm64</string>
+	</array>
+	<key>home</key>
+	<true/>
+	<key>os</key>
+	<array>
+		<string>13.0</string>
+	</array>
+</dict>
+</plist>

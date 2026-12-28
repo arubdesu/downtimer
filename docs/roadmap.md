@@ -29,22 +29,6 @@ When a question is answered, its answer goes into [decisions.md](decisions.md) o
 
 Notes:
 
-#### The disk image's Applications shortcut points where the guide says not to drag
-
-**Where you see this:** opening `Downtimer.dmg`. Its window shows `Downtimer.app` and a shortcut named *Applications*, and [Install Downtimer into your own Applications folder](getting-started.md#install-downtimer-into-your-own-applications-folder) says in bold not to drag onto that shortcut.
-
-**The problem:** people drag onto the shortcut out of habit. The warning exists because a copy owned by root needs a one-time administrator password before it can update. Nobody has measured who owns a copy Finder drags into `/Applications`: if it is the user, the warning is wrong and can go.
-
-**Background:** [decision 167, a first install is the notarized disk image](decisions.md#167-a-first-install-is-the-notarized-disk-image-dragged-into-the-users-own-applications-folder), whose *Cost* paragraph records the gap.
-
-**Why this rank:** it is the first thing a tester does, and the guide's first instruction contradicts the window in front of them.
-
-- [ ] (recommended) Measure it once in a clean-Mac VM: drag the app onto the shortcut in Finder, then run `stat -f '%Su' /Applications/Downtimer.app`. If it prints the user, remove the warning from the guide. If it prints `root`, remove the shortcut from the disk image and put a line in its window: "Drag Downtimer into the Applications folder in your home folder".
-- [ ] Remove the shortcut now, without measuring. The disk image's window shows only `Downtimer.app`, and the guide's step 3 says where to drag it.
-- [ ] Keep it as it is.
-
-Notes:
-
 #### Screenshots of the app for the splash page and the guide
 
 **Where you see this:** the splash page at `https://downtimer.jp.net` has no picture of the app, and the guide shows only the seven macOS prompts in [The prompts you will see](getting-started.md#the-prompts-you-will-see). The renderer, `tools/help_book.py`, now draws images, and files go in `site/screenshots/`.
@@ -454,6 +438,7 @@ Each was answered and has no build yet. None needs a decision.
 - **[Dead scripts listed, failing nothing](design-blockage-and-todos.md#t57--remove-executable-code-whose-interpreter-is-gone):** the list itself, once its command and scope above are answered.
 - **[The hook-tool processor in arubdesu-recipes](design-blockage-and-todos.md#t35--absorb-an-external-pre-commit-tool-check-and-fan-version-discovery-into-processors)** that reports each pre-commit hook tool's upstream release.
 - **[*Check for Updates…* in the application menu](design-blockage-and-todos.md#t63--put-check-for-updates-in-the-application-menu-and-name-the-build-before-installing-it)**, with the window that names a build before it installs. The open part is the question above.
+- **[The latest URLs on the page, and no root copies](decisions.md#171-the-root-downtimerdmg-stays-uploaded-with-every-disk-image):** once a route sends `/releases/latest/*`, `/Downtimer.pkg` and `/Downtimer.dmg` on `upd8s.downtimer.jp.net` to `workers/latest-redirect` and `curl -sI` shows the 302, the page and the guide link `/releases/latest/Downtimer.pkg` and `.dmg`, `tools/release.sh` stops uploading the root `Downtimer.pkg` and `Downtimer.dmg`, and you delete those two objects. How the Worker is served is still yours, in [decision 170](decisions.md#170-a-latest-url-is-a-302-a-worker-answers-from-releaseslatestjson-and-how-it-is-served-waits-on-the-operator).
 - **[No cookie from the updater](design-blockage-and-todos.md#t60--send-no-cookie-from-the-updater)** and **[a copied command with a credential marked concealed](design-blockage-and-todos.md#t62--copy-a-command-with-a-credential-as-concealed-and-for-this-mac-only)**, review findings with one fix each.
 
 ## Where it stands
@@ -464,11 +449,11 @@ Status as of 2026-12-28:
 | --- | --- |
 | The three lights, the Resolutions window, Settings, re-check | built. Every Python and Swift test passes under managed_python3, with ruff, ty, `mypy --strict`, the docs audit and the latest redirect's `node --test` |
 | Open items in `design-blockage-and-todos.md` | 64 numbered items. Each one's **Status** line says whether it is open, built with edges left, or waiting on a condition |
-| Signing, notarizing and publishing | `tools/release.sh` publishes each nightly: a notarized and stapled app, its zip and its disk image under `releases/<version>/<build>/`, the pointer `releases/latest.json`, a git tag and a GitHub release, with the nightly feed at `https://upd8s.downtimer.jp.net/index.xml` naming it and `Downtimer.dmg` linked from the splash page. The newest is `0.1.0 (20261227.1320)`. `tools/release_feed.py --remove <build>` takes a bad nightly out of the feed. Gatekeeper accepted the notarized builds in a clean VM, and an update staged, restarted and was kept there. A forced rollback has not run yet, which is blocker 1 |
+| Signing, notarizing and publishing | `tools/release.sh` publishes each nightly: a notarized and stapled app, its zip, its disk image and, from 2026-12-28, its installer package under `releases/<version>/<build>/`, the pointer `releases/latest.json`, a git tag and a GitHub release, with the nightly feed at `https://upd8s.downtimer.jp.net/index.xml` naming it and `Downtimer.pkg` linked from the splash page, with `Downtimer.dmg` for agents. No release has a package yet. The newest is `0.1.0 (20261227.1320)`. `tools/release_feed.py --remove <build>` takes a bad nightly out of the feed. Gatekeeper accepted the notarized builds in a clean VM, and an update staged, restarted and was kept there. A forced rollback has not run yet, which is blocker 1 |
 | De-identification | done: the tree was scrubbed on 2026-12-24, and the repository was recreated with one commit and made public, so no earlier history exists on GitHub |
 | License | MIT, in `LICENSE`, and copied into the bundle by `build.sh`, with Thrift's Apache-2.0 LICENSE and NOTICE from `third-party/thrift/` in `Contents/Resources/third-party/thrift/` |
 | Security, privacy and changes | [SECURITY.md](../SECURITY.md) has private reporting through GitHub and the supported version (the newest nightly), and `site/.well-known/security.txt` names it. [getting-started.md](getting-started.md)'s *What Downtimer reads, stores and sends* names the hosts it asks and what stays on the Mac, and the splash page summarizes it. [CHANGELOG.md](../CHANGELOG.md) lists each release. Private vulnerability reporting is on in the repository's settings |
-| Setup for someone new | [getting-started.md](getting-started.md) covers one person on one personal Mac: the five tools, the disk image, the prompts with a screenshot of each, the first run, updates and privacy. Setup's tools rerun the squares they feed within seconds of arriving. `docs/deployment.md` covers a managed deployment |
+| Setup for someone new | [getting-started.md](getting-started.md) covers one person on one personal Mac: the five tools, the installer package, the prompts with a screenshot of each, the first run, updates and privacy. Setup's tools rerun the squares they feed within seconds of arriving. `docs/deployment.md` covers a managed deployment |
 
 ## Before release
 
@@ -476,9 +461,9 @@ One blocker is left. Left undone, it leaves a new user with an update and a roll
 
 ### 1. Install a signed release on a clean Mac, and force a rollback against a test feed
 
-Install the published `Downtimer.dmg` on clean macOS VMs that never had a development build, following [getting-started.md](getting-started.md) from the start. Every computer that has run a development build has stale Login Items and TCC records that hide first-install failures, so this is the only test of:
+Install the published `Downtimer.pkg`, choosing *Install for me only*, on clean macOS VMs that never had a development build, following [getting-started.md](getting-started.md) from the start. Every computer that has run a development build has stale Login Items and TCC records that hide first-install failures, so this is the only test of:
 
-- Gatekeeper's answer to the disk image and the app, from a Safari download, because `curl` sets no quarantine attribute
+- Gatekeeper's answer to the package and the app, from a Safari download, because `curl` sets no quarantine attribute, and Installer's wording of its two destinations, from a standard (non-administrator) account as well as an administrator's
 - the consent prompts, and whether `/usr/bin/git --version` from the Apple agent raises the Command Line Tools dialog. Watch for that before the guide's step 1 installs the Command Line Tools, because once they are installed the dialog cannot appear: on that VM, install AutoPkg, MacAdmins Python and Downtimer first, let an Apple check run (*Run all checks*), and only then run `xcode-select --install`
 - agent registration on a first install
 - an update and *Restart to Update*

@@ -120,26 +120,20 @@ codesign --verify --verbose /opt/osquery-extensions/macadmins_extension.ext
 
 It prints `valid on disk` and `satisfies its Designated Requirement`.
 
-## Install Downtimer into your own Applications folder
+## Install Downtimer for yourself
 
-1. Download [`Downtimer.dmg`](https://upd8s.downtimer.jp.net/Downtimer.dmg), the newest disk image published on the nightly channel, or the `Downtimer-<version>-<build>.dmg` you were sent.
-2. Open it. The window shows `Downtimer.app` and a shortcut named `Applications`.
-3. **Do not drag Downtimer onto that shortcut.** It points at the Mac's shared `/Applications` folder. Instead, open your home folder's own Applications folder: in Finder, choose *Go > Home*, then open *Applications*. If there is no Applications folder in your home folder, make one:
+1. Download [`Downtimer.pkg`](https://upd8s.downtimer.jp.net/Downtimer.pkg), the newest installer package published on the nightly channel, or the `Downtimer-<version>-<build>.pkg` you were sent. It installs on a Mac with Apple silicon only.
+2. Open it, and follow Installer's steps.
+3. When Installer asks how to install, choose **Install for me only**. Downtimer goes into the Applications folder in your home folder, `~/Applications`, with no administrator password.
+4. Open `~/Applications/Downtimer.app`.
 
-   ```bash
-   mkdir -p ~/Applications
-   ```
-
-4. Drag `Downtimer.app` from the disk image into that folder, `~/Applications`.
-5. Eject the disk image, then open `~/Applications/Downtimer.app`.
-
-**Why your own folder.** A copy in `~/Applications` belongs to you, so Downtimer's updater can replace it with no password prompt. A copy owned by the system administrator account (root) can only be updated after a one-time administrator password prompt, which the updater offers once. The shortcut in the disk image points at `/Applications` because a shortcut cannot point at each person's own home folder: its target is a fixed path, so it would name the person who built the disk image.
+**Why for yourself.** A copy in `~/Applications` belongs to you, so Downtimer's updater can replace it with no password prompt. The other choice, *Install for all users of this computer*, puts Downtimer in `/Applications` for every account on this Mac, owned by the system administrator account (root), and asks for an administrator password. That copy can only be updated after a one-time administrator password prompt, which the updater offers once.
 
 ## The prompts you will see
 
 In the order they usually appear:
 
-1. **Opening a downloaded app.** macOS says Downtimer was downloaded from the internet and asks whether to open it. The disk image and the app are both notarized by Apple, so choose *Open*.
+1. **Opening a downloaded app.** macOS says Downtimer was downloaded from the internet and asks whether to open it. The package and the app are both notarized by Apple, so choose *Open*.
 
    ![“Downtimer” is an app downloaded from the Internet. Are you sure you want to open it?](../site/screenshots/gatekeeper-open.jpg)
 
@@ -179,7 +173,7 @@ This build reads the nightly update feed at `https://upd8s.downtimer.jp.net/inde
 1. A minute after launch, and then every 24 hours, Downtimer reads the feed. To read it now, hold Option while the Resolutions window is in front and click *Check for Updates* in the top right of its title bar. A spinner shows while it reads the feed, then *Up to date*, or why it could not check, for a few seconds. If a newer build is downloaded, the button becomes *Restart to Update*.
 2. A newer build is downloaded beside the app, checked against the release key sealed into this copy, and checked to be notarized by Apple and signed with the same Developer ID team as this copy: Allister Banks, team `4H5SXJ6NRT`, who builds and signs every release. Anything that fails a check is discarded.
 3. A *Restart to Update* button appears in the title bar of the Resolutions window. Nothing changes until you click it, and you can ignore it or quit the app. The one exception is a setting you choose: with `UpdateAutoRestart` set to true, the app restarts into the new build by itself once its menu is closed, no Downtimer window is open and no check this copy started is running. The swap then waits while any square's check holds that square's run lock, a scheduled check included. A scheduled check that is still waiting out its random start delay holds no lock yet, so it is not waited for. It is off unless you set it.
-4. After the restart, the new build checks itself. It must show its menu bar within 30 seconds of the restart, and pass both of its self-checks, loading the checks' code and starting the checks helper, within 90 seconds of its menu bar appearing. If it does not, the updater is designed to put the previous build back automatically. **This has not yet been tested on a clean Mac.** The tests run the rollback against fixtures, and whether macOS lets the previous build move the app folder back is not yet measured. Until a rollback test on a clean Mac passes, keep the disk image so you can install again by hand, or turn the updater off.
+4. After the restart, the new build checks itself. It must show its menu bar within 30 seconds of the restart, and pass both of its self-checks, loading the checks' code and starting the checks helper, within 90 seconds of its menu bar appearing. If it does not, the updater is designed to put the previous build back automatically. **This has not yet been tested on a clean Mac.** The tests run the rollback against fixtures, and whether macOS lets the previous build move the app folder back is not yet measured. Until a rollback test on a clean Mac passes, keep the installer package so you can install again by hand, or turn the updater off.
 
 To turn the updater off, on a Mac where you control Downtimer's settings:
 

@@ -20,8 +20,9 @@
 	<string>0.1.0</string>
 	<key>install_location</key>
 	<string>/</string>
-	<!-- root:wheel for everything, which is what both destinations want and what avoids
-	     shipping whatever ownership the build host happened to have. -->
+	<!-- root:wheel for everything in /Applications, and what avoids shipping whatever ownership
+	     the build host happened to have. Installed into a home folder ("Install for me only"),
+	     the files belong to that person instead, measured 2026-12-28 on macOS 27.3.1. -->
 	<key>ownership</key>
 	<string>recommended</string>
 	<!-- The app declares LSMinimumSystemVersion 13.0. Without this gate the package installs

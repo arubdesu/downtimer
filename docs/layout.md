@@ -170,7 +170,7 @@ docs/design-blockage-and-todos.md    what is left to build
 docs/common-downtime-tasks.md  the repeatable work, starting with the pin audits
 docs/glossary-tour.md     the names of the interface's parts: category, section label, heading
 docs/work-mac.md          on a managed Mac: what is left alone, what to set
-docs/getting-started.md   one person, one Mac: the five tools, the disk image, the first run
+docs/getting-started.md   one person, one Mac: the five tools, the installer package, the first run
 docs/landing.md           the splash page's copy, which tools/site_pages.py renders into site/index.html
 docs/deployment.md        install, load the agents, silence the consent prompts
 docs/auto-update.md       charts of the updater and the release, from the code
@@ -196,7 +196,7 @@ tools/expert_rules.py         the code's expert rules, as a generated block in r
 tools/text_catalog.py         the daemon's text keys and English, as entries in Localizable.xcstrings
 
 tools/release_feed.py         signs a release archive into the update feed, from a key file
-tools/release.sh              the operator's release: build, notarize, zip, dmg, index.xml, upload, tag, GitHub release
+tools/release.sh              the operator's release: build, notarize, zip, dmg, pkg, index.xml, upload, tag, GitHub release
 tools/clean_mac_vm.sh         the clean-Mac test VMs on Tart: base, new, install, timeline, ssh, shot
 tools/vm_window.py            the window number of a Tart VM's window, for clean_mac_vm.sh shot
 tools/site_pages.py           renders docs/landing.md and docs/getting-started.md into site/
@@ -206,6 +206,7 @@ site/                     the splash page at downtimer.jp.net: index.html, style
 tools/footprint_run.py        the operator's measuring run: each light once against a support-folder copy
 config/config.example.json  the lower-precedence JSON settings layer
 packaging/build-info.plist  the .pkg project; `munkipkg packaging` or `swiftpkg packaging`
+packaging/product-requirements.plist  swiftpkg's and the release's Installer requirements: home folder, arm64, macOS 13
 packaging/payload/        the install layout verbatim: one staged app, nothing else
 build.sh                  builds build/Downtimer.app
 notarize.sh               submits and staples a signed package
