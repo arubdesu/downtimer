@@ -11,6 +11,7 @@ standing for the VM's home, and accepts the key while that folder's authorized_k
 IPSWs are small files in the fixture, named as Apple names them.
 """
 
+import importlib.util
 import os
 import re
 import shutil
@@ -18,10 +19,11 @@ import stat
 import subprocess
 import tempfile
 import unittest
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Mapping, Tuple
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(REPO_ROOT, "tools", "clean_mac_vm.sh")
+WINDOW_HELPER = os.path.join(REPO_ROOT, "tools", "vm_window.py")
 BASH = "/bin/bash"
 VM_IP = "192.168.64.5"
 LATEST = (
@@ -81,6 +83,14 @@ LOG_LINES = "".join(
         ("04:32:12.803", "1317:3801", "Downtimer: hand-off: this copy stays"),
     )
 )
+# The VM_PYTHON shot runs: it must be handed -I and tools/vm_window.py, then prints FAKE_WINDOW,
+# or the helper's reason and exit 1 when that is empty.
+FAKE_PYTHON = """#!/bin/bash
+printf "python %s\\n" "$*" >>"${FAKE_LOG}"
+[ "$1" = -I ] && [ "${2##*/}" = vm_window.py ] || exit 97
+[ -n "${FAKE_WINDOW:-}" ] || { echo "no Tart window is titled $3" >&2; exit 1; }
+echo "${FAKE_WINDOW}"
+"""
 FAKE_HEADER = '#!/bin/bash\nprintf "%s" "$(basename "$0")" >>"${FAKE_LOG}"\n'
 FAKE_HEADER += 'printf " %s" "$@" >>"${FAKE_LOG}"\necho >>"${FAKE_LOG}"\n'
 FAKES: Dict[str, str] = {
@@ -131,6 +141,11 @@ FAKES: Dict[str, str] = {
 esac
 """,
     "nc": 'exit "${FAKE_NC_EXIT:-0}"\n',
+    # shot's capture: -x -o -l <window> <file>, writing a stand-in PNG unless told to fail.
+    "screencapture": """[ "$1 $2 $3" = "-x -o -l" ] || exit 97
+[ -z "${FAKE_CAPTURE_FAIL:-}" ] || exit 1
+printf 'PNG' >"$5"
+""",
     "scutil": '[ "$*" = "--dns" ] || exit 97\ncat "${FAKE_SCUTIL}"\n',
     # df -Pk's header and one volume, whose available KiB are FAKE_DF_AVAIL_KB.
     "df": """[ "$1" = -Pk ] || exit 97
@@ -141,13 +156,19 @@ echo "/dev/disk3s5 482000000 380000000 ${FAKE_DF_AVAIL_KB:-100000000} 86% /Syste
     "curl": """[ -z "${FAKE_CURL_FAIL:-}" ] || exit 22
 case "$*" in *"/releases/latest.json") printf '%s\\n' "${FAKE_LATEST}" ;; *) exit 97 ;; esac
 """,
-    # The remote command is the last argument. Every call but the key's records what it was handed
-    # on its input, which must be the password for sudo's and nothing for any other: the Return
-    # prompt's answer is the script's.
-    "ssh": """for remote; do :; done
+    # The remote command is the arguments after the login, joined with spaces as ssh joins them.
+    # Every call but the key's records what it was handed on its input, which must be the password
+    # for sudo's and nothing for any other: the Return prompt's answer is the script's.
+    "ssh": """remote=""
 identity=""
 previous=""
+after_login=""
 for argument; do
+    if [ -n "${after_login}" ]; then
+        remote="${remote:+${remote} }${argument}"
+    elif [[ "${argument}" == *@"${FAKE_IP}" ]]; then
+        after_login=1
+    fi
     [ "${previous}" != -i ] || identity="${argument}"
     previous="${argument}"
 done
@@ -198,6 +219,9 @@ case "${remote}" in
         [ "${FAKE_SSH_LOG_EXIT:-0}" = 0 ] || stopped_with "${FAKE_SSH_LOG_EXIT}"
         cat "${FAKE_LOG_LINES}" ;;
     *PlistBuddy*) printf '== installed CFBundleVersion\\n20261226.0149\\n' ;;
+    # The ssh subcommand's own commands: one with an exit status of its choosing, and none at all.
+    "sw_vers -productVersion") echo 27.3.1; exit "${FAKE_SSH_COMMAND_EXIT:-0}" ;;
+    "") echo "a login shell" ;;
     *) exit 97 ;;
 esac
 """,
@@ -229,6 +253,8 @@ class VMFixture(unittest.TestCase):
         self.public_key = os.path.join(self.state, "vm_ed25519.pub")
         self.scutil = os.path.join(self.directory, "scutil-dns")
         self.write(self.scutil, SCUTIL_DNS)
+        self.python = os.path.join(self.directory, "python")
+        write_executable(self.python, FAKE_PYTHON)
         self.log_lines = os.path.join(self.directory, "log-lines")
         self.write(self.log_lines, LOG_LINES)
         self.ipsws = os.path.join(self.directory, "ipsws")
@@ -282,6 +308,8 @@ class VMFixture(unittest.TestCase):
             "FAKE_SSH_INPUT": self.ssh_input,
             "FAKE_VM_HOME": self.vm_home,
             "FAKE_LOG_LINES": self.log_lines,
+            "VM_PYTHON": self.python,
+            "FAKE_WINDOW": "4242",
         }
         environment.update(settings)
         finished = subprocess.run(
@@ -350,6 +378,10 @@ class Arguments(VMFixture):
             ("install", "vm", "http://example.invalid/Downtimer.zip"),
             ("install", "vm", "https://example.invalid/Downtimer.zip?x=1"),
             ("install", "vm", "https://example.invalid/$(reboot).zip"),
+            ("ssh",),
+            ("shot", "vm"),
+            ("shot", "vm", "capture.jpg"),
+            ("shot", "vm", "a.png", "extra"),
         ):
             with self.subTest(arguments=arguments):
                 status, output = self.run_script(*arguments)
@@ -770,6 +802,119 @@ class NewInstallTimeline(VMFixture):
         self.add_vm("test-1", "running")
         result = self.run_script("timeline", "test-1", FAKE_SSH_LOG_EXIT="1")
         self.assert_fatal(result, 27, "sudo log show failed")
+
+
+class SshAndShot(VMFixture):
+    def test_ssh_runs_the_command_with_the_scripts_key_and_exits_with_its_status(self) -> None:
+        self.add_vm("test-1", "running")
+        status, output = self.run_script("ssh", "test-1", "sw_vers", "-productVersion")
+        self.assertEqual(status, 0, output)
+        self.assertIn("27.3.1", output)
+        # The key was refused once, so the password installed it, as every subcommand does.
+        self.assertEqual(self.askpass_count(), 1)
+        self.assert_every_ssh_call_skips_the_agent()
+        last = self.calls("ssh")[-1]
+        self.assertIn("-o BatchMode=yes", last)
+        self.assertIn("UserKnownHostsFile=" + os.path.join(self.state, "test-1.known_hosts"), last)
+        self.assertTrue(last.endswith("admin@{} sw_vers -productVersion".format(VM_IP)), last)
+        self.assertEqual(self.calls("nc"), ["nc -z -G 3 {} 22".format(VM_IP)])
+        self.assertEqual([call for call in self.calls("tart") if call.startswith("tart run ")], [])
+        status, output = self.run_script(
+            "ssh", "test-1", "sw_vers -productVersion", FAKE_SSH_COMMAND_EXIT="3"
+        )
+        self.assertEqual(status, 3, output)
+        self.assertNotIn("FATAL", output)
+
+    def test_ssh_without_a_command_opens_a_login_shell(self) -> None:
+        self.add_vm("test-1", "running")
+        status, output = self.run_script("ssh", "test-1")
+        self.assertEqual(status, 0, output)
+        self.assertIn("a login shell", output)
+        self.assertTrue(self.calls("ssh")[-1].endswith(" admin@" + VM_IP))
+
+    def test_ssh_needs_a_vm_that_exists_and_runs(self) -> None:
+        self.assert_fatal(self.run_script("ssh", "test-1", "true"), 7, "no VM named test-1")
+        self.add_vm("test-1", "stopped")
+        self.assert_fatal(self.run_script("ssh", "test-1", "true"), 25, "is not running")
+        self.assertEqual([call for call in self.calls("tart") if call.startswith("tart run ")], [])
+        self.assertEqual(self.calls("ssh"), [])
+
+    def test_shot_captures_the_vms_window_alone(self) -> None:
+        self.add_vm("test-1", "running")
+        capture = os.path.join(self.directory, "first-open.png")
+        status, output = self.run_script("shot", "test-1", capture)
+        self.assertEqual(status, 0, output)
+        with open(capture) as handle:
+            self.assertEqual(handle.read(), "PNG")
+        self.assertEqual(self.calls("screencapture"), ["screencapture -x -o -l 4242 " + capture])
+        python = self.calls("python")
+        self.assertEqual(python, ["python -I {} test-1".format(WINDOW_HELPER)])
+        # Nothing in the VM is reached for a capture.
+        self.assertEqual(self.calls("ssh"), [])
+        self.assertEqual(self.calls("nc"), [])
+
+    def test_shot_needs_a_running_vm_python_a_window_and_a_capture(self) -> None:
+        capture = os.path.join(self.directory, "shot.png")
+        self.assert_fatal(self.run_script("shot", "test-1", capture), 7, "no VM named test-1")
+        self.add_vm("test-1", "stopped")
+        self.assert_fatal(self.run_script("shot", "test-1", capture), 25, "is not running")
+        self.add_vm("test-1", "running")
+        missing = os.path.join(self.directory, "no-python")
+        result = self.run_script("shot", "test-1", capture, VM_PYTHON=missing)
+        self.assert_fatal(result, 28, "MacAdmins Python")
+        result = self.run_script("shot", "test-1", capture, FAKE_WINDOW="")
+        self.assert_fatal(result, 29, "no Tart window is titled test-1")
+        result = self.run_script("shot", "test-1", capture, FAKE_CAPTURE_FAIL="1")
+        self.assert_fatal(result, 30, "screencapture of window 4242")
+        self.assertFalse(os.path.exists(capture))
+
+
+def load_window_helper() -> Any:
+    spec = importlib.util.spec_from_file_location("vm_window", WINDOW_HELPER)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class WindowHelper(unittest.TestCase):
+    """tools/vm_window.py's choice among Quartz's window entries, without Quartz."""
+
+    def setUp(self) -> None:
+        self.helper = load_window_helper()
+
+    def window(self, owner: str, name: str, layer: int, number: int) -> Mapping[str, Any]:
+        entry: Dict[str, Any] = {
+            "kCGWindowOwnerName": owner,
+            "kCGWindowLayer": layer,
+            "kCGWindowNumber": number,
+        }
+        if name:
+            entry["kCGWindowName"] = name
+        return entry
+
+    def test_the_front_most_normal_tart_window_titled_with_the_vm_is_picked(self) -> None:
+        windows = [
+            self.window("Zed", "test-1", 0, 1),
+            self.window("Tart", "test-1", 25, 2),
+            self.window("Tart", "test-2", 0, 3),
+            self.window("Tart", "test-1", 0, 4),
+            self.window("Tart", "test-1", 0, 5),
+        ]
+        self.assertEqual(self.helper.pick_window(windows, "test-1"), 4)
+        self.assertIsNone(self.helper.pick_window(windows, "test-3"))
+
+    def test_the_reason_names_no_window_or_screen_recording(self) -> None:
+        self.assertIn("--no-graphics", self.helper.why_not_found([], "test-1"))
+        untitled = [self.window("Tart", "", 0, 1)]
+        self.assertIn("Screen Recording", self.helper.why_not_found(untitled, "test-1"))
+        titled = [self.window("Tart", "test-2", 0, 1)]
+        self.assertEqual(
+            self.helper.why_not_found(titled, "test-1"), "no Tart window is titled test-1"
+        )
+
+    def test_a_wrong_argument_count_exits_1_before_quartz(self) -> None:
+        self.assertEqual(self.helper.main([]), 1)
 
 
 class TheExitCodesClimb(unittest.TestCase):

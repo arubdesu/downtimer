@@ -8,11 +8,14 @@
 #   tools/clean_mac_vm.sh new downtimer-test-1
 #   tools/clean_mac_vm.sh install downtimer-test-1 [https://…/Downtimer-<version>-<build>.zip]
 #   tools/clean_mac_vm.sh timeline downtimer-test-1
+#   tools/clean_mac_vm.sh ssh downtimer-test-1 'log show --last 5m'
+#   tools/clean_mac_vm.sh shot downtimer-test-1 /tmp/first-open.png
 set -euo pipefail
 
 usage() {
     cat <<'USAGE'
-usage: tools/clean_mac_vm.sh base [IPSW] | new <name> | install <name> [zip URL] | timeline <name> | --help
+usage: tools/clean_mac_vm.sh base [IPSW] | new <name> | install <name> [zip URL] | timeline <name>
+                           | ssh <name> [command...] | shot <name> <file.png> | --help
 
   base       make the base VM macos-<version>-<build> from an IPSW (default: the newest
              UniversalMac_<version>_<build>_Restore.ipsw in VM_IPSW_DIR) with tart create
@@ -32,6 +35,12 @@ usage: tools/clean_mac_vm.sh base [IPSW] | new <name> | install <name> [zip URL]
              https://upd8s.downtimer.jp.net/Downtimer-0.1.0-20261224.0757.zip
   timeline   print the updater's log lines, update.log, bootstrap.log, the update folder and
              the installed build from <name>, and how long the last restart to an update took
+  ssh        log in to the running <name> with the script's key, installing it with the password
+             when it is refused, and run the command, or a login shell when none is given; exits
+             with the command's own status
+  shot       capture the running <name>'s window, never the whole screen, into a PNG at twice
+             the window's size; the VM needs its window (started without --no-graphics) and the
+             terminal app needs Screen Recording permission
 
 Settings, from the environment:
   VM_IPSW_DIR     where base looks for IPSWs (default: AutoPkg's cache folder of
@@ -55,6 +64,8 @@ Settings, from the environment:
   VM_START_RETRY_SECONDS
                   the pause before tart run is tried once more after a Virtualization
                   framework (VZErrorDomain) failure (default: 5)
+  VM_PYTHON       the Python with PyObjC's Quartz that shot finds the window with (default:
+                  /usr/local/bin/managed_python3, MacAdmins Python)
 USAGE
 }
 
@@ -88,6 +99,9 @@ EXIT_NOT_STOPPED=24
 EXIT_NOT_RUNNING=25
 EXIT_OPEN=26
 EXIT_LOG=27
+EXIT_NO_PYTHON=28
+EXIT_NO_WINDOW=29
+EXIT_CAPTURE=30
 EXIT_USAGE=64
 
 VM_IPSW_DIR="${VM_IPSW_DIR:-${HOME}/Library/AutoPkg/Cache/com.github.autopkg.arubdesu-recipes.appleipsw.download/downloads}"
@@ -105,6 +119,8 @@ VM_LOG_HOURS="${VM_LOG_HOURS:-6}"
 VM_WAIT_TRIES="${VM_WAIT_TRIES:-90}"
 VM_POLL_SECONDS="${VM_POLL_SECONDS:-2}"
 VM_START_RETRY_SECONDS="${VM_START_RETRY_SECONDS:-5}"
+VM_PYTHON="${VM_PYTHON:-/usr/local/bin/managed_python3}"
+TOOLS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Apple's IPSW names: UniversalMac_<version>_<build>_Restore.ipsw.
 IPSW_PATTERN='^UniversalMac_([0-9]+(\.[0-9]+)*)_([0-9]+[A-Z][0-9]+[a-z]?)_Restore\.ipsw$'
 # The bases base makes, which new picks the newest of.
@@ -128,6 +144,8 @@ SUBCOMMAND="${1:-}"
 VM_NAME=""
 ZIP_URL=""
 IPSW_PATH=""
+REMOTE_COMMAND=()
+SHOT_FILE=""
 case "${SUBCOMMAND}" in
     -h | --help) usage; exit 0 ;;
     base) [ "$#" -le 2 ] || usage_error; IPSW_PATH="${2:-}" ;;
@@ -136,6 +154,17 @@ case "${SUBCOMMAND}" in
         [ "$#" -eq 2 ] || [ "$#" -eq 3 ] || usage_error
         VM_NAME="$2"
         ZIP_URL="${3:-}"
+        ;;
+    ssh)
+        [ "$#" -ge 2 ] || usage_error
+        VM_NAME="$2"
+        REMOTE_COMMAND=("${@:3}")
+        ;;
+    shot)
+        [ "$#" -eq 3 ] || usage_error
+        VM_NAME="$2"
+        SHOT_FILE="$3"
+        [[ "${SHOT_FILE}" == *.png ]] || usage_error "a capture's file name ends in .png: ${SHOT_FILE}"
         ;;
     *) usage_error ;;
 esac
@@ -627,6 +656,35 @@ echo "== installed CFBundleVersion"; /usr/libexec/PlistBuddy -c "Print :CFBundle
 ' || true
 }
 
+# --- shot, which reads the window on this Mac and nothing in the VM. ---
+
+# MacAdmins Python ships PyObjC's Quartz, which finds the window; screencapture is in /usr/sbin,
+# which an agent's PATH may lack.
+SCREENCAPTURE=""
+check_shot_tools() {
+    [ -x "${VM_PYTHON}" ] \
+        || fatal "${EXIT_NO_PYTHON}" "${VM_PYTHON} is not executable; shot needs MacAdmins Python, or VM_PYTHON naming a Python with PyObjC's Quartz"
+    SCREENCAPTURE="$(PATH="${PATH}:/usr/sbin" command -v screencapture)" \
+        || fatal "${EXIT_NO_PYTHON}" "screencapture is not on PATH or in /usr/sbin"
+}
+
+# The window's number from tools/vm_window.py, whose reason is kept when it finds none.
+WINDOW_NUMBER=""
+find_window() {
+    local name="$1" status=0
+    WINDOW_NUMBER="$("${VM_PYTHON}" -I "${TOOLS_DIR}/vm_window.py" "${name}" 2>"${SCRATCH}/window.err")" \
+        || status=$?
+    [ "${status}" -eq 0 ] && [[ "${WINDOW_NUMBER}" =~ ^[0-9]+$ ]] \
+        || fatal "${EXIT_NO_WINDOW}" "no window of ${name} to capture: $(tr '\n' ' ' <"${SCRATCH}/window.err")"
+}
+
+# -x without the camera sound, -o without the window's shadow, -l that window alone.
+capture_window() {
+    local file="$1"
+    "${SCREENCAPTURE}" -x -o -l "${WINDOW_NUMBER}" "${file}" && [ -s "${file}" ] \
+        || fatal "${EXIT_CAPTURE}" "screencapture of window ${WINDOW_NUMBER} into ${file} failed"
+}
+
 # --- The subcommands. ---
 
 # A new base is created, then started with tart's guest provisioning on a macOS 27 or later
@@ -717,6 +775,30 @@ timeline() {
     restart_seconds <<<"${lines}"
 }
 
+# The command's own status is the exit, as with ssh itself, so it is not on the ladder. Its input
+# is the script's, so a command can read what is piped in.
+ssh_vm() {
+    local status=0
+    require_vm "${VM_NAME}"
+    require_running "${VM_NAME}"
+    wait_for_ip "${VM_NAME}"
+    wait_for_port
+    ssh_options "${VM_NAME}"
+    ensure_login
+    ssh -o BatchMode=yes "${SSH_OPTIONS[@]}" "${VM_USER}@${VM_IP}" ${REMOTE_COMMAND[@]+"${REMOTE_COMMAND[@]}"} \
+        || status=$?
+    exit "${status}"
+}
+
+shot() {
+    require_vm "${VM_NAME}"
+    require_running "${VM_NAME}"
+    check_shot_tools
+    find_window "${VM_NAME}"
+    capture_window "${SHOT_FILE}"
+    say "captured ${VM_NAME}'s window ${WINDOW_NUMBER} into ${SHOT_FILE}"
+}
+
 check_tools
 make_state
 make_key
@@ -725,4 +807,6 @@ case "${SUBCOMMAND}" in
     new) new_vm ;;
     install) install_build ;;
     timeline) timeline ;;
+    ssh) ssh_vm ;;
+    shot) shot ;;
 esac
