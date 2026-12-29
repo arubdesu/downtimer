@@ -3188,6 +3188,7 @@ def local_work_fields(
         "reflog_commits": reflog,
         "head_only_commits": head_commits,
         "stash_present": stash,
+        "nested_worktrees": nested_worktrees(repo_path),
         "local_work": local_work,
         "local_work_detail": detail,
         **local_work_commands(
@@ -4169,7 +4170,9 @@ def tree_status(
     The age is the heuristic that keeps work in progress from reading as rot, measured from the
     dirty paths themselves rather than the repo directory, which build output and `.git` churn
     would keep fresh. Decision *Recent uncommitted work is not rot*. An untracked path that is a
-    tracked file under another case is no dirty path, and is counted apart (`case_twins`).
+    tracked file under another case is no dirty path, and is counted apart (`case_twins`). Nor is
+    an untracked folder that contains only this checkout's own linked worktrees
+    (`worktree_folders`), whose work is read as theirs and named beside `local_work`.
 
     When it returns None, `said` gets what git said (`status_complaint`), "" for nothing.
     """
@@ -4207,8 +4210,9 @@ def tree_status(
         if kind == "?":
             untracked.append(path)
     twins = case_twins(repo_path, git_path, untracked)
-    # A list comprehension of the dirty paths that are not a tracked file under another case.
-    dirty = [path for path in dirty if path not in twins]
+    left_out = twins | worktree_folders(repo_path, git_path, untracked)
+    # A list comprehension of the dirty paths neither function above explains.
+    dirty = [path for path in dirty if path not in left_out]
     head = headers.get("branch.head", "")
     unborn = headers.get("branch.oid") == STATUS_UNBORN_OID
     branch = None if unborn or head in ("", "HEAD", STATUS_DETACHED_HEAD) else head
@@ -4228,6 +4232,68 @@ def tree_status(
         return branch, divergence, (len(dirty), -1), len(twins)
     age = max(0, int((time.time() - newest) // SECONDS_PER_DAY))
     return branch, divergence, (len(dirty), age), len(twins)
+
+
+def linked_worktrees(repo_path: str) -> List[str]:
+    """The folders of the checkout's linked worktrees that are still on disk, as real paths, from
+    `.git/worktrees/<name>/gitdir`; empty for a linked worktree itself, and when the list does
+    not read. No git launch."""
+    registry = os.path.join(own_git_dir(repo_path), "worktrees")
+    try:
+        names = sorted(os.listdir(registry))
+    except OSError:
+        return []
+    folders: List[str] = []
+    for name in names:
+        try:
+            with open(os.path.join(registry, name, "gitdir")) as handle:
+                git_file = handle.read().strip()
+        except (OSError, UnicodeDecodeError):
+            continue
+        # Relative to the folder it is in when `worktree.useRelativePaths` wrote it.
+        git_file = os.path.join(registry, name, git_file)
+        if os.path.exists(git_file):
+            folders.append(os.path.realpath(os.path.dirname(git_file)))
+    return folders
+
+
+def nested_worktrees(repo_path: str) -> List[str]:
+    """The linked worktrees inside the checkout's own folder, relative to it, as an agent's
+    `.claude/worktrees/<name>` is. Removing the checkout deletes them with it."""
+    root = os.path.realpath(repo_path)
+    # A list comprehension of the worktree folders under the checkout.
+    return [
+        os.path.relpath(folder, root)
+        for folder in linked_worktrees(repo_path)
+        if folder.startswith(root + os.sep)
+    ]
+
+
+def worktree_folders(repo_path: str, git_path: str, untracked: List[str]) -> Set[str]:
+    """The untracked folders of `tree_status` in which every untracked thing is one of the
+    checkout's own linked worktrees.
+
+    `git status` names such a folder whole, as `?? .claude/`, and committing or discarding it is
+    the wrong answer to it: the worktree's changes are on its own branch. A file beside the
+    worktree, or a repository that is not this checkout's worktree, still counts. One
+    `ls-files --others` per folder, and only for one a worktree is in.
+    """
+    nested = nested_worktrees(repo_path)
+    folders: Set[str] = set()
+    for entry in untracked:
+        # git ends an untracked folder's name with a slash, and a worktree's own with one too.
+        if not entry.endswith("/") or not any((path + "/").startswith(entry) for path in nested):
+            continue
+        code, stdout, _ = git(
+            repo_path,
+            own_work_tree(repo_path)
+            + ["ls-files", "--others", "--exclude-standard", "-z", "--", ":(literal)" + entry],
+            git_path,
+        )
+        names = [name for name in stdout.split("\0") if name]
+        if code == 0 and names and all(name.rstrip("/") in nested for name in names):
+            folders.add(entry)
+    return folders
 
 
 def case_twins(repo_path: str, git_path: str, untracked: List[str]) -> Set[str]:

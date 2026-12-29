@@ -692,11 +692,11 @@ flowchart LR
 | Module | Lines | Log calls | Stage timers |
 | --- | --- | --- | --- |
 | `resolutions.py` | 6895 | 11 | **0** |
-| `checks_git.py` | 5725 | 9 | 6 |
+| `checks_git.py` | 5791 | 9 | 6 |
 | `checks_autopkg.py` | 3899 | 11 | 27 |
 | `cli_tools.py` | 3175 | 18 | **0** |
 | `checks_apple.py` | 2373 | 10 | 2 |
-| `resolvers_git.py` | 2133 | 2 | **0** |
+| `resolvers_git.py` | 2163 | 2 | **0** |
 | `pkg_receipts.py` | 1679 | 2 | **0** |
 | `cli_removal.py` | 1393 | 2 | **0** |
 | `app_removal.py` | 1252 | 0 | **0** |

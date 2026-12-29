@@ -977,6 +977,12 @@ def resolve_duplicate_recipe_repos(
         described = ", ".join(
             "{} ({})".format(repo.get("name"), describe_uncommitted(repo)) for repo in holds_work
         )
+        # Which of them fail the light, since the others are listed beside them.
+        failing = ", ".join(
+            "{} ({})".format(repo.get("name"), "; ".join(str(p) for p in repo["problems"]))
+            for repo in holds_work
+            if checks_git.counts_toward_light(repo, known)
+        )
         resolutions.append(
             make_resolution(
                 category="duplicate-recipe-repos",
@@ -987,8 +993,11 @@ def resolve_duplicate_recipe_repos(
                     else "duplicate-recipe-repos.unpushed-work-or-unchecked"
                 ),
                 detail=(
-                    "Also duplicated, but not reproducible from the remote - deleting these "
-                    "loses the difference: " + described + age_note
+                    "autopkg has its own copy of each of these too, but yours have work that is "
+                    "on no remote, so deleting them would lose it: "
+                    + described
+                    + (". Failing the light: " + failing if failing else "")
+                    + age_note
                 ),
                 count=len(holds_work),
                 # The rule `resolve_git_repos` applies, for the repos this resolver took from it:
@@ -999,18 +1008,32 @@ def resolve_duplicate_recipe_repos(
                     checks_git.counts_toward_light(repo, known)
                     for repo in holds_work + settled_work
                 ),
-                items=[
-                    item(duplicate_item_name(repo), str(repo.get("path", "")))
-                    for repo in holds_work
-                ],
+                items=[work_item(repo) for repo in holds_work],
                 command="",
                 command_note=(
-                    "Commit and push, or discard deliberately, before treating these as "
-                    "duplicates. Being a second copy does not make the diff recoverable."
+                    "Each copy's command shows the work that is only there, and changes nothing. "
+                    "Then commit and push what you want to keep, and delete what you do not. A "
+                    "copy with nothing of its own left is listed with a command that moves it to "
+                    "the Trash."
                 ),
             )
         )
     return resolutions
+
+
+def work_item(repo: Dict[str, Any]) -> ResolutionItem:
+    """One copy with work of its own: what the work is, and the command that shows it, which is
+    the record's own look at its `local_work`, quoted where `checks_git.local_work_commands` built
+    it, or its worktrees when nothing else is known of it, which `git status` would not explain."""
+    path = str(repo.get("path", ""))
+    command = str(repo.get("status_command", ""))
+    if repo.get("local_work") == checks_git.LOCAL_WORK_UNKNOWN and repo.get("nested_worktrees"):
+        command = shell_command("git -C", shell_argument(path), "worktree list")
+    elif not command:
+        command = shell_command("git -C", shell_argument(path), "status --short --branch")
+    return item(
+        "{} — {}".format(duplicate_item_name(repo), describe_uncommitted(repo)), path, command
+    )
 
 
 def duplicate_item_name(repo: Dict[str, Any]) -> str:
@@ -1130,6 +1153,13 @@ def describe_uncommitted(repo: Dict[str, Any]) -> str:
         parts.append("{} on local branches no remote has".format(repo["local_branch_commits"]))
     if repo.get("stash_present"):
         parts.append("a stash")
+    nested = repo.get("nested_worktrees")
+    if isinstance(nested, list) and nested:
+        parts.append(
+            "{} inside it: {}".format(
+                dtcommon.counted(len(nested), "worktree"), ", ".join(str(path) for path in nested)
+            )
+        )
     # Found by the Git light's submodule walk, which no count above covers.
     if repo.get("local_work") == checks_git.LOCAL_WORK_SUBMODULES:
         parts.append(checks_git.LOCAL_WORK_SUBMODULES)
