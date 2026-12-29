@@ -1648,10 +1648,10 @@ def finish_light(
             0,
             text_keys.failure("provenance_unavailable"),
         )
-    # Only autopkg's gap, the download gate's and munki's withheld usage reach the summary:
-    # osqueryi's never did and is in the details. The gate's reads `not checked: third-party
-    # recipe checks (low data connection)`, munki's `not checked: whether apps no munki catalog
-    # matched are unused (munki catalog unread)`.
+    # What autopkg's gap, the download gate's and munki's withheld usage left unchecked is in the
+    # summary. For osqueryi's it is in the details, and the summary only names the tool. The gate's
+    # reads `not checked: third-party recipe checks (low data connection)`, munki's `not checked:
+    # whether apps no munki catalog matched are unused (munki catalog unread)`.
     summarized = ("autopkg", MUNKI_USAGE_GAP_TOOL) + download_gate.GAP_TOOLS
     unseen = dtcommon.coverage_summary([gap for gap in coverage if gap["tool"] in summarized])
     if failures:
@@ -1659,7 +1659,8 @@ def finish_light(
             LIGHT_KEY,
             LIGHT_LABEL,
             False,
-            "; ".join(part for part in (dtcommon.failure_summary(failures), unseen) if part),
+            dtcommon.partly_checked(coverage)
+            + "; ".join(part for part in (dtcommon.failure_summary(failures), unseen) if part),
             details,
             failures,
         )
@@ -1668,9 +1669,9 @@ def finish_light(
             LIGHT_KEY,
             LIGHT_LABEL,
             True,
-            "{} as far as checked; {}".format(passing or "Third-party apps current", unseen)
-            if unseen
-            else passing,
+            dtcommon.passing_summary(
+                passing or ("Third-party apps current" if coverage else ""), unseen, coverage
+            ),
             details,
         )
     light["coverage"] = coverage

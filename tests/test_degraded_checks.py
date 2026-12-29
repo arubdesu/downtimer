@@ -235,10 +235,14 @@ class LightOne(SceneCase):
                 self.assertEqual(sorted(ran), ["softwareupdate", "store", "xprotect"])
                 self.assertTrue(light["passed"])
                 self.assertEqual(light["failures"], [])
-                # The menu's sentence says less was checked; it never reads plainly current.
-                self.assertIn("as far as checked", light["summary"])
-                self.assertIn("not checked: SOFA", light["summary"])
-                self.assertNotEqual(light["summary"], "Apple software current")
+                # The menu's sentence opens with the tool; it never reads plainly current.
+                self.assertEqual(
+                    light["summary"],
+                    "Partly checked: {} missing. Apple software current; not checked: SOFA's "
+                    "release, CVE and beta data for this macOS".format(
+                        dtcommon.TOOL_NAMES[missing]
+                    ),
+                )
                 gap = light["coverage"][0]
                 self.assertEqual(gap["tool"], missing)
                 self.assertEqual(gap["tool_state"], "missing")
@@ -256,7 +260,12 @@ class LightOne(SceneCase):
         light, _ = self.run_light()
         self.assertEqual([gap["tool"] for gap in light["coverage"]], list(OSQUERY_TOOLS))
         self.assertEqual(light["summary"].count("SOFA"), 1, light["summary"])
-        self.assertIn("osqueryi missing, macadmins_extension missing", light["summary"])
+        self.assertTrue(
+            light["summary"].startswith(
+                "Partly checked: osquery and the macadmins osquery extension missing. "
+            ),
+            light["summary"],
+        )
 
     def test_degraded_still_fails_for_what_it_did_check(self) -> None:
         self.tools(missing=("osqueryi",))
@@ -267,7 +276,10 @@ class LightOne(SceneCase):
         light, _ = self.run_light([outdated])
         self.assertFalse(light["passed"])
         self.assertEqual([entry["reason"] for entry in light["failures"]], ["store_apps_outdated"])
-        self.assertIn("1 App Store app(s) outdated; not checked: SOFA", light["summary"])
+        self.assertIn(
+            "Partly checked: osquery missing. 1 App Store app(s) outdated; not checked: SOFA",
+            light["summary"],
+        )
 
     def test_full_mode_fails_for_the_missing_tool_as_before(self) -> None:
         for missing in OSQUERY_TOOLS:
@@ -470,8 +482,15 @@ class LightThree(SceneCase):
         reasons = [entry["reason"] for entry in light["failures"]]
         for absent in ("dependency_missing", "apps_not_ready", "nothing_verified"):
             self.assertNotIn(absent, reasons)
-        self.assertIn("as far as checked", light["summary"])
-        self.assertIn("not checked: apps, CLI tools and packages", light["summary"])
+        self.assertTrue(
+            light["summary"].startswith("Partly checked: AutoPkg missing. "), light["summary"]
+        )
+        self.assertTrue(
+            light["summary"].endswith(
+                "not checked: apps, CLI tools and packages against their AutoPkg recipes"
+            ),
+            light["summary"],
+        )
         gap = self.gap(light, "autopkg")
         self.assertFalse(gap["blocks"])
         self.assertEqual(
@@ -856,10 +875,27 @@ class CoverageKeysAreStable(unittest.TestCase):
         gaps = [dependencies.coverage_gap("apple", name, False) for name in OSQUERY_TOOLS]
         self.assertEqual(
             dtcommon.coverage_summary(gaps),
-            "not checked: SOFA's release, CVE and beta data for this macOS "
-            "(osqueryi missing, macadmins_extension missing)",
+            "not checked: SOFA's release, CVE and beta data for this macOS",
         )
         self.assertEqual(dtcommon.coverage_summary([]), "")
+
+    def test_a_tool_the_light_fails_for_keeps_its_reason_in_the_clause(self) -> None:
+        gap = dependencies.coverage_gap("thirdparty", "autopkg", True)
+        self.assertEqual(dtcommon.partly_checked([gap]), "")
+        self.assertTrue(dtcommon.coverage_summary([gap]).endswith("(autopkg missing)"))
+
+    def test_every_tool_a_gap_can_name_has_a_name_for_people(self) -> None:
+        self.assertEqual({tool for _, tool in dependencies.COVERAGE}, set(dtcommon.TOOL_NAMES))
+
+    def test_a_condition_of_the_run_is_not_a_missing_tool(self) -> None:
+        gap = dependencies.coverage_gap("thirdparty", "autopkg", False)
+        gap["tool"], gap["tool_state"] = "power", "low_power"
+        self.assertEqual(dtcommon.partly_checked([gap]), "")
+        self.assertEqual(
+            dtcommon.passing_summary("Fine", dtcommon.coverage_summary([gap]), [gap]),
+            "Fine as far as checked; not checked: apps, CLI tools and packages against their "
+            "AutoPkg recipes (Low Power Mode)",
+        )
 
     def test_a_gap_serializes(self) -> None:
         self.assertTrue(json.dumps(dependencies.coverage_gap("thirdparty", "autopkg", True, 3)))

@@ -653,21 +653,59 @@ CONDITION_TEXT: Dict[str, str] = {
 }
 
 
-def coverage_summary(gaps: List[CoverageGap]) -> str:
-    """`not checked: SOFA's release, CVE and beta data for this macOS (osqueryi missing)`.
+# How a summary names a tool to a person, by its name in dependencies.py; Setup uses the same names.
+TOOL_NAMES: Dict[str, str] = {
+    "autopkg": "AutoPkg",
+    "osqueryi": "osquery",
+    "macadmins_extension": "the macadmins osquery extension",
+}
 
-    Two tools that each prevent the same check, osqueryi and its extension, are one clause. A
-    condition reads as its words: `not checked: third-party recipe checks (low data connection)`.
+
+def degrades(gap: CoverageGap) -> bool:
+    """Whether the light ran without a tool that is not installed, and did not fail for it."""
+    return gap.get("tool_state") == "missing" and not gap.get("blocks")
+
+
+def partly_checked(gaps: Sequence[CoverageGap]) -> str:
+    """`Partly checked: AutoPkg missing. `, ahead of a degraded light's summary; "" for any other.
+
+    Every place that writes a light's summary starts it with this, so a square that passes with a
+    tool missing never reads as everything checked.
     """
-    tools_by_clause: Dict[str, List[str]] = {}
+    names = [TOOL_NAMES.get(gap["tool"], gap["tool"]) for gap in gaps if degrades(gap)]
+    if not names:
+        return ""
+    if len(names) > 1:
+        names = [", ".join(names[:-1]), names[-1]]
+    return "Partly checked: {} missing. ".format(" and ".join(names))
+
+
+def passing_summary(current: str, unseen: str, gaps: Sequence[CoverageGap]) -> str:
+    """A passing light's summary: `current`, then `unseen`, what this run did not check."""
+    partly = partly_checked(gaps)
+    if not unseen:
+        return partly + current
+    return partly + current + ("; " if partly else " as far as checked; ") + unseen
+
+
+def coverage_summary(gaps: List[CoverageGap]) -> str:
+    """`not checked: SOFA's release, CVE and beta data for this macOS`.
+
+    Two tools that each prevent the same check, osqueryi and its extension, are one clause. The
+    reason follows in parentheses unless it is a tool `partly_checked` names. A condition reads as
+    its words: `not checked: third-party recipe checks (low data connection)`.
+    """
+    reasons_by_clause: Dict[str, List[str]] = {}
     for gap in gaps:
-        tools_by_clause.setdefault(gap["unseen_text"], []).append(
-            CONDITION_TEXT.get(gap["tool_state"]) or "{} {}".format(gap["tool"], gap["tool_state"])
-        )
-    if not tools_by_clause:
+        reasons = reasons_by_clause.setdefault(gap["unseen_text"], [])
+        if not degrades(gap):
+            state = "{} {}".format(gap["tool"], gap["tool_state"])
+            reasons.append(CONDITION_TEXT.get(gap["tool_state"]) or state)
+    if not reasons_by_clause:
         return ""
     return "not checked: " + "; ".join(
-        "{} ({})".format(clause, ", ".join(tools)) for clause, tools in tools_by_clause.items()
+        clause + (" ({})".format(", ".join(reasons)) if reasons else "")
+        for clause, reasons in reasons_by_clause.items()
     )
 
 

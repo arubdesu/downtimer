@@ -385,7 +385,8 @@ def check_apple(config: Dict[str, Any]) -> dtcommon.Light:
             LIGHT_LABEL,
             False,
             # Three at most in the summary; every one of them is listed in `failures`.
-            "; ".join(part for part in (dtcommon.failure_summary(failures[:3]), unseen) if part),
+            dtcommon.partly_checked(coverage)
+            + "; ".join(part for part in (dtcommon.failure_summary(failures[:3]), unseen) if part),
             details,
             failures,
         )
@@ -396,9 +397,7 @@ def check_apple(config: Dict[str, Any]) -> dtcommon.Light:
             True,
             # A pass that checked less, or against evidence it could not verify, says so in the
             # sentence the menu shows, not only in a key.
-            "Apple software current as far as checked; " + unseen
-            if unseen
-            else "Apple software current",
+            dtcommon.passing_summary("Apple software current", unseen, coverage),
             details,
         )
     light["coverage"] = coverage

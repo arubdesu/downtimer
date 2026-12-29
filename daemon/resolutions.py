@@ -2957,9 +2957,10 @@ def reconcile_light_verdict(
         # What the light could not verify (`caveat`) is no reason, so it stays said, as a snooze
         # keeps it (`snoozes.apply`).
         caveat = str(target.get("caveat", ""))
+        partly = dtcommon.partly_checked(target.get("coverage") or [])
         if open_reasons:
             texts = [str(reason.get("text", "")) for reason in open_reasons]
-            target["summary"] = "; ".join(texts + ([caveat] if caveat else []))
+            target["summary"] = partly + "; ".join(texts + ([caveat] if caveat else []))
             notes.append(
                 "; {} light: {} cleared, {} left".format(
                     light_key,
@@ -2969,8 +2970,8 @@ def reconcile_light_verdict(
             )
         else:
             target["passed"] = True
-            target["summary"] = "every finding closed; re-scan to measure again" + (
-                "; " + caveat if caveat else ""
+            target["summary"] = partly + "; ".join(
+                ["every finding closed; re-scan to measure again"] + ([caveat] if caveat else [])
             )
             target.pop("verdict_superseded", None)
             notes.append(

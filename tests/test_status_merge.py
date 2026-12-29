@@ -582,6 +582,30 @@ class ReconcilingALightsVerdict(unittest.TestCase):
         resolutions.reconcile_light_verdict("unused-apps", self.status, [])
         self.assertTrue(self.light("thirdparty")["summary"].endswith("; " + caveat))
 
+    def test_a_rewritten_summary_still_names_the_missing_tool(self):
+        self.write(
+            [
+                dtcommon.failure(
+                    "updates_available", "2 updates", category="autopkg-updates", count=2
+                ),
+                dtcommon.failure("apps_unused", "3 app(s) unused", category="unused-apps", count=3),
+            ]
+        )
+        with open(self.status) as handle:
+            status = json.load(handle)
+        status["lights"][0]["coverage"] = [
+            {"tool": "osqueryi", "tool_state": "missing", "blocks": False, "unseen_text": "x"}
+        ]
+        with open(self.status, "w") as handle:
+            json.dump(status, handle)
+        remaining = [{"light": "thirdparty", "category": "unused-apps", "blocks_light": True}]
+        partly = "Partly checked: osquery missing. "
+        resolutions.reconcile_light_verdict("autopkg-updates", self.status, remaining)
+        self.assertEqual(self.light("thirdparty")["summary"], partly + "3 app(s) unused")
+        resolutions.reconcile_light_verdict("unused-apps", self.status, [])
+        self.assertTrue(self.light("thirdparty")["passed"])
+        self.assertTrue(self.light("thirdparty")["summary"].startswith(partly))
+
     def test_a_reason_no_row_can_close_never_clears(self):
         # Decision 92's case, unchanged: nothing in the window closes a check that verified
         # nothing, so no amount of empty rows may turn this green.

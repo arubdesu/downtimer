@@ -635,8 +635,8 @@ flowchart LR
     logged22["artifacts.py"]
     logged23["download_gate.py"]
     logged24["nvm_mirror.py"]
-    logged25["footprint_store.py"]
-    logged26["snoozes.py"]
+    logged25["snoozes.py"]
+    logged26["footprint_store.py"]
     logged27["ssh_multiplex.py"]
     logged28["version_memo.py"]
     logged29["pin_audits.py"]
@@ -691,16 +691,16 @@ flowchart LR
 
 | Module | Lines | Log calls | Stage timers |
 | --- | --- | --- | --- |
-| `resolutions.py` | 6895 | 11 | **0** |
+| `resolutions.py` | 6896 | 11 | **0** |
 | `checks_git.py` | 5791 | 9 | 6 |
-| `checks_autopkg.py` | 3899 | 11 | 27 |
+| `checks_autopkg.py` | 3900 | 11 | 27 |
 | `cli_tools.py` | 3175 | 18 | **0** |
-| `checks_apple.py` | 2373 | 10 | 2 |
+| `checks_apple.py` | 2372 | 10 | 2 |
 | `resolvers_git.py` | 2163 | 2 | **0** |
 | `pkg_receipts.py` | 1679 | 2 | **0** |
 | `cli_removal.py` | 1393 | 2 | **0** |
 | `app_removal.py` | 1252 | 0 | **0** |
-| `dtcommon.py` | 1121 | 16 | **0** |
+| `dtcommon.py` | 1159 | 16 | **0** |
 | `recipe_index.py` | 1010 | 4 | **0** |
 | `self_updaters.py` | 1003 | 1 | **0** |
 | `rosetta.py` | 972 | 0 | **0** |
@@ -731,9 +731,9 @@ flowchart LR
 | `categories.py` | 480 | 0 | **0** |
 | `download_gate.py` | 477 | 2 | **0** |
 | `nvm_mirror.py` | 464 | 1 | **0** |
+| `snoozes.py` | 448 | 9 | **0** |
 | `footprint_store.py` | 447 | 4 | **0** |
 | `text_keys.py` | 447 | 0 | **0** |
-| `snoozes.py` | 446 | 9 | **0** |
 | `release_holds.py` | 445 | 0 | **0** |
 | `resolution_model.py` | 432 | 0 | **0** |
 | `ssh_multiplex.py` | 424 | 2 | **0** |

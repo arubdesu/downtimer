@@ -4,58 +4,17 @@ This page starts with every decision and review that waits on the maintainer, mo
 
 ## How to use this document
 
-Answer the questions under [Decisions needed from you](#decisions-needed-from-you) from the top: tick one box per question, or write in the `Notes:` line under it. They are in three groups. Priority 1 is what a new tester meets first: the install, the first-run prompts, Setup, the first squares, the splash page and the guide. Priority 2 is what blocks the most other work, or keeps a test from running without a person. Priority 3 is everything else, in shorter entries. A note beside a tick changes what gets built.
+Answer the questions under [Decisions needed from you](#decisions-needed-from-you) from the top: tick one box per question, or write in the `Notes:` line under it. They are in two groups. Priority 2 is what blocks the most other work, or keeps a test from running without a person. Priority 3 is everything else, in shorter entries. Every question about what a new tester meets first is answered, and what is left of those is your own [pass over the splash page and the guide](#your-pass-over-the-splash-page-and-the-guide). A note beside a tick changes what gets built.
 
 When a question is answered, its answer goes into [decisions.md](decisions.md) or the to-do it belongs to, and the question leaves this page. Work through [Before release](#before-release) in order. Remove an item from this document when it is done, and move anything that turns into a design decision into [design-blockage-and-todos.md](design-blockage-and-todos.md).
 
 ## Decisions needed from you
 
-### Priority 1: what a new tester meets first
+### Your pass over the splash page and the guide
 
-#### A light whose tool is missing draws a passing square
+You write this text and decide each fix. Nobody else edits it unless you ask. Tick an item when you are done with it, whether you made the fix or not, and it is closed: nobody raises it again. Whoever checks the page after a tick adds the date and time of the check in UTC to the item, and raises only something that changed since. The splash page's copy is [docs/landing.md](landing.md), the guide's is [docs/getting-started.md](getting-started.md), and [releasing.md: Change the splash page](releasing.md#change-the-splash-page) has the steps.
 
-**Where you see this:** the menu bar on a new Mac without AutoPkg, osquery or the macadmins osquery extension. The third-party square passes with *Third-party apps current as far as checked; not checked: …* in its menu row, and the Apple square passes with *Apple software current as far as checked; not checked: …* while osquery or the extension is missing.
-
-**The problem:** on a Mac where half the checks never ran, a passing square reads as "all current". Only the menu row's text says what was not checked. A reviewer rated this High.
-
-**Background:** [decision 59, a missing tool degrades a light on a fresh install](decisions.md#59-a-missing-tool-degrades-a-light-on-a-fresh-install-and-fails-it-on-an-existing-one), [decision 61, a degraded light states what it did not check](decisions.md#61-a-degraded-light-states-what-it-did-not-check-in-keys-and-in-its-summary), [decision 13, the setup triangle](decisions.md#13-a-setup-state-may-take-a-shape-other-than-a-square), whose amendment keeps the triangle for MacAdmins Python and AutoPkg only, because osquery and the extension only refine a light. [When a tool is missing: degraded checks](daemon.md#when-a-tool-is-missing-degraded-checks) has the control flow.
-
-**Why this rank:** the first squares a tester sees are the first impression, and a pass nobody measured is as misleading as a wrong failure.
-
-- [ ] (recommended) While AutoPkg is missing, the third-party position draws the setup triangle in place of a passing square, and the middle position goes back to the Git square, or nothing while the Git light is off. The Apple square keeps passing without osquery, because osquery adds only the SOFA comparison. Decision 13 changes to say the triangle moves to the light it keeps from passing.
-- [ ] Every degraded light draws the triangle in its own position: the Apple position too, while osquery or the extension is missing. A new Mac with no tools shows two triangles until both are installed.
-- [ ] Keep the passing squares, and start each degraded light's menu row with *Partly checked:* and the missing tool's name.
-- [ ] Keep it as it is.
-
-Notes:
-
-#### Screenshots of the app for the splash page and the guide
-
-**Where you see this:** the splash page at `https://downtimer.jp.net` has no picture of the app, and the guide shows only the seven macOS prompts in [The prompts you will see](getting-started.md#the-prompts-you-will-see). The renderer, `tools/help_book.py`, now draws images, and files go in `site/screenshots/`.
-
-**The problem:** a tester deciding whether to install sees no menu bar, menu or window. Each capture needs a person at the screen: take them in a test account or a clean-Mac VM, so no real repository, app or host name appears. Capture one window with Shift-Command-4, then Space, then a click, and hold Option while clicking to leave out the shadow.
-
-**Background:** [What the first run shows](getting-started.md#what-the-first-run-shows), [decision 168, the splash page lives in `site/`](decisions.md#168-the-splash-page-lives-in-site-is-deployed-by-hand-and-links-a-stable-downtimerdmg).
-
-**Why this rank:** the splash page is the first thing a tester reads, and the guide's first-run section describes screens it never shows.
-
-- [ ] (recommended) The six a tester meets in the first hour: the menu bar with every square passing, the menu bar with a failing square, the open menu (*Checked … · build …*, the squares, *Resolutions… (n)*, *Side Quests…*, *Run all checks*, *Settings*, *About*, *Help*), *Setup — N tools to add* with its steps (a clean-Mac VM with only Downtimer installed), the Resolutions window with a row selected and its command, *Copy* and *Re-check This*, and Settings → Setup. The others wait.
-- [ ] All 19 not yet taken: the six above, plus a light's submenu with its reason and *Re-scan … only*, the *Snooze* sheet, *Check for Updates* while Option is held, *Restart to Update* (needs a staged update), the Side Quests window, Settings → Dependencies, → Repositories, → Managed Packages and → All Settings, *About Downtimer*, a Help page opened from a row's ⓘ, and *No status yet — the first check is running*.
-- [ ] None for now. The page and the guide stay text and prompts only.
-
-Notes:
-
-#### Wording fixes left on the splash page
-
-**Where you see this:** the splash page, which `tools/site_pages.py` renders from [docs/landing.md](landing.md). Its copy is in your own voice since 2026-12-27, so each fix below is yours to accept or leave.
-
-**The problem:** a 2026-12-26 review of the page named eight fixes. Two are moot: the privacy paragraph is already split into four, and "clankers" and "meat proxies" are your own words. These six are still in the text.
-
-**Background:** [releasing.md: Change the splash page](releasing.md#change-the-splash-page).
-
-**Why this rank:** the page is a tester's first impression of the project.
-
-Tick each fix to make. None ticked leaves the page as it is.
+**The splash page's wording:**
 
 - [ ] Grammar: "which basic and advanced checks needs" becomes "which basic and advanced checks need".
 - [ ] *Before you install*, item 1: "the installation of which is best installed a particular documented way" becomes "installed with `xcode-select --install`", linked to [the guide's Command Line Tools step](getting-started.md#1-git-from-the-command-line-tools), as its own sentence.
@@ -64,19 +23,7 @@ Tick each fix to make. None ticked leaves the page as it is.
 - [ ] "99% of what can be manipulated can get edited in Settings" becomes "almost every setting can be changed in Settings".
 - [ ] The icon's alt text "The Downtimer app icon" becomes empty (`alt=""`), so a screen reader does not say "Downtimer" twice beside the heading.
 
-Notes:
-
-#### The guide's *What Downtimer reads, stores and sends* is hard to scan
-
-**Where you see this:** [What Downtimer reads, stores and sends](getting-started.md#what-downtimer-reads-stores-and-sends) in the guide, and the same section of `getting-started.html` on the site.
-
-**The problem:** the section opens with a 523-word paragraph, its *What it sends, and where* and *What it stores* tables have cells over 1,000 characters, *What it reads on this Mac* is 20 bullets with no grouping, and the removal steps have no heading to link.
-
-**Background:** the section itself, and the splash page's *What it reads, stores and sends*, which links to it.
-
-**Why this rank:** a tester who cares about privacy reads this before installing.
-
-Tick each change to make. None ticked leaves the section as it is.
+**The guide's [What Downtimer reads, stores and sends](getting-started.md#what-downtimer-reads-stores-and-sends):**
 
 - [ ] An outline at the top: No telemetry · AutoPkg recipes it runs · Command-line tools it runs · What each request names · The update check · What it sends, and where · What it reads on this Mac · What it stores · Remove what Downtimer stored · The private AutoPkg cache.
 - [ ] Split the opening paragraph at those topics, with the five things a request can name as a bulleted list.
@@ -85,19 +32,7 @@ Tick each change to make. None ticked leaves the section as it is.
 - [ ] Give *Remove what Downtimer stored* its own heading, so it can be linked.
 - [ ] Move *Reporting a security problem* up a level, out of this section.
 
-Notes:
-
-#### Smaller fixes to the guide and the site
-
-**Where you see this:** the guide page `getting-started.html` and the site as a whole.
-
-**The problem:** a 2026-12-26 review named these. Three of its guide fixes are already done: the to-do numbers are gone from the guide, the 0.1.0 note is gone from the prompts, and the favicon and dark icon shipped.
-
-**Background:** [releasing.md: Change the splash page](releasing.md#change-the-splash-page), [docs/build-and-delivery.md](build-and-delivery.md) for how the pages are rendered.
-
-**Why this rank:** each is small, and a tester meets every one on the first visit.
-
-Tick each fix to make. None ticked leaves them as they are.
+**Smaller fixes to the guide and the site:**
 
 - [ ] Link the mentions of `deployment.md`, `work-mac.md`, `auto-update.md` and named decisions to their pages on GitHub. On the site they are plain text a visitor cannot follow.
 - [ ] Explain on first use: reflog, remote-tracking branch, Darwin version, CFNetwork, ETag, APFS clone, launchd and askpass.
@@ -107,72 +42,6 @@ Tick each fix to make. None ticked leaves them as they are.
 - [ ] A `#` link beside each heading of the guide, to copy a link to that section.
 - [ ] Link `/` and `/getting-started` directly, in place of `index.html` and `getting-started.html`, which answer with a 308 redirect.
 - [ ] A `404.html`, so a mistyped or old URL says "not found" with status 404, in place of the home page with status 200.
-
-Notes:
-
-#### Nightly or stable for testers
-
-**Where you see this:** the splash page's *Download* button and the feed sealed into every published build, `https://upd8s.downtimer.jp.net/index.xml`. The page says "For now/until we hit 1.0, updates come from the nightly, or unstable, channel."
-
-**The problem:** every tester gets every nightly within 24 hours. The stable bucket, `updates.downtimer.jp.net`, is planned and not made. Two reviewers said a public release should default to a stable channel. The rollback that would undo a bad nightly is not yet proven on a clean Mac.
-
-**Background:** [decision 164, the nightly and stable feeds](decisions.md#164-the-nightly-feed-is-upd8sdowntimerjpnet-and-stable-will-be-updatesdowntimerjpnet-each-its-own-bucket-and-the-feed-file-is-indexxml), [releasing.md: Pull a build from the feed and R2](releasing.md#pull-a-build-from-the-feed-and-r2), [the clean-Mac rollback test below](#1-install-a-signed-release-on-a-clean-mac-and-force-a-rollback-against-a-test-feed).
-
-**Why this rank:** a bad nightly reaches every tester's Mac, and a broken update is a worse first impression than a broken first install.
-
-- [ ] (recommended) Stay nightly-only until 1.0, as the page already says. Testers get each nightly within 24 hours, and a bad one is taken out with `tools/release_feed.py --remove <build>`. The stable bucket is made at 1.0.
-- [ ] Make the stable bucket now. The splash page's download and new builds seal `https://updates.downtimer.jp.net/index.xml`, and a build reaches that feed only when you promote it. Nightlies stay on `upd8s` for you and anyone who sets `UpdateFeedURL`.
-
-Notes:
-
-#### How a tester learns what an update brings
-
-**Where you see this:** *Check for Updates…* in the application menu, and in the Resolutions window's title bar while Option is held, opens a window that names a newer build, its date and its changelog notes, with *Install* and *Not Now*, before anything downloads. The look a minute after launch and every 24 hours still downloads a newer build at once, and its only sign is *Restart to Update* in the Resolutions window's title bar.
-
-**The problem:** whether the automatic looks keep downloading a build without asking, or ask first as the menu item does.
-
-**Background:** [the to-do for *Check for Updates* in the application menu](design-blockage-and-todos.md#t63--put-check-for-updates-in-the-application-menu-and-name-the-build-before-installing-it), [How updates arrive](getting-started.md#how-updates-arrive), [The experimental self-updater](app.md#the-experimental-self-updater).
-
-**Why this rank:** testers on the nightly channel meet an update within a day, and they can only report what a build changed when they can see which build it is.
-
-- [ ] (recommended) Automatic looks keep downloading and checking a newer build as today. *Restart to Update* opens the update window first, naming the build, its date and its notes, with *Restart to Update* and *Not Now*.
-- [ ] Automatic looks download nothing: they put *Update available* with the build's version at the top of the status menu, which opens the window, and the build downloads only on *Install*.
-- [ ] Automatic looks stay as today, and only *Check for Updates…* asks first, as it does now.
-
-Notes:
-
-#### How many recipe checks run at once on a small Mac
-
-**Where you see this:** the third-party square's run, every 3 hours and right after AutoPkg arrives. Up to 6 `autopkg run --check` processes run at once (`AutopkgMaxParallelChecks`, default 6).
-
-**The problem:** a reviewer warned that an 8 GB Mac running six AutoPkg processes, with their `curl` and `hdiutil` children, may swap. Measured on this Mac on 2026-12-18 with no downloads, the stage took 108.3 s with 2 workers, 38.1 s with 4, 53.5 s with 6 and 39.7 s with 10. The cost is AutoPkg's own trust check, which is CPU work, not bandwidth. One run per count, so 4, 6 and 10 cannot be told apart.
-
-**Background:** [the recipe-check pool to-do and its measurement](design-blockage-and-todos.md#t25--size-the-recipe-check-pool-by-measured-bandwidth-not-a-fixed-six), [decision 89, parallelism is bounded](decisions.md#89-parallelism-is-bounded-ordered-and-measured-per-item).
-
-**Why this rank:** a tester's first third-party run comes right after Setup, and a laptop that stalls then is a poor first impression.
-
-- [ ] (recommended) Default to 4. On this Mac the stage measured as fast at 4 as at 6, with a third fewer AutoPkg processes at once. `AutopkgMaxParallelChecks` still overrides it.
-- [ ] Default to the number of performance cores minus 2, at least 2 and at most 6, so this Mac keeps 6 and a small Mac gets 2 to 4.
-- [ ] Measure first in an 8 GB clean-Mac VM with `tools/footprint_run.py --lights thirdparty --max-parallel-checks N` at 2, 4 and 6, then decide.
-- [ ] Keep 6.
-
-Notes:
-
-#### How much Settings → All Settings says under each field
-
-**Where you see this:** Settings → All Settings. Each field has a line with its preference key and a line that says what it checked before it saved.
-
-**The problem:** you chose the most verbose layout, "to be dialed back if it's crazy". Nobody has looked at it in the built app since.
-
-**Background:** [the Settings to-do](design-blockage-and-todos.md#t10--every-setting-a-person-is-expected-to-change-is-discoverable-in-the-settings-window), [configuration.md](configuration.md).
-
-**Why this rank:** testers open Settings in their first session.
-
-- [ ] (recommended) Keep both lines. A tester who reports a problem can name the key they changed.
-- [ ] Show the key line only while the pointer is over the field, and keep the check line.
-- [ ] Show the check line only when a check refused a value, and keep the key line.
-
-Notes:
 
 ### Priority 2: what blocks other work or automated tests
 
@@ -186,7 +55,7 @@ Notes:
 
 **Why this rank:** the rollback is the one test left before release, and it cannot start without these two builds.
 
-- [ ] (recommended) You run the two `--local` commands from step 1 of the clean-Mac rollback test, and copy out the two zips. An agent does steps 2 to 6: the feeds, the VM and the record.
+- [x] (recommended) You run the two `--local` commands from step 1 of the clean-Mac rollback test, and copy out the two zips. An agent does steps 2 to 6: the feeds, the VM and the record.
 - [ ] An agent runs the `--local` commands too, and you answer any keychain prompt that appears.
 
 Notes:
@@ -430,6 +299,9 @@ Notes:
 
 Each was answered and has no build yet. None needs a decision.
 
+- **[All 19 screenshots](design-blockage-and-todos.md#t54--test-in-throwaway-macos-vms-instead-of-waiting-on-the-operator)** for the splash page and the guide, taken in a clean-Mac VM so no real repository, app or host name appears.
+- **[Recipe checks measured in an 8 GB VM](design-blockage-and-todos.md#t25--size-the-recipe-check-pool-by-measured-bandwidth-not-a-fixed-six)** at 2, 4 and 6 at once, before the default of 6 changes in either direction.
+- **[Every installed Homebrew formula and cask compared](design-blockage-and-todos.md#t15--package-managers-and-the-tools-that-manage-them)**, not only those a Brewfile names, so a Mac without AutoPkg gets more from Downtimer.
 - **[*Run … light* on a heading whose re-check can only answer unknown](design-blockage-and-todos.md#t49--every-finding-heading-can-be-re-checked-and-its-outcome-line-says-what-changed)**, such as *Apple updates* or *Munki-managed*.
 - **[Dimmed *not checked* headings](design-blockage-and-todos.md#t4--make-what-cannot-be-measured-visible-in-the-window)** for scope-check folders not scanned, apps whose signing could not be read, and categories not checked. The *CLI tools* one is built.
 - **[Side quests' leftovers](design-blockage-and-todos.md#t3--side-quests-split-the-window-into-main-quests-side-quests-and-checked):** *Re-check This* in the Side Quests panel, the menu's wording for side quests, and the wheel's brief.
@@ -512,7 +384,7 @@ Record the results in decisions *An update swaps beside the app under all three 
 
 **Private vulnerability reporting.** `SECURITY.md` and `site/.well-known/security.txt` name GitHub's private vulnerability reporting form as the contact, and `gh api repos/arubdesu/downtimer/private-vulnerability-reporting` answers `{"enabled":true}`, so *Security > Report a vulnerability* exists.
 
-**A setup path for someone who is not a Mac admin.** The lights need five tools, and a personal Mac usually has one of them. A missing tool does not fail its light on a fresh install: by [decision 59](decisions.md#59-a-missing-tool-degrades-a-light-on-a-fresh-install-and-fails-it-on-an-existing-one), the Apple light and the third-party light run everything that does not need the missing tool, pass *as far as checked*, and name what they did not check. A Mac that already ran Downtimer fails the light under `dependencies` instead, because there the missing tool is a regression. How a degraded light is drawn is the first question above.
+**A setup path for someone who is not a Mac admin.** The lights need five tools, and a personal Mac usually has one of them. A missing tool does not fail its light on a fresh install: by [decision 59](decisions.md#59-a-missing-tool-degrades-a-light-on-a-fresh-install-and-fails-it-on-an-existing-one), the Apple light and the third-party light run everything that does not need the missing tool, pass with *Partly checked:* and the missing tool's name first in their menu line, and name what they did not check. A Mac that already ran Downtimer fails the light under `dependencies` instead, because there the missing tool is a regression.
 
 | Tool | Needed by | Without it, on a fresh install |
 | --- | --- | --- |

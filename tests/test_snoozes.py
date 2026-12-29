@@ -109,6 +109,19 @@ class ApplyTests(unittest.TestCase):
         self.assertTrue(git["summary"].startswith("snoozed: "))
         self.assertTrue(git["summary"].endswith("; " + git["caveat"]), git["summary"])
 
+    def test_a_snoozed_light_still_names_the_tool_it_ran_without(self) -> None:
+        docs = documents()
+        git = light(docs["status"], "git")
+        git["coverage"] = [
+            {"tool": "autopkg", "tool_state": "missing", "blocks": False, "unseen_text": "x"}
+        ]
+        snoozes.apply(
+            docs["status"], docs["report"], [record_for(docs["report"]["resolutions"][0])], "", NOW
+        )
+        self.assertTrue(
+            git["summary"].startswith("Partly checked: AutoPkg missing. snoozed: "), git["summary"]
+        )
+
     def test_s1_a_light_with_another_open_reason_keeps_failing(self) -> None:
         docs = documents()
         git = light(docs["status"], "git")

@@ -26,6 +26,9 @@ SCRIPT = os.path.join(REPO_ROOT, "tools", "clean_mac_vm.sh")
 WINDOW_HELPER = os.path.join(REPO_ROOT, "tools", "vm_window.py")
 BASH = "/bin/bash"
 VM_IP = "192.168.64.5"
+# Waits that a test needs to run out. The start of the VM is one of the script's waits, so they are
+# still long enough for the fake tart run, in the background, to start on a busy Mac.
+SHORT_WAITS = {"VM_WAIT_TRIES": "20", "VM_POLL_SECONDS": "0.1"}
 LATEST = (
     '{"version": "0.1.0", "build": "20261226.0149", '
     '"zip": "/releases/0.1.0/20261226.0149/Downtimer-0.1.0-20261226.0149.zip", "dmg": null}'
@@ -91,8 +94,10 @@ printf "python %s\\n" "$*" >>"${FAKE_LOG}"
 [ -n "${FAKE_WINDOW:-}" ] || { echo "no Tart window is titled $3" >&2; exit 1; }
 echo "${FAKE_WINDOW}"
 """
-FAKE_HEADER = '#!/bin/bash\nprintf "%s" "$(basename "$0")" >>"${FAKE_LOG}"\n'
-FAKE_HEADER += 'printf " %s" "$@" >>"${FAKE_LOG}"\necho >>"${FAKE_LOG}"\n'
+# One append for the whole line: the script leaves tart run in the background, so two fakes write to
+# this log at once, and a line written in parts could be split by another's.
+FAKE_HEADER = '#!/bin/bash\nprintf "%s%s\\n" "$(basename "$0")" "$(printf " %s" "$@")" '
+FAKE_HEADER += '>>"${FAKE_LOG}"\n'
 FAKES: Dict[str, str] = {
     # Each VM is a file under $FAKE_VMS holding its state.
     "tart": """case "$1" in
@@ -296,8 +301,10 @@ class VMFixture(unittest.TestCase):
             "VM_STATE_DIR": self.state,
             "VM_IPSW_DIR": self.ipsws,
             "VM_TIME_ZONE": "Asia/Tokyo",
-            "VM_WAIT_TRIES": "3",
-            "VM_POLL_SECONDS": "0",
+            # Ten seconds at most. A wait ends at its first good answer, so this costs a passing
+            # test nothing, and a slow start of the fake tart run does not use the looks up.
+            "VM_WAIT_TRIES": "200",
+            "VM_POLL_SECONDS": "0.05",
             "VM_START_RETRY_SECONDS": "0",
             "FAKE_LOG": self.log,
             "FAKE_VMS": self.vms,
@@ -572,12 +579,14 @@ class Base(VMFixture):
                 self.assertEqual(self.calls("ssh"), [])
 
     def test_no_address_stops_with_exit_12(self) -> None:
-        self.assert_fatal(self.run_script("base", FAKE_TART_NO_IP="1"), 12, "gave no address")
+        self.assert_fatal(
+            self.run_script("base", FAKE_TART_NO_IP="1", **SHORT_WAITS), 12, "gave no address"
+        )
 
     def test_no_ssh_port_stops_with_exit_13_and_names_local_network(self) -> None:
-        result = self.run_script("base", FAKE_NC_EXIT="1")
+        result = self.run_script("base", FAKE_NC_EXIT="1", **SHORT_WAITS)
         self.assert_fatal(result, 13, "Local Network permission")
-        self.assertEqual(len(self.calls("nc")), 3)
+        self.assertEqual(len(self.calls("nc")), int(SHORT_WAITS["VM_WAIT_TRIES"]))
 
     def test_a_key_that_cannot_be_installed_stops_with_exit_14(self) -> None:
         result = self.run_script("base", FAKE_SSH_KEY_EXIT="255")
@@ -770,7 +779,7 @@ class NewInstallTimeline(VMFixture):
 
     def test_install_needs_ssh_on_the_started_vm_and_an_open_that_works(self) -> None:
         self.add_vm("test-1", "stopped")
-        result = self.run_script("install", "test-1", FAKE_NC_EXIT="1")
+        result = self.run_script("install", "test-1", FAKE_NC_EXIT="1", **SHORT_WAITS)
         self.assert_fatal(result, 13, "port 22")
         self.add_vm("test-1", "running")
         result = self.run_script("install", "test-1", FAKE_SSH_OPEN_EXIT="1")

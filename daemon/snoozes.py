@@ -404,8 +404,10 @@ def mark_lights(status: Dict[str, Any], rows: List[Dict[str, Any]]) -> None:
         texts = [str(reason.get("text", "")) for reason in open_reasons or reasons]
         # What the light could not verify (`caveat`) is no reason, so it stays said.
         caveat = str(light.get("caveat", ""))
-        light["summary"] = ("snoozed: " if not open_reasons else "") + "; ".join(
-            texts + ([caveat] if caveat else [])
+        light["summary"] = (
+            dtcommon.partly_checked(light.get("coverage") or [])
+            + ("snoozed: " if not open_reasons else "")
+            + "; ".join(texts + ([caveat] if caveat else []))
         )
     lights = [light for light in status.get("lights", []) or [] if isinstance(light, dict)]
     status["all_pass"] = dtcommon.lights_all_pass(lights)
