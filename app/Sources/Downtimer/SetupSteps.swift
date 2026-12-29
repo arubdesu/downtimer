@@ -143,11 +143,18 @@ enum SetupSteps {
     /// Unpinned and unchecked for now: AutoPkg's pkg is unsigned, so nothing but the person
     /// choosing the file vouches for it.
     static let autopkgCommand = newestPkgCommand(autopkgPkgPrefix) + " && " + recipeReposCommand
-    /// Installs the newest MacAdmins Python pkg in ~/Downloads. `installer` in Terminal installs
-    /// it without the Rosetta 2 prompt Installer.app shows on Apple silicon (its Distribution has
-    /// no `hostArchitectures`, macadmins/python#85), measured on 2026-12-26 on a VM without
-    /// Rosetta. `installer` refuses a pkg whose signature is invalid.
-    static let pythonCommand = newestPkgCommand(pythonPkgPrefix)
+    /// Installs the newest MacAdmins Python pkg in ~/Downloads, repackaged so it needs no Rosetta 2.
+    ///
+    /// The pkg's Distribution names no `hostArchitectures` (macadmins/python#85), so Installer.app
+    /// asks for Rosetta 2 on Apple silicon, and on macOS 26 `installer` in Terminal refuses the
+    /// pkg without it. On macOS 27 `installer` takes it as it is. The one component pkg inside has
+    /// no Distribution, so it installs on both, and its Python runs natively. Flattening it drops
+    /// the signature, so `spctl` checks the download first and stops the command unless Gatekeeper
+    /// accepts it. In a subshell, so the person's Terminal stays in its own folder.
+    static let pythonCommand = "(cd \"$(mktemp -d)\" && "
+        + "pkg=\"$(ls -t ~/Downloads/\(pythonPkgPrefix)*.pkg | head -1)\" && "
+        + "spctl --assess --type install \"$pkg\" && pkgutil --expand \"$pkg\" full && "
+        + "pkgutil --flatten full/*.pkg python.pkg && sudo installer -pkg python.pkg -target /)"
 
     /// `sudo installer` on the newest `<prefix>*.pkg` in ~/Downloads. With none there, `ls` says
     /// so and `installer` stops on the empty path.
@@ -285,8 +292,9 @@ enum SetupSteps {
                     Downloads.
                     """),
                 localized("""
-                    Installing from Terminal avoids the Rosetta 2 prompt that opening the pkg \
-                    shows, which the Python it installs doesn't need.
+                    The command checks that Apple notarized the pkg, then repackages it to \
+                    install without Rosetta 2. Opening the pkg asks for Rosetta 2, which its \
+                    Python doesn't need.
                     """),
             ]
         case .osquery, .sofa: return []

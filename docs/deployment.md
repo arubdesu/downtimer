@@ -116,9 +116,11 @@ launchctl print "gui/$UID/com.github.arubdesu.downtimer.apple"
 
 **`~/Library/Logs/Downtimer/bootstrap.log` is not there until something goes wrong, and its absence is good news.** launchd discards an agent's stderr unless the plist names a file, and naming one would bake an absolute home directory into a plist that ships — so the app binary writes this one itself, and only when it fails *before* the daemon starts: a missing payload, a missing interpreter, a bundle it cannot read. Nothing creates it on load, on a successful run, or on a check that merely fails. `No such file or directory` therefore means no agent has ever failed that early, which is the state you want.
 
+The package ships no LaunchAgent that opens the app at login. A plist in `/Library/LaunchAgents` is what blocked the bundled agents from registering on upgrades. Managed deployment is not an expected use yet, so this is documented and not built.
+
 ### The Login Items row, and whose name is on it
 
-Installing the package raises a **"Background items added"** notification, and the four agents then appear in **System Settings → General → Login Items & Extensions** under *Allow in the Background*. That is expected: since Ventura, any third-party launchd agent shows up there and can be switched off by whoever is using the Mac.
+Opening the app, not installing the package, raises a notification, called *App Background Activity* on macOS 27. Its name on earlier versions is not checked. Three agents, and a fourth once the Git square is on, then appear in **System Settings → General → Login Items & Extensions** under *Allow in the Background*. That is expected: since Ventura, any third-party launchd agent shows up there and can be switched off by whoever is using the Mac.
 
 **That row is named after the signing certificate, not the app, and no plist key changes it.** Each plist sets `AssociatedBundleIdentifiers`, which `launchd.plist(5)` says a legacy plist installed by an app should include, and it does what it claims: Background Task Management records the item as belonging to the app. What it does not do is decide the row.
 
@@ -153,6 +155,8 @@ Keep the key either way: it is what Apple prescribes, it is what supplies `Assoc
 This is cosmetic. The agents run, the toggle governs them, and the TCC grant is unaffected.
 
 **"Not running in the background" beside a live menubar icon is usually telling the truth.** It describes the *agent*, and the icon may belong to a copy launched by hand — those are two different jobs. `launchctl list` settles it: a hand-launched instance appears as `application.com.github.arubdesu.downtimer.<numbers>`, while the agent is `com.github.arubdesu.downtimer.app`. An agent showing `-` and `0` has exited cleanly and stayed down, which after a *Quit* is correct.
+
+The profile route is inferred from one app on one Mac. No profile naming Downtimer's team has been tested.
 
 ### Quit, and getting the icon back
 
@@ -217,6 +221,8 @@ This is not true for a development build. An ad-hoc signature has no stable iden
 It is one row only if the signature is stable. An ad-hoc build has no stable identity, so each rebuild is a different program to TCC and accumulates its own entry; a Developer ID signature is what makes one grant last across versions.
 
 What it costs is the size of the claim. Full Disk Access is not "the four folders together": it also reaches Mail, Messages and Safari data, other applications' `~/Library` containers, and the TCC database itself. Nothing here reads any of that — the checks want application bundles, git working trees and a munki report — so granting it hands over a great deal more than the tool uses. That is the same reason `SystemPolicyAllFiles` is left out of the profile below. For one Mac where the operator is the owner it is a reasonable trade for one switch. The four named services are the narrower and more honest grant, and the only one a profile should ever make.
+
+macOS asks to quit and reopen Downtimer after the switch is turned on. On macOS 27 the next checks ran with no prompt while the app stayed open, seen once. The likely reason is that each check is a new process, so it reads the new permission when it starts.
 
 ### Option D — a PPPC profile, if this is ever centrally managed
 

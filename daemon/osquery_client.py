@@ -2,8 +2,8 @@
 
 This replaces driving `osqueryi` over stdin. That approach worked but had three defects: it
 slept a fixed 8 seconds hoping extension tables had registered, it parsed CSV split on a
-sentinel row because interactive osqueryi has no JSON output, and every query paid the whole
-startup cost again because one invocation could answer only one question.
+sentinel row, and every query paid the whole startup cost again because one invocation could
+answer only one question.
 
 Here we spawn osqueryi ourselves with a private extensions socket, connect the Thrift client,
 and *poll* until the tables answer. Measured on this host that is ~3.8s rather than a blind 8s,
@@ -207,7 +207,7 @@ def open_session(
     # its fallback to the stdin session.
     try:
         return connect_session(session, client, socket_path, extensions, required_tables)
-    except Exception as session_error:  # noqa: BLE001 - one failed session is a fallback, not a crash
+    except Exception as session_error:  # noqa: BLE001 - a failed session is a fallback, not a crash
         close_session(session)
         return None, "osquery session failed: {}: {}".format(
             type(session_error).__name__, session_error

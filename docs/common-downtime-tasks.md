@@ -1030,6 +1030,8 @@ Light 3 ran the app's autopkg recipe in check mode and compared what it offers w
 - **Careful:** `autopkg run` installs only when its download is new to your cache. Once your own run has fetched the offered release, its Installer step skips and the run reports success with the app unchanged, which is why the first finding hands over the package instead. An item on the second finding says what your cache did not establish.
 - **Careful:** if the app also has a staged Squirrel update older than this release, remove it first (task 35). Otherwise quitting the app puts the older copy back.
 
+- **If the install step fails:** AutoPkg's root daemon does the install, so Terminal does not show all of it. `/var/log/autopkginstalld` records each copy and package install and needs no `sudo` to read. `/var/log/install.log` has macOS's own detail for a package.
+
 ### 33. Fix a recipe check that failed
 
 - **Walkthrough key:** `fix-failed-recipe-check`

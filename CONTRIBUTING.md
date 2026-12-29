@@ -8,6 +8,8 @@ A Mac accumulates software from managers that do not know about each other. Down
 
 The two rules that follow from that, *a light may only fail for something with a known resolution* and *a row may only claim what was measured*, open AGENTS.md. Most defects here are a violation of one of them.
 
+The first users outside this repository are volunteers, not testers by trade. They give the app a few distracted minutes and may notice that it does something they want. So a square that fails wrongly on a new Mac costs more than a missing feature, and first impressions come before edge cases found in review.
+
 ## How the two halves fit
 
 - **The daemon** (`daemon/`, Python) runs the checks. Three LaunchAgents start it on a schedule, one per light, and it writes its answers as JSON artifacts to the support directory: `status.json` for the lights and `resolutions.json` for the findings in the window, among others.
@@ -25,6 +27,8 @@ The checks in `run-tests.sh` run from one venv whose tools are pinned in `dev-re
 python3 -m venv .venv
 .venv/bin/pip install -r dev-requirements.txt
 ```
+
+A venv made with `managed_python3` stops working when MacAdmins Python moves to a new minor version, because its packages stay in the old version's folder. `run-tests.sh` then reports every tool as not installed. Rebuild it with `managed_python3 -m venv --clear .venv` and install `dev-requirements.txt` again.
 
 ## Running the checks
 

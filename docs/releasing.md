@@ -26,6 +26,12 @@ Every dry run and release prints whether the pin is npm's latest wrangler. When 
 
 Then commit `package.json` and `package-lock.json` together. The tests fail when the lockfile names a registry URL or a version other than the pin.
 
+## Cloudflare settings that must stay as they are
+
+Bot Fight Mode stays off for the zone. It can answer the updater or `curl` with a challenge page, and the Free plan cannot exempt a path. The bucket's Public Development URL stays disabled, because it bypasses the domain's cache and rules. The domain sends no mail, and its SPF, DKIM and DMARC records tell receivers to reject any that claims to come from it.
+
+After a site deploy, `downtimer.jp.net` can keep serving an old `style.css` or image, because Cloudflare's edge caches them and a deploy does not clear that. Compare with `downtimer.pages.dev`, or add a query such as `style.css?v=2`, before deploying again. Give a changed image a new file name.
+
 ## Publish a nightly build
 
 1. Merge everything that goes into the build. Pick the build number once, in the shell you will release from, so the changelog and the build agree. Keep it in a shell variable and do not export it: an exported `BUILD_VERSION` stays set for every later run in that shell, and `build.sh` would give the next release the same number. Step 3 passes it to this one run:

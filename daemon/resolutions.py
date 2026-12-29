@@ -6140,7 +6140,7 @@ def resolve_autopkg_updates(
                     "read, each item says what it said. To have downtimer read a disk image's "
                     "version instead, turn on `defaults write com.github.arubdesu.downtimer "
                     "AutopkgMountDiskImagesForVersions -bool true`: it is off by default because "
-                    "a scheduled mount may raise a privacy prompt."
+                    "security software can stall or refuse a mount."
                 ),
                 count=len(unchanged),
                 command="",

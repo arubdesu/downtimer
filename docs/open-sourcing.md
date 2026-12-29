@@ -4,7 +4,14 @@ Every outstanding contribution to another project lives here: bug reports, patch
 
 **Status words.** *Not started*: nothing written beyond this entry. *Drafted*: the text to send exists (here, or where the entry says). *Filed*: an issue or PR exists, linked. *Merged* or *declined*: the outcome, linked. Line numbers in another project's code are as of the date given and move; cite functions by name when filing.
 
-**Published so far:** the pin-audit recipes, into `autopkg/arubdesu-recipes` on 2026-10-19 (`docs/common-downtime-tasks.md`, the pin-audit tasks). Nothing else has been filed.
+**Published so far:** the pin-audit recipes, into `autopkg/arubdesu-recipes` on 2026-10-19 (`docs/common-downtime-tasks.md`, the pin-audit tasks). Merged into other recipe repositories:
+
+- [rtrouton-recipes#266](https://github.com/autopkg/rtrouton-recipes/pull/266), 2026-11-05: `ChatGPT.install`
+- [jc0b-recipes#32](https://github.com/autopkg/jc0b-recipes/pull/32), 2026-11-18: `glab.install` and `Pique.install`
+- [nstrauss-recipes#142](https://github.com/autopkg/nstrauss-recipes/pull/142), 2026-11-24: an AWS Session Manager plugin `.install`
+- [hjuutilainen-recipes#350](https://github.com/autopkg/hjuutilainen-recipes/pull/350), 2026-11-27: Kaleidoscope's v7 feed (D4)
+- [smithjw-recipes#97](https://github.com/autopkg/smithjw-recipes/pull/97), 2026-12-06: `Zed`, `node` and `desktoppr` `.install` recipes
+- [kevinmcox-recipes#33](https://github.com/autopkg/kevinmcox-recipes/pull/33), 2026-12-28: `Tart.install`
 
 | # | Target | What | Kind | Status |
 | --- | --- | --- | --- | --- |
@@ -23,13 +30,16 @@ Every outstanding contribution to another project lives here: bug reports, patch
 | C2 | arubdesu-recipes (ours) | A processor for hook tools' upstream releases | feature | not started |
 | C3 | arubdesu-recipes (ours) | `PreCommitPinAuditor` keeps `published_at` | feature | not started |
 | C4 | arubdesu-recipes (ours) | The scanner processor | feature | not started |
-| D1 | rtrouton, rustymyers/novaksam, Apparency's repo | A version step before `EndOfCheckPhase` in three `.download` recipes | PR | drafted (location not recorded) |
+| D1 | rtrouton, novaksam, kevinmcox | A version provider before the download in three `.download` recipes | PR | drafted |
 | D2 | homebysix, jc0b, jaharmi | `version_script` for GitHubCLI, glab and ripgrep | PR | not started |
 | D3 | homebysix-recipes | GitHubCLI defaults `ARCH` to amd64 | feature | not started |
-| D4 | hjuutilainen-recipes | Kaleidoscope reads the old v3 Sparkle feed | issue or PR | not started |
+| D4 | hjuutilainen-recipes | Kaleidoscope reads the old v3 Sparkle feed | PR | merged, #350 |
 | D5 | jaharmi-recipes | Secretive has only a deprecated `.install` | PR | not started |
 | D6 | kevinmcox-recipes | `Tart.download` asks `github_repo: cirruslabs/tart`, which works only through GitHub's redirect since the repo moved to `openai/tart` | PR | not started |
 | D7 | autopkg/novaksam-recipes | `HandBrake/` and `Handbrake/` are two folders that differ only in case | PR | not started |
+| D10 | homebysix-recipes | Recipes for the `xcodes` command-line tool | PR | drafted |
+| D8 | smithjw-recipes | A `Mac_Admins_Python.install` recipe that works without Rosetta 2 | PR | filed, #99 |
+| D9 | wegotoeleven, smithjw | `INCLUDE_PRERELEASES: "false"` turns prereleases on | PR | not started |
 | E1 | `future` (PyPI) | Invalid escape sequences in 1.0.0's backports | bug | not started |
 
 ## A. autopkg/autopkg
@@ -89,7 +99,7 @@ There is an undocumented escape hatch in the meantime: `-k new_package_request=T
 
 ### A5 · `DmgMounter` and hdiutil's deprecation
 
-**Status:** not started. `hdiutil` prints a macOS 27 deprecation warning, and `DmgMounter` puts it inside its error text, so a mount failure reads as a deprecation (`daemon/checks_autopkg.py` and `daemon/mounted_dmg.py` comments; decision *A disk image is mounted to read its version only when the operator turns it on*). The upstream request is a move to `diskutil image`; autopkg/autopkg#1063 (open) and #1069 (open PR, *Unmount with diskutil eject*) are the existing threads, so this is a comment there, not a new issue.
+**Status:** not started. `hdiutil` prints a macOS 27 deprecation warning, and `DmgMounter` puts it inside its error text, so a mount failure reads as a deprecation (`daemon/checks_autopkg.py` and `daemon/mounted_dmg.py` comments; decision *A disk image is mounted to read its version only when the operator turns it on*). The cause is `DmgMounter.dmg_has_sla()`, which treats any text on stderr as an error, so the warning is logged as `hdiutil imageinfo error` on runs that succeed. The fix is to test the exit status, as `mount()` and `unmount()` do, and it is a small PR of its own. A move to `diskutil image info` is not a replacement, because it stops at a prompt on an image with a license agreement. autopkg/autopkg#1063 (open) is a different failure, resolved for its reporter by AutoPkg 3.0.0, and #1069 (open PR) is *Unmount with diskutil eject*.
 
 ### A6 · Info providers give no publication date
 
@@ -189,13 +199,13 @@ Moved from to-do T37, which now points here.
 
 ## D. Recipe maintainers
 
-### D1 · A version step before `EndOfCheckPhase`
+### D1 · A version provider before the download
 
-**Status:** drafted per decision *A disk image is mounted to read its version only when the operator turns it on*; where the three drafts live is not recorded in this repo. Today only a disk-image mount finds these versions: Apparency 3.5 (1105) against 3.3, ChatGPT 26.1201.41126 against 26.1123.92249 (rtrouton-recipes), Suspicious Package 4.8 (1457) against 4.7 (parents in rustymyers- and novaksam-recipes).
+**Status:** drafted, in `diagnostic/upstream-dmg-versions/`, which is not in version control. Each draft adds a version provider before `URLDownloader`, so `--check` states a version without mounting anything: Apparency and Suspicious Package read the version file each app's own update check uses, and ChatGPT reads its Sparkle appcast. The request is not a step that opens the image before `EndOfCheckPhase`. Of 370 local recipes that read the version from the file, 353 do it after that point, which keeps a check cheap. Today only a disk-image mount finds these versions: Apparency 3.5 (1105) against 3.3, ChatGPT 26.1201.41126 against 26.1123.92249 (rtrouton-recipes), Suspicious Package 4.8 (1457) against 4.7 (parents in rustymyers- and novaksam-recipes).
 
 ### D2 · `version_script` for GitHubCLI, glab and ripgrep
 
-**Status:** not started, "a small PR each" (decision *CLI-tool versions: build info first, `version_script` second, never blind execution*, task *Notice a stale CLI tool on `$PATH`*). Homes: homebysix (GitHubCLI), jc0b (glab), jaharmi (ripgrep). `.install` recipes for jq, vault and glab are not needed, and asking jc0b for one would be wrong (decision *CLI tools go through `.download`, not `.install`*).
+**Status:** not started, "a small PR each" (decision *CLI-tool versions: build info first, `version_script` second, never blind execution*, task *Notice a stale CLI tool on `$PATH`*). Homes: homebysix (GitHubCLI), jc0b (glab), jaharmi (ripgrep). `.install` recipes for jq and vault are not needed, and `glab.install` exists since jc0b-recipes#32 (decision *CLI tools go through `.download`, not `.install`*).
 
 ### D3 · GitHubCLI defaults `ARCH` to amd64
 
@@ -203,7 +213,7 @@ Moved from to-do T37, which now points here.
 
 ### D4 · Kaleidoscope reads the old v3 Sparkle feed
 
-**Status:** not started. Kaleidoscope 7.1 declares `https://updates.kaleidoscope.app/v7/prod/appcast`, which offers 7.1.1 (11287); the parent `io.github.hjuutilainen.download.Kaleidoscope` sets `SPARKLE_FEED_URL` to the v3 feed, whose newest is 7.1 (decision *A recipe-judged app is also asked its own update feed, and a newer release there blocks*; `daemon/recipe_feeds.py`).
+**Status:** merged 2026-11-27, [hjuutilainen-recipes#350](https://github.com/autopkg/hjuutilainen-recipes/pull/350). Before it, Kaleidoscope 7.1 declares `https://updates.kaleidoscope.app/v7/prod/appcast`, which offers 7.1.1 (11287); the parent `io.github.hjuutilainen.download.Kaleidoscope` sets `SPARKLE_FEED_URL` to the v3 feed, whose newest is 7.1 (decision *A recipe-judged app is also asked its own update feed, and a newer release there blocks*; `daemon/recipe_feeds.py`).
 
 ### D5 · Secretive has only a deprecated `.install`
 
@@ -212,6 +222,18 @@ Moved from to-do T37, which now points here.
 ### D7 · novaksam-recipes tracks `HandBrake/` beside `Handbrake/`
 
 **Status:** not started. `Handbrake/` contains `HandBrake.png` and the deprecated `Handbrake.jss.recipe` (since 2015). `HandBrake/` contains only `Handbrake.jamf.recipe`, added in f2bd5bc on 2022-10-25. A case-insensitive APFS volume, the macOS default, stores both as one folder, so a clone there has files git can match only with `core.ignorecase=true`, and any tool that reads the checkout case-exactly sees them as untracked. Downtimer did until it learned to count such case twins apart (the 2026-12-28 amendment to [*Submodule history is removed only after every submodule was read and contains nothing, and what each contains is named*](decisions.md#175-submodule-history-is-removed-only-after-every-submodule-was-read-and-contains-nothing-and-what-each-contains-is-named)). On a case-sensitive checkout the Jamf recipe's `SELF_SERVICE_ICON` (`%NAME%.png`) has no icon beside it, which is probably a second effect, not checked. The PR is one `git mv HandBrake/Handbrake.jamf.recipe Handbrake/`.
+
+### D8 · A `Mac_Admins_Python.install` recipe that works without Rosetta 2
+
+**Status:** filed, [smithjw-recipes#99](https://github.com/autopkg/smithjw-recipes/pull/99). MacAdmins Python's pkg names no `hostArchitectures` ([macadmins/python#85](https://github.com/macadmins/python/issues/85), fix in [#98](https://github.com/macadmins/python/pull/98), open), so macOS 26 refuses it without Rosetta 2, and an `.install` recipe with only `Installer` installs nothing and exits 0. The recipe unpacks the pkg after its signature is verified and installs the one component inside ([record](vm-tests/2026-12-29-setup-without-rosetta.md)).
+
+### D9 · `INCLUDE_PRERELEASES: "false"` turns prereleases on
+
+**Status:** not started. `GitHubReleasesInfoProvider` includes prereleases for any value that is not empty, so the string `"false"` turns them on. VirtualBuddy, Tart and YubicoAuthenticator in wegotoeleven-recipes and Bruno in smithjw-recipes set it that way (read 2026-12-29). The PR sets an empty string in each. Downtimer's own checks already pass an empty value.
+
+### D10 · Recipes for the `xcodes` command-line tool
+
+**Status:** drafted. homebysix-recipes has a recipe for Xcodes.app and none for `xcodes`. The download, pkg and install recipes were tested with 2.2.1 on 2026-12-21, and the munki one was not. They are uncommitted in the maintainer's checkout. Once they land, the tool stops being *not compared*.
 
 **Recurring, not an item:** an `.install` recipe made with Recipe Robot and sent as a PR is the workflow in task *Create missing `.install` overrides* and decision *The window audits; recipe authoring is handed to Recipe Robot*.
 

@@ -8,6 +8,7 @@ Every release of Downtimer that is published to its update feed is listed here, 
 - A repository no longer fails the Git square for a linked worktree of its own inside it, such as the `.claude/worktrees/` a coding agent makes, which `git status` shows as the untracked folder `.claude/`. The worktree's work is named beside the repository's, and the repository is never offered for removal while one is inside it. Any other untracked file there still counts.
 - *Duplicate recipe repos have work not on any remote* says which repository fails the light and why, names what each one has that no remote does, and gives each a command that shows it, where before it said only *No single command fixes this one*.
 - A light that ran without a tool starts its line in the menu with *Partly checked:* and the tool, such as *Partly checked: AutoPkg missing. Third-party apps current; not checked: …*, whether it passes or fails, and keeps it after a snooze or a re-check. Before, the tool came last, in parentheses. The square still passes on what was checked.
+- Setup's *Copy Install Command* for MacAdmins Python works on macOS 26 without Rosetta 2, where the pkg refused to install. The command checks that Apple notarized the pkg, then installs the package inside it.
 - `build.sh` installs over a copy whose scheduled checks are only asleep before their start, which could be up to 30 minutes. Before, it waited 5 minutes for them, then stopped with exit 2 and installed nothing. It still waits for a check that is running.
 
 ## [0.1.1+20261228.0930] - 2026-12-28

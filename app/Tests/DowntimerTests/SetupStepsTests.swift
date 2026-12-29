@@ -134,8 +134,10 @@ final class SetupStepsTests: XCTestCase {
             SetupSteps.Action.copyCommand(SetupSteps.recipeReposCommand).menuTitle,
             "Copy Recipe Repos Command"
         )
-        XCTAssertEqual(SetupSteps.pythonCommand, "sudo installer -pkg \"$(ls -t "
-            + "~/Downloads/python_recommended_signed-*.pkg | head -1)\" -target /")
+        XCTAssertEqual(SetupSteps.pythonCommand, "(cd \"$(mktemp -d)\" && pkg=\"$(ls -t "
+            + "~/Downloads/python_recommended_signed-*.pkg | head -1)\" && spctl --assess --type "
+            + "install \"$pkg\" && pkgutil --expand \"$pkg\" full && pkgutil --flatten full/*.pkg "
+            + "python.pkg && sudo installer -pkg python.pkg -target /)")
         for command in [SetupSteps.autopkgCommand, SetupSteps.pythonCommand] {
             XCTAssertFalse(command.contains("curl"), "the browser downloads, never the command")
         }

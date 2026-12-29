@@ -32,6 +32,11 @@ You write this text and decide each fix. Nobody else edits it unless you ask. Ti
 - [ ] Give *Remove what Downtimer stored* its own heading, so it can be linked.
 - [ ] Move *Reporting a security problem* up a level, out of this section.
 
+**No longer true, both since 2026-12-29:**
+
+- [ ] The rollback is tested on a clean Mac now. The splash page's *Updates* says "that rollback has not yet been tested on a clean Mac", and the guide's [How updates arrive](getting-started.md#how-updates-arrive), step 4, says it in bold and explains why in the two sentences after it.
+- [ ] The guide's [MacAdmins Python step](getting-started.md#3-macadmins-python-315) says `installer` in Terminal does not ask for Rosetta 2. On macOS 26 it refuses the pkg without it. Setup's *Copy Install Command* copies this command now, which works on macOS 26 and 27: `(cd "$(mktemp -d)" && pkg="$(ls -t ~/Downloads/python_recommended_signed-*.pkg | head -1)" && spctl --assess --type install "$pkg" && pkgutil --expand "$pkg" full && pkgutil --flatten full/*.pkg python.pkg && sudo installer -pkg python.pkg -target /)`
+
 **Smaller fixes to the guide and the site:**
 
 - [ ] Link the mentions of `deployment.md`, `work-mac.md`, `auto-update.md` and named decisions to their pages on GitHub. On the site they are plain text a visitor cannot follow.
@@ -44,21 +49,6 @@ You write this text and decide each fix. Nobody else edits it unless you ask. Ti
 - [ ] A `404.html`, so a mistyped or old URL says "not found" with status 404, in place of the home page with status 200.
 
 ### Priority 2: what blocks other work or automated tests
-
-#### Who makes the two signed test builds for the forced rollback
-
-**Where you see this:** step 1 of [the clean-Mac rollback test below](#1-install-a-signed-release-on-a-clean-mac-and-force-a-rollback-against-a-test-feed): two `tools/release.sh --local` runs, one healthy build and one whose health check fails.
-
-**The problem:** the updater installs only a build signed with your Developer ID, notarized, and sealed with the release key at `~/Documents/downtimer-release/ed25519-seed`. So the test builds need your keychain's signing identity, the `downtimer` notary profile and that key file. A keychain prompt on your screen stops an unattended run.
-
-**Background:** [releasing.md: Publish a nightly build](releasing.md#publish-a-nightly-build), [Clean-Mac test VMs](build-and-delivery.md#clean-mac-test-vms).
-
-**Why this rank:** the rollback is the one test left before release, and it cannot start without these two builds.
-
-- [x] (recommended) You run the two `--local` commands from step 1 of the clean-Mac rollback test, and copy out the two zips. An agent does steps 2 to 6: the feeds, the VM and the record.
-- [ ] An agent runs the `--local` commands too, and you answer any keychain prompt that appears.
-
-Notes:
 
 #### A macOS 13 test VM
 
@@ -123,7 +113,7 @@ Notes:
 
 #### Download counts, and an opt-in profile
 
-Downtimer counts nothing today. MunkiAdmin 1.3.0 asked once at launch to send a system profile (app and OS version, locale, CPU, GPU, model, RAM and free disk) on every launch, and 1.6.0 removed it, saying users' privacy mattered more than the statistics. Background: [What Downtimer reads, stores and sends](getting-started.md#what-downtimer-reads-stores-and-sends). Why this rank: useful to know how many testers there are, and nothing is broken without it.
+The question behind this is how many people finish Setup, and no server count answers it. Requests for the package count downloads, bots included. Requests for `index.xml` are roughly one a day for each running copy. Only an opt-in request from the app could count finished setups. Downtimer counts nothing today. MunkiAdmin 1.3.0 asked once at launch to send a system profile (app and OS version, locale, CPU, GPU, model, RAM and free disk) on every launch, and 1.6.0 removed it, saying users' privacy mattered more than the statistics. Background: [What Downtimer reads, stores and sends](getting-started.md#what-downtimer-reads-stores-and-sends). Why this rank: useful to know how many testers there are, and nothing is broken without it.
 
 - [ ] (recommended) Raw counts only: read Cloudflare's request counts for the versioned disk image paths. Nothing in the app changes.
 - [ ] Also an opt-in profile on the feed request: one prompt that names the fields, off by default, with the privacy section and `SECURITY.md` updated.
@@ -326,7 +316,7 @@ Status as of 2026-12-28:
 
 ## Before release
 
-One test is left before release. Left undone, it leaves a new user with an update and a rollback that nobody has watched work on a Mac like theirs.
+The forced rollback passed on clean macOS 27.3.1 and 26.6.2 VMs on 2026-12-29 ([record](vm-tests/2026-12-29-forced-rollback.md)), and so did every Setup step without Rosetta 2 ([record](vm-tests/2026-12-29-setup-without-rosetta.md)). What is left needs somebody to see the screen: the first download, the prompts and Login Items.
 
 ### 1. Install a signed release on a clean Mac, and force a rollback against a test feed
 
@@ -335,16 +325,15 @@ Install the published `Downtimer.pkg`, choosing *Install for me only*, on clean 
 - Gatekeeper's answer to the package and the app, from a Safari download, because `curl` sets no quarantine attribute, and Installer's wording of its two destinations, from a standard (non-administrator) account as well as an administrator's
 - the consent prompts, and whether `/usr/bin/git --version` from the Apple agent raises the Command Line Tools dialog. Watch for that before the guide's step 1 installs the Command Line Tools, because once they are installed the dialog cannot appear: on that VM, install AutoPkg, MacAdmins Python and Downtimer first, let an Apple check run (*Run all checks*), and only then run `xcode-select --install`
 - agent registration on a first install
-- an update and *Restart to Update*
-- a forced rollback
+- an update and *Restart to Update*, clicked (with `UpdateAutoRestart` it passed on 2026-12-29)
 
-Which macOS versions, who runs the VM and who makes the test builds are the [priority 2 questions](#priority-2-what-blocks-other-work-or-automated-tests) above.
+Whether macOS 13 is tested too is a [priority 2 question](#priority-2-what-blocks-other-work-or-automated-tests) above.
 
 **The clean-Mac VMs.** [`tools/clean_mac_vm.sh`](../tools/clean_mac_vm.sh) sets them up with Tart, as [Clean-Mac test VMs](build-and-delivery.md#clean-mac-test-vms) describes: `base` makes a base once per macOS release from Apple's IPSW, which AutoPkg fetches, with the account, automatic login and Remote Login provisioned and no click in the VM's window on macOS 27 or later (the bases are macOS 27.3.1 and 26.6.2 now, and `VM_BASE` picks the older one), `new <name>` clones the newest base for each test, `install <name> [zip URL]` installs a build, and `timeline <name>` prints the updater's log lines, its files and the restart time.
 
 **What the clean-Mac runs found, 2026-12-26.** In a VM made from an image with no MacAdmins Python and no developer tools, `0.1.0 (20261224.0757)` rolled back every update, because its own watcher counted probes that cannot run without an interpreter as a failed health check. From `20261226.0149` on, a copy with no interpreter reports itself unprobed, and the watcher judges that healthy. In a VM made from Apple's macOS 27.3.1 IPSW, with every Setup tool installed, `20261226.0149` found `20261226.1050` through its automatic look, installed it, and the watcher kept it. The CHANGELOG's known issue tells a `20261224.0757` user to install a newer build by hand.
 
-The tests that still count are an install of the newest nightly on a Mac without MacAdmins Python and its update to the next build, which shows the watcher judging an unprobed copy healthy, then the forced rollback below.
+An update on a Mac without MacAdmins Python, judged healthy unprobed, passed on 2026-12-29 ([record](vm-tests/2026-12-29-hands-free-updates.md)). The steps below are how the forced rollback was run, for the next time the updater changes.
 
 **The update and the rollback use a test feed, never the public one.** A broken build in `https://upd8s.downtimer.jp.net/index.xml` would be staged by every installed copy, and a copy with `UpdateAutoRestart` on would take the rollback path nobody has proven. So the public feed, the `releases/` archives and `Downtimer.dmg` stay untouched, and the test happens on each VM only.
 
@@ -378,7 +367,7 @@ Everything that needs the release key or the checkout is done on the signing Mac
 5. Replace the served `index.xml` with `broken/index.xml`, restart the menu bar app again, and choose *Restart to Update*. Watch the previous build come back, and the broken build land in `refused.json` in `.Downtimer-update.noindex`.
 6. `defaults delete com.github.arubdesu.downtimer UpdateFeedURL` returns the copy to the feed it sealed.
 
-Record the results in decisions *An update swaps beside the app under all three run locks, and keeps one previous version* and *A failed update is rolled back by the previous version's own executable*, which list what is not yet measured, App Management's answer to the rename among them. Until the rollback passes, the site and the guide say the rollback is designed but not yet tested on a clean Mac.
+Record each run in `docs/vm-tests/`, and what it settles in decisions *An update swaps beside the app under all three run locks, and keeps one previous version* and *A failed update is rolled back by the previous version's own executable*.
 
 ### What no longer blocks the release
 
