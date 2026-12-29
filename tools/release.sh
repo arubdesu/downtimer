@@ -1040,17 +1040,22 @@ echo "$(stamp) ${RELEASE_ZIP}"
 # The disk image for automated downloads, the smaller one: the stapled app alone, with no link to
 # /Applications, since a person installs from the package and a drag onto that link would make a
 # copy owned by root. ULMO is LZMA, readable from macOS 10.15, under the app's floor of 13, and
-# about 30% smaller than ULFO. Signed, then notarized and stapled on its own, since its ticket is
-# not the app's. The feed never names it.
+# about 30% smaller than ULFO. Made uncompressed first and then converted: hdiutil create writing
+# ULMO in one step packs the app's many small files badly, 10.84 MB for an app that converts to
+# 9.14. Signed, then notarized and stapled on its own, since its ticket is not the app's. The feed
+# never names it.
 RELEASE_DMG=""
 if [ "${DMG}" = 1 ]; then
     RELEASE_DMG="${RELEASE_DIR}/${RELEASE_NAME}.dmg"
     DMG_ROOT="${RELEASE_DIR}/dmg-root"
+    DMG_UNCOMPRESSED="${RELEASE_DIR}/dmg-uncompressed.dmg"
     { mkdir -p "${DMG_ROOT}" && ditto "${APP}" "${DMG_ROOT}/Downtimer.app"; } \
         || fatal "${EXIT_DMG_CREATE}" "could not stage ${DMG_ROOT}"
-    hdiutil create -fs APFS -format ULMO -volname Downtimer -srcfolder "${DMG_ROOT}" "${RELEASE_DMG}" \
-        || fatal "${EXIT_DMG_CREATE}" "hdiutil could not create ${RELEASE_DMG}"
-    rm -rf "${DMG_ROOT}"
+    hdiutil create -fs APFS -format UDRO -volname Downtimer -srcfolder "${DMG_ROOT}" "${DMG_UNCOMPRESSED}" \
+        || fatal "${EXIT_DMG_CREATE}" "hdiutil could not create ${DMG_UNCOMPRESSED}"
+    hdiutil convert "${DMG_UNCOMPRESSED}" -format ULMO -o "${RELEASE_DMG}" \
+        || fatal "${EXIT_DMG_CREATE}" "hdiutil could not compress ${DMG_UNCOMPRESSED} into ${RELEASE_DMG}"
+    rm -rf "${DMG_ROOT}" "${DMG_UNCOMPRESSED}"
     hdiutil verify "${RELEASE_DMG}" || fatal "${EXIT_DMG_VERIFY}" "${RELEASE_DMG} does not verify"
     if [ "${DRY_RUN}" = 1 ]; then
         codesign --sign - --timestamp=none "${RELEASE_DMG}" \

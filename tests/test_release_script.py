@@ -209,6 +209,9 @@ printf '%s' "${FAKE_HTTP_STATUS:-404}"
     # create keeps the names in its -srcfolder, the image's root, beside the log.
     "hdiutil": """case "$1" in
     create) for last; do :; done; ls -A "$9" >"${FAKE_LOG}.dmg-root"; : >"${last}" ;;
+    convert) [ -f "$2" ] || exit 96
+        [ -z "${FAKE_CONVERT_EXIT:-}" ] || exit "${FAKE_CONVERT_EXIT}"
+        for last; do :; done; : >"${last}" ;;
     verify) exit "${FAKE_VERIFY_EXIT:-0}" ;;
     *) exit 97 ;;
 esac
@@ -1810,16 +1813,28 @@ class DryRun(ReleaseFixture):
         self.assertEqual(status, 0, output)
         dmg = self.release_path(RELEASE_NAME + ".dmg")
         hdiutil = self.calls("hdiutil")
-        self.assertEqual(len(hdiutil), 2, hdiutil)
+        uncompressed = self.release_path("dmg-uncompressed.dmg")
+        self.assertEqual(len(hdiutil), 3, hdiutil)
         self.assertEqual(
             hdiutil[0],
-            "hdiutil create -fs APFS -format ULMO -volname Downtimer -srcfolder {} {}".format(
-                self.release_path("dmg-root"), dmg
+            "hdiutil create -fs APFS -format UDRO -volname Downtimer -srcfolder {} {}".format(
+                self.release_path("dmg-root"), uncompressed
             ),
         )
-        self.assertEqual(hdiutil[1], "hdiutil verify " + dmg)
+        # Two steps on purpose: create writing ULMO itself made a larger image of the same app.
+        self.assertEqual(
+            hdiutil[1], "hdiutil convert {} -format ULMO -o {}".format(uncompressed, dmg)
+        )
+        self.assertEqual(hdiutil[2], "hdiutil verify " + dmg)
         self.assertEqual(self.calls("codesign"), ["codesign --sign - --timestamp=none " + dmg])
         self.assertFalse(os.path.exists(self.release_path("dmg-root")), "staging is removed")
+        self.assertFalse(os.path.exists(uncompressed), "the uncompressed image is removed")
+
+    def test_a_dmg_that_does_not_compress_stops_the_release(self) -> None:
+        status, output = self.run_release("--dry-run", FAKE_CONVERT_EXIT="1")
+        self.assertEqual(status, 23, output)
+        self.assertIn("hdiutil could not compress", output)
+        self.assertEqual(self.calls("codesign"), [])
 
     def test_a_dmg_that_does_not_verify_stops_the_release(self) -> None:
         status, output = self.run_release("--dry-run", FAKE_VERIFY_EXIT="1")

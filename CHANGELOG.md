@@ -4,6 +4,8 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [Unreleased]
 
+- The disk image is about 16% smaller, 9.1 MB in place of 10.8 for the same app. It is made uncompressed and then compressed, because `hdiutil` packs the app's small files badly when it does both at once.
+
 ## [0.1.1+20261229.0800] - 2026-12-29
 
 - The nightly build `0.1.1 (20261229.0800)`.
