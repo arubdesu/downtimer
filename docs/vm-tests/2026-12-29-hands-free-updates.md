@@ -27,9 +27,18 @@ Published builds from the nightly feed, no local build: `0.1.1 (20261228.0505)`,
 
 What A01 costs is a changed agent plist: launchd keeps the old schedule and arguments until a later build registers with no check running. The two builds here have the same plists, so nothing else differed. Why A04 registered and A01 did not is not known.
 
+## The next nightly, from the live feed
+
+Published `0.1.1 (20261228.0930)` updating to `0.1.1 (20261229.0800)`, commit `3b6f8c74`, minutes after its release, with MacAdmins Python installed by Setup's repackaging command and no Rosetta 2.
+
+| ID | Case | Expected | 27.3.1 | 26.6.2 |
+| --- | --- | --- | --- | --- |
+| L01 | `UpdateAutoRestart` true, the feed the build sealed | The new build installs with no click and is judged healthy, with both probes true | pass | pass |
+| L02 | After L01 | Both check agents are registered under the new build | pass | pass |
+
 ## Not tested
 
 - A build that fails its health check or times out, and the rollback. Both need signed test builds.
 - An open menu or window holding the install back.
-- macOS 26.6.2.
+- U01 to A04 on macOS 26.6.2.
 - `build.sh` itself in a VM. A04 repeats its swap and its `open` by hand.
