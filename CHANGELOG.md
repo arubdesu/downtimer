@@ -4,6 +4,9 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [Unreleased]
 
+## [0.1.1+20261229.0800] - 2026-12-29
+
+- The nightly build `0.1.1 (20261229.0800)`.
 - *Restart to Update* no longer waits for a scheduled check that is only asleep before its start, which could be up to 30 minutes. While a check is running, a window says *Waiting for a check to finish*, names it, shows how far it is, such as *15 of 16 upstream versions done*, and restarts by itself when it ends. *Cancel* keeps the update for later. The button in the Resolutions window's title bar opens that window too, where before it did nothing you could see. Updating from an earlier build can still wait for that build's sleeping checks once.
 - A repository no longer fails the Git square for a linked worktree of its own inside it, such as the `.claude/worktrees/` a coding agent makes, which `git status` shows as the untracked folder `.claude/`. The worktree's work is named beside the repository's, and the repository is never offered for removal while one is inside it. Any other untracked file there still counts.
 - *Duplicate recipe repos have work not on any remote* says which repository fails the light and why, names what each one has that no remote does, and gives each a command that shows it, where before it said only *No single command fixes this one*.
@@ -95,6 +98,7 @@ Every release of Downtimer that is published to its update feed is listed here, 
 - The splash page at `https://downtimer.jp.net`, from `site/`, published the same day, with the download, the getting-started guide rendered on the site, and a disclosure of how the app was made.
 
 [Unreleased]: https://github.com/arubdesu/downtimer/commits/main
+[0.1.1+20261229.0800]: https://upd8s.downtimer.jp.net/releases/0.1.1/20261229.0800/Downtimer-0.1.1-20261229.0800.dmg
 [0.1.1+20261228.0930]: https://upd8s.downtimer.jp.net/releases/0.1.1/20261228.0930/Downtimer-0.1.1-20261228.0930.dmg
 [0.1.1]: https://upd8s.downtimer.jp.net/releases/0.1.1/20261228.0505/Downtimer-0.1.1-20261228.0505.dmg
 [0.1.0+20261227.1320]: https://upd8s.downtimer.jp.net/releases/0.1.0/20261227.1320/Downtimer-0.1.0-20261227.1320.dmg
