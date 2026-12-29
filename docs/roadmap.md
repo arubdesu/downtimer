@@ -193,9 +193,9 @@ Notes:
 
 #### A macOS 13 test VM
 
-**Where you see this:** the splash page says Downtimer needs macOS 13 or later, and every clean-Mac run so far was on macOS 27.3.1.
+**Where you see this:** the splash page says Downtimer needs macOS 13 or later, and the clean-Mac runs so far were on macOS 27.3.1 and 26.6.2. On 26.6.2 only the AutoPkg recipes' install, upgrade from 20261227.1320 to 20261228.0505, and removal ran on 2026-12-28, with nobody looking at the screen: the prompts, the menu bar icon and the windows were not seen there.
 
-**The problem:** Tart's guest provisioning, which skips Setup Assistant, works only for a macOS 27 guest. A macOS 13 base needs you to click through an 8-step Setup Assistant checklist, which `tools/clean_mac_vm.sh base` prints, once in the VM's window. After that, `new` clones it unattended like any other base.
+**The problem:** Tart's guest provisioning, which skips Setup Assistant, works only for a macOS 27 guest. An older base needs you to click through an 8-step Setup Assistant checklist, which `tools/clean_mac_vm.sh base` prints, once in the VM's window. After that, `new` clones it unattended like any other base.
 
 **Background:** [Clean-Mac test VMs](build-and-delivery.md#clean-mac-test-vms), step 3.4.
 
@@ -468,7 +468,7 @@ Install the published `Downtimer.pkg`, choosing *Install for me only*, on clean 
 
 Which macOS versions, who runs the VM and who makes the test builds are the [priority 2 questions](#priority-2-what-blocks-other-work-or-automated-tests) above.
 
-**The clean-Mac VMs.** [`tools/clean_mac_vm.sh`](../tools/clean_mac_vm.sh) sets them up with Tart, as [Clean-Mac test VMs](build-and-delivery.md#clean-mac-test-vms) describes: `base` makes a base once per macOS release from Apple's IPSW, which AutoPkg fetches (macOS 27.3.1 now), with the account, automatic login and Remote Login provisioned and no click in the VM's window, `new <name>` clones the newest base for each test, `install <name> [zip URL]` installs a build, and `timeline <name>` prints the updater's log lines, its files and the restart time.
+**The clean-Mac VMs.** [`tools/clean_mac_vm.sh`](../tools/clean_mac_vm.sh) sets them up with Tart, as [Clean-Mac test VMs](build-and-delivery.md#clean-mac-test-vms) describes: `base` makes a base once per macOS release from Apple's IPSW, which AutoPkg fetches, with the account, automatic login and Remote Login provisioned and no click in the VM's window on macOS 27 or later (the bases are macOS 27.3.1 and 26.6.2 now, and `VM_BASE` picks the older one), `new <name>` clones the newest base for each test, `install <name> [zip URL]` installs a build, and `timeline <name>` prints the updater's log lines, its files and the restart time.
 
 **What the clean-Mac runs found, 2026-12-26.** In a VM made from an image with no MacAdmins Python and no developer tools, `0.1.0 (20261224.0757)` rolled back every update, because its own watcher counted probes that cannot run without an interpreter as a failed health check. From `20261226.0149` on, a copy with no interpreter reports itself unprobed, and the watcher judges that healthy. In a VM made from Apple's macOS 27.3.1 IPSW, with every Setup tool installed, `20261226.0149` found `20261226.1050` through its automatic look, installed it, and the watcher kept it. The CHANGELOG's known issue tells a `20261224.0757` user to install a newer build by hand.
 
