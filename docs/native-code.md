@@ -210,6 +210,8 @@ Measured 2026-12-29 with git 2.56.1, built from its release source with the Comm
   | [microsoft/git](https://github.com/microsoft/git/releases) 2.56.1.vfs.0.1, a 31.3 MB package | yes | Developer ID, notarized | the same program |
 
   Two ad hoc builds of the helper, 2.56.1 and 2.98.0, showed the Homebrew case: the second could not read what the first saved. The Developer ID case is read from the signature's own rule, which names the helper and the team and no hash.
+
+  microsoft/git cannot go inside the app: it looks for its helpers in `/usr/local/git` wherever it is run from. It is git with changes for very large repositories, is 83 MB installed with 174 manual pages, and was at 2.56.1 when git's own newest was 2.98.0, eight days old. GitHub Desktop's git is Developer ID signed too, and is 652 MB, nearly all of it Git Credential Manager and the .NET files it runs on.
 - **Built in a repository of its own,** signed with one Developer ID and one identifier that never changes, it can be used by Downtimer, by an AutoPkg recipe and alone. It is released when git is, and git's license and source stay with it.
 - **License:** git is GPL version 2. The app runs it as a separate program, so Downtimer's own MIT license is unaffected. Each release has to include git's license and offer the exact source it was built from.
 - **Keeping it current:** git's security fixes would reach people through a Downtimer update. 2.98.0 (2026-12-21) also built this way. [Git 3.0 will need a Rust compiler](https://github.com/git/git/blob/v2.98.0/Documentation/BreakingChanges.adoc) to build.
