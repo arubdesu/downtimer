@@ -190,7 +190,7 @@ Duration is instrumented throughout — `log_stage` times every stage and `tools
 
 ## Swift versus Python
 
-2,416 lines of Swift against 9,965 of Python. The daemon runs `autopkg` as a program and imports none of its code, so AutoPkg does not decide its language, and T67 reopens the split. The osquery extensions must be Python because `osquery-python`'s plugin API is. Moving daemon logic to Swift would produce a second implementation of the same rules that must still run under launchd without the app present.
+2,416 lines of Swift against 9,965 of Python. The daemon runs `autopkg` as a program and imports none of its code, so AutoPkg does not decide its language, and T67 reopens the split. The osquery extensions are Python, and Rust, Go and Swift can serve tables too ([native-code.md](native-code.md#answers)). Moving daemon logic to Swift would produce a second implementation of the same rules that must still run under launchd without the app present.
 
 Where Swift would genuinely win is code that reads **local macOS state** through a translator — the same rows the table above marks blue. That is a pyobjc-versus-Swift question, not a Python-versus-Swift one, and pyobjc wins it on cost: it is already imported for CFPreferences, it needs no second build product, and it keeps one implementation. The measured detail behind the earlier line-count analysis is in `decisions.md` under *Where the Swift/Python line should fall*.
 

@@ -47,6 +47,8 @@ Each document answers one question, so start from the one that matches what you 
 | [docs/decisions.md](docs/decisions.md) | why it is built this way | a design looks arbitrary and you want the constraint behind it |
 | [docs/control-flow.md](docs/control-flow.md) | what runs in what order | you are tracing a light or adding a stage |
 | [docs/EFFICIENCY.md](docs/EFFICIENCY.md) | what each dependency costs and uniquely buys | you are weighing an alternative, or wondering where the time goes |
+| [docs/native-code.md](docs/native-code.md) | what Rust, Go and Swift can do in place of Python, measured: the dependency checks, osquery, AutoPkg and folder access | you are moving a check out of Python, or choosing a language for one |
+| [docs/own-python.md](docs/own-python.md) | what a Python built only for downtimer adds to each download, and how to build, sign and update it | you are working on including Python in the app |
 | [docs/layout.md](docs/layout.md) | where each source module and document lives, and what it contains | you are looking for the file that does something |
 | [docs/daemon.md](docs/daemon.md) | the control flow of each light, and the parts the lights share: dependencies, scheduling, log levels, snoozes, artifacts, signing, retries, and what a light costs | you are changing a check, or tracing why a light reads as it does |
 | [docs/app.md](docs/app.md) | the control flow of the menubar app and its windows, and the privacy prompts and the process macOS attributes each one to | you are changing the menu or a window, or a prompt appears that you did not expect |

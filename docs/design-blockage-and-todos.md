@@ -1282,35 +1282,50 @@ Measured 2026-12-17 read-only on this Mac: 24 products have more than one cache 
 
 - **Status:** open, asked for by the operator on 2026-12-29.
 - **Ships as:** a new Mac runs its first checks as soon as the app opens. MacAdmins Python leaves Setup, and AutoPkg becomes the first step for the third-party light's recipe checks.
-- **Why:** every check is Python, scheduled or started by *Run all checks*: `AppDelegate.runCheck` launches `managed_python3 downtimer.py` for each light and shows *Interpreter not found* without it. MacAdmins Python is the one tool nothing works without, so it is the one worth including.
-- **How (operator):** a fork of the [macadmins/python](https://github.com/macadmins/python) build scripts, patched, with only the packages the daemon imports.
-- **What the daemon needs, read 2026-12-29:** the standard library, with `sqlite3` and `xml` among it, and two things outside it. `dtcommon` reads preferences through pyobjc's `CoreFoundation` and has a fallback without it. `osquery_client` uses the osquery and Thrift bindings the app already contains in `Contents/Resources/vendor`. The full MacAdmins Python framework is 245 MB on disk here, against 28 MB for the installed app.
-- **Size, estimated 2026-12-29:** an arm64 copy of the installed framework cut to the standard library modules the daemon imports, with pyobjc's core, CoreFoundation and Foundation, compresses to 7.8 MB and takes about 37 MB on disk. Without pyobjc it is 6.7 MB and about 30 MB. The nightly's package is 11.6 MB. The copy was measured and never run. It has 55 Mach-O files to sign.
+- **Why:** every check is Python, scheduled or started by *Run all checks*: `AppDelegate.runCheck` launches `managed_python3 downtimer.py` for each light and shows *Interpreter not found* without it. MacAdmins Python is the one tool nothing works without. T67 takes the dependency checks out of that, and this covers whatever is still Python.
+- **How:** the operator's idea is a fork of the [macadmins/python](https://github.com/macadmins/python) build scripts with fewer packages. That works after three small edits, but the package list is not most of its size: python.org's tests, Tcl, OpenSSL and the Intel half are. CPython built from source with only what the daemon uses is smaller, and is one file to sign.
+- **Size, measured on the published app:** the update zip goes from 12.1 to 20.3 MB, the package from 11.6 to 19.2, and the dmg, the smallest download, from 10.9 to 15.1, or 13.7 without the vendored osquery packages (T68). pyobjc adds 0.8 MB to the zip and is optional. The dmg figures are for one made in two steps, as `tools/release.sh` does since 2026-12-29, where today's app is 9.1. [own-python.md](own-python.md) has every size.
+- **It works:** all 3,569 Python tests pass under it, each light gives the same results as under MacAdmins Python, and it needs no entitlement.
+- **CI:** GitHub builds and tests it with no secrets, and the Mac that builds releases signs it with the app, so no key goes on GitHub.
 - **Not chosen: AutoPkg's bundled Python.** Every daemon module imports under it, but it is 3.11.9 with an ad hoc signature, so it cannot be pinned to a team. A pin on its code hash changes with every AutoPkg release, and AutoPkg can replace the framework under a running check.
-- **To settle:** whose signature it has, since `dependencies.py` pins MacAdmins Python's team. What a new interpreter identity does to the privacy grants already given. Who follows Python's security releases, since each one would then need a Downtimer release. Whether an installed `managed_python3` is still used when it is newer.
+- **Folder access:** macOS asks about Downtimer whatever interpreter runs under it, seen on macOS 27.3.1 and 26.6.2. The one step left is in T67.
+- **To settle:** who follows Python's security releases, about one every five weeks, since each one would then need a Downtimer release. Whether an installed `managed_python3` is still used when it is newer.
+- **To test first:** a Developer ID signature and notarization, the app starting it, and an update while a check is asleep.
 - **Where:** `build.sh`, `daemon/dependencies.py`, `app/Sources/Downtimer/AppConfig.swift` (`DaemonLocator`), `app/Sources/Downtimer/ToolProbe.swift`, `app/Sources/Downtimer/SetupSteps.swift`, `docs/getting-started.md`.
 
-### T67 · Move the checks that need no AutoPkg out of Python, into Swift or Go
+### T67 · Check the dependencies in native code, with no Python
 
-- **Status:** open, asked for by the operator on 2026-12-29 and researched that day.
-- **Ships as:** onboarding is faster and more accurate: a new Mac shows measured results for everything that needs no other tool, before Setup is done.
-- **What needs no AutoPkg:** `softwareupdate`, XProtect, the Mac App Store and the SOFA feed on the Apple light, the whole Git light, and on the third-party light the app scan, declared Sparkle feeds, staged Squirrel updates, JetBrains Toolbox, Homebrew (T15), package receipts, Rosetta and the command-line tool inventory. App signing is already read by the Swift helper `downtimer-provenance`.
-- **Size, 2026-12-29:** the daemon is 60,171 lines. The Apple light's module is 2,372, the Git light's four are 9,012, the nine modules behind the third-party checks above are 10,068, and the eight that read and run AutoPkg recipes are 7,350. The rest, mostly findings and shared code, serves all of them.
-- **What it reopens:** *Where Swift belongs, and where it does not* in [AGENTS.md](../AGENTS.md) and decision *Where the Swift/Python line should fall* keep everything but framework answers in Python. T33 measured the bundle scan and preference reading and left both in Python, on speed. Neither weighed that nothing runs on a Mac without Python, which is the reason here.
-- **How to start:** one signal, chosen for a new user, with its answer compared against the daemon's on the same Mac before the daemon's is dropped. Two copies of one rule can disagree, so a check moves whole or not at all.
-- **Recommended after the research: T66 first.** With an interpreter in the app, moving a check removes no install step, so a check moves only where macOS answers directly. Swift over Go: the app and its helpers are Swift, and nothing found needs Go.
-- **AutoPkg without Python: [russet](https://github.com/weswhet/russet)**, a Rust engine that reads the same recipes, overrides and trust hashes, and has `--check` and `--report-plist`. It never runs a recipe repo's own Python processors. Read from the public index on 2026-12-29, not run: it has every processor the check phase needs for 89.9% of 5,151 `.download` and 97.1% of 1,819 `.install` recipes, and for 23 of the operator's 26 overrides that have a check phase. Its only release is a prerelease, 0.0.2, and it has essentially one maintainer. Try it for `--check` beside AutoPkg, with a cache of its own, once a signed 0.1.0 is out, and compare the verdicts.
-- **Not for this:** [moof](https://github.com/keeleysam/moof) brings Apple's predicate and version comparison to other platforms, which a Mac app has already. russet uses it.
-- **Related:** T51 already moves downloads and resource measurement to Swift.
+- **Status:** open, asked for by the operator on 2026-12-29. Prototypes in Rust, Go and Swift ran that day in VMs, and [native-code.md](native-code.md) has what they measured. Nothing is in the app.
+- **Ships as:** during Setup, each tool gets its real verdict as soon as it is installed: the right signer, an intact file and a new enough version. That works on a Mac with no Python.
+- **Today:** without `managed_python3` the app's own look (`ToolProbe`) sees whether each tool is there and never who signed it, because that answer is Python's. A wrong or damaged tool looks installed until Python is there to refuse it.
+- **Against Python, for the same five verdicts:** 156 ms and 209 ms of CPU in Rust, 158 and 219 in Go, 227 and 213 in Swift, 365 and 335 in Python ([the table](native-code.md#the-dependency-checks)). On a Mac with none of the tools, a native check answers in under 10 ms.
+- **To build, in order:**
+  1. A signed helper in `Contents/Helpers` that does what `measure_all` does, with the list of tools, signers and minimum versions in one place that the daemon and `ToolProbe` both read. It resolves links before it checks a signature, never runs `/usr/bin/git` without the developer tools, and reads AutoPkg's version from `autopkglib/version.plist`, which leaves out the slowest step.
+  2. Setup and the Settings window's path check call it. Setup then needs no Python to say a tool is right.
+  3. The daemon and the helper both measure on the same Macs, and their verdicts are compared. When they agree, `dependencies.py` reads the helper's answer and its own measuring goes. Its kept verdicts, state lock and `dependencies.json` move with it, not before.
+  4. The osquery client joins the same helper (T68).
+  5. The next checks move the same way, each whole, with its time and CPU beside Python's.
+- **To test in a VM: folder access.** macOS asks about Downtimer whether Python or a native program opens the folder. Left to show is that one *Allow* covers both, which takes a click in the VM's window: allow Documents with MacAdmins Python, switch `PythonPath` to a native program, and see that no prompt opens. Then repeat it over an update that adds the signed helper ([*Folder access*](native-code.md#folder-access)).
+- **Language, for the operator to choose.** All three did the dependency checks and query osquery.
+  - **Go** can import the macadmins extension's tables, so fixes made there arrive with an update of the module, and the SOFA tables answer in 57 ms with no osquery. Its osquery library is the osquery project's own. Helpers of 3 to 7.4 MB, and a Go compiler on the Mac that builds releases.
+  - **Swift** needs no new compiler, links into the app, and makes helpers of 0.08 to 0.30 MB. The osquery library is about 600 lines of our own, until Apache's is restored.
+  - **Rust** starts soonest (3 ms) at 0.37 MB, and links into the app. It needs generated Thrift code kept in this repo, and a Rust compiler on that Mac.
+- **What can follow it out of Python:** `softwareupdate`, XProtect, the Mac App Store and the SOFA feed on the Apple light, the whole Git light, and on the third-party light the app scan, declared Sparkle feeds, staged Squirrel updates, JetBrains Toolbox, Homebrew (T15), package receipts, Rosetta and the command-line tool inventory. App signing is already read by the Swift helper `downtimer-provenance`, and T51 moves downloads and resource measurement to Swift.
+- **Size, 2026-12-29:** the daemon is 60,171 lines. `dependencies.py` is 913, the Apple light's module is 2,372, the Git light's four are 9,012, the nine modules behind the third-party checks above are 10,068, and the eight that read and run AutoPkg recipes are 7,350. The rest, mostly findings and shared code, serves all of them.
+- **AutoPkg's part:** [russet](https://github.com/weswhet/russet) ran the daemon's own check command with the same answers for seven recipes, in a fifth of the CPU, and refused the two that need custom Python. Next is the same comparison on the operator's own overrides, then russet first and AutoPkg for what it refuses ([*AutoPkg without Python*](native-code.md#autopkg-without-python)).
+- **What it reopens:** *Where Swift belongs, and where it does not* in [AGENTS.md](../AGENTS.md) and decision *Where the Swift/Python line should fall* keep everything but framework answers in Python. Neither weighed that nothing runs on a Mac without Python.
 
-### T68 · Drop the vendored osquery and Thrift packages for one small query call
+### T68 · Query osquery from native code
 
-- **Status:** open, found while researching T67 on 2026-12-29.
-- **Ships as:** the app loses 5.8 MB of its 28 MB, three pinned PyPI packages and a compiled module tied to one Python version. Checks answer as they do now.
-- **Why it can:** the daemon makes one Thrift call, `ExtensionManager.query`, in the binary protocol over a Unix socket. `osquery.thrift` is the same in osquery 4.0.0 and 5.24.1. A standard library version of about 30 lines returned the same 11 rows as the vendored client in the same time, about 3.3 seconds.
-- **Rust does not help here.** The caller is Python, so a Rust, Go or Swift client would be a second program in between. russet has no osquery or Thrift code. The two Rust crates released since 2025 that can query have no working query timeout.
-- **To build:** the call in `daemon/osquery_client.py`, with tests for a malformed reply, a reply cut short and a timeout. The Apple light's fallback uses `--json --extensions_require macadmins_extension --extensions_timeout 20` in place of an 8 second sleep and CSV. The two scripts in `osquery-extensions/` import the vendored packages and need another way to get them. Decision *osquery: Thrift client, and `--extensions_autoload`* changes.
-- **Not tested:** values that are not UTF-8, an extension that stalls, the ATC usage table, and osquery older than 5.24.1.
+- **Status:** open, found while researching T67 on 2026-12-29. Rust, Go and hand-written Swift clients ran against osquery 5.24.1 and gave the same rows as today's ([the comparison](native-code.md#querying-osquery)).
+- **Ships as:** osquery answers with no Python, in the helper T67 adds. The app loses 5.8 MB of its 28 MB, three pinned PyPI packages and a compiled module tied to one Python version.
+- **Rust:** Apache's `thrift` with code generated from `osquery.thrift`, on a socket with its own timeouts, plus a text reader of about 25 lines for values that are not UTF-8. The two Rust osquery libraries never stop waiting for an osquery that does not answer.
+- **Go:** osquery-go's generated code on a buffered socket, which skips the library's 200 ms wait and reads 50,000 rows in 78 ms against its 679. The SOFA tables need no osquery at all when called as a library.
+- **Swift:** a library written by hand, 613 lines for the whole interface, tested as client and table server ([*Swift library*](native-code.md#swift-library)).
+- **A fault in today's client:** one value that is not UTF-8 ends the light's shared osquery session. It can be fixed in `daemon/osquery_client.py` before any of this.
+- **Until the callers move:** the daemon's lights are Python, so the helper takes their queries and prints JSON. One helper has to stay connected for a whole light, since each new `osqueryi` costs its extension's 3 seconds again.
+- **Tables too:** Rust, Go and Swift each served a table to `osqueryi`, so the two Python extensions in `osquery-extensions/`, which import the vendored packages, can move as well. Decisions *osquery: Thrift client, and `--extensions_autoload`* and *The Python and Go extensions stay redundant, deliberately* change with it.
+- **Not tested:** the automatic table for app usage, osquery older than 5.24.1, and any of it on macOS 26.
 
 ### T69 · Measure the macadmins extension's tables downtimer does not use
 
@@ -1323,3 +1338,17 @@ Measured 2026-12-17 read-only on this Mac: 24 products have more than one cache 
 - **Status:** open, raised 2026-12-28.
 - **A `<product>` id.** The Distribution has a version and no `id`, so System Information is expected to list the package without Downtimer's version. Not measured.
 - **A background image** for Installer's window, wanted eventually. [Packages](http://s.sudre.free.fr/Software/Packages/about.html) is the reference for both.
+
+### T71 · Include osquery and an extension of our own in the app
+
+- **Status:** open, asked about by the operator on 2026-12-29 and not decided.
+- **Ships as:** Setup no longer asks for osquery or the macadmins extension, and the supply-chain tables reach people without waiting for another project's review or release.
+- **What works now:** the 13 unreleased Go tables build into one extension with the released supply-chain and SOFA ones, 16.5 MB ([*An osquery extension of our own*](native-code.md#an-osquery-extension-of-our-own)).
+- **Size, arm64 only:** the package is 31.8 MB with osquery, one Go program and our own Python (T66), or 24.1 without Python, where it is 11.6 today. The dmg is 24.2 and the update zip 32.5. Setup's downloads for the same jobs are 106 MB.
+- **No C++ build and no entitlement from Apple:** osquery's released program is cut to arm64 and signed again. Only its Endpoint Security tables need the entitlement, and downtimer reads none of them.
+- **One Go program** does the dependency checks (T67), the osquery client (T68) and the tables. Run from inside the app with the osquery there, it answered 0.8 seconds after osquery started, against 3.3 today.
+- **Go or Swift:** the Go code exists. A Swift version replaces 105,005 lines and 118,993 of tests, and every fix made in review upstream is then made twice.
+- **To build:** a branch that joins the table branches, built and signed with the app. The extension's signer in `daemon/dependencies.py` becomes ours. osquery's release archive is pinned by hash and signed again.
+- **Ran on 2026-12-29:** in a VM, under an arm64 copy of osquery outside any install, with every table's tests passing after the join. Next is a Mac with real projects on it.
+- **A git of our own can join it,** for a Mac without the Command Line Tools: 7.0 MB on disk, 3.6 in the zip. AutoPkg added recipe repos with it, so Setup could drop that step as well. The operator would build it in a repository of its own, which the app then takes by hash. It is GPL version 2, so each release offers its source ([*A git of our own*](native-code.md#a-git-of-our-own)).
+- **To settle:** whether an osquery already on the Mac is used instead when it is newer, and how soon an osquery security release has to become a Downtimer one. Decision *The Python and Go extensions stay redundant, deliberately* changes with it.

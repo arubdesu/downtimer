@@ -50,7 +50,9 @@ Swift earns its place where **macOS answers through a framework** and the altern
 
 **A second identity is the price of being a registered app.** Check mode registers with Launch Services so Secretive can name it; registered under the main bundle id, a scheduled check *was* the running Downtimer, and opening the app sent its open event to a process asleep in splay (`-600`). Checks run from `Downtimer Checks.app`, a background-only helper with its own bundle id, for that reason. Anything else that needs to be an `NSRunningApplication` gets its own identity too.
 
-Everything else stays Python: orchestrating `git` and `autopkg` is shelling out in either language, configuration layering through pyobjc CFPreferences is already correct, and JSON plumbing is a wash. Swift's exhaustive `switch` would catch a missing case at compile time, but the same guarantee costs a registry and one test in Python against a rewrite in Swift.
+**The dependency checks and the osquery client are to move to native code** (T67 and T68, measured in [docs/native-code.md](docs/native-code.md)), because a Mac with no Python cannot run them.
+
+Everything else stays Python for now: orchestrating `git` and `autopkg` is shelling out in either language, configuration layering through pyobjc CFPreferences is already correct, and JSON plumbing is a wash. Swift's exhaustive `switch` would catch a missing case at compile time, but the same guarantee costs a registry and one test in Python against a rewrite in Swift.
 
 ## The contracts between the two halves
 
