@@ -97,10 +97,14 @@ INSTALLED="${INSTALL_DIR}/Downtimer.app"
 # menubar copy to quit, before leaving both alone and installing nothing.
 CHECK_WAIT_SECONDS="${CHECK_WAIT_SECONDS:-300}"
 QUIT_WAIT_SECONDS=20
+# Every check holds this lock shared from the end of its start delay until its pass ends
+# (artifacts.checks_lock), in the support folder the app uses.
+CHECKS_LOCK="${HOME}/Library/Application Support/Downtimer/checks.lock"
 # The menubar agent's label, AgentRegistration.menubarLabel.
 MENUBAR_LABEL="${BUNDLE_ID}.app"
 # Every process running code from the installed bundle, one "pid kind" line each, kind being
-# menubar or check. A running copy maps files the swap would replace, and a check run counts.
+# menubar, check, or scheduled for a check an agent started, whose arguments have --splay and which
+# may be asleep in that start delay. A running copy maps files the swap would replace.
 # Matched by executable, not by arguments: launchd starts an agent with ProgramArguments' first
 # element as argv[0], plain "Downtimer", so a scheduled check's arguments never contain the bundle
 # path (`Downtimer --run-checks --only apple --splay 600`, measured 2026-12-14) and pgrep -f on the
@@ -117,15 +121,21 @@ installed_processes() {
         case "${executable}" in
             "${INSTALLED}/Contents/MacOS/Downtimer")
                 case "${arguments}" in
-                    *--run-checks*) echo "${pid} check" ;;
+                    *--run-checks*) echo "${pid} $(check_kind "${arguments}")" ;;
                     *) echo "${pid} menubar" ;;
                 esac ;;
-            "${INSTALLED}/Contents/"*) echo "${pid} check" ;;
+            "${INSTALLED}/Contents/"*) echo "${pid} $(check_kind "${arguments}")" ;;
         esac
     done
     for pid in $(pgrep -f "${INSTALLED}/Contents/Resources/daemon/" || true); do
-        echo "${pid} check"
+        echo "${pid} $(check_kind "$(ps -o args= -p "${pid}" 2>/dev/null || true)")"
     done
+}
+check_kind() {
+    case "$1" in
+        *" --splay "*) echo scheduled ;;
+        *) echo check ;;
+    esac
 }
 installed_copy_running() {
     [ -n "$(installed_processes)" ]
@@ -140,32 +150,60 @@ describe_pids() {
         echo "    ${pid} $(ps -o args= -p "${pid}" 2>/dev/null || echo '(exited)')"
     done
 }
-# Leaves nothing running from the installed copy, or returns 1 having changed nothing it started
-# with. A check is waited for and never stopped: it would publish half a run, and one asleep in its
-# splay is indistinguishable from one working. The checks go first so that giving up on one leaves
-# the menubar copy running as it was. The menubar copy is asked to quit through its own quit
+# Takes the checks lock exclusively and without waiting, as the updater's install does
+# (UpdateDirectoryLock); returns 1 while a check holds it. flock belongs to the open file, so
+# descriptor 9 keeps the lock after the Python that took it exits, until release_checks_lock or the
+# end of this script. Never called in a subshell, which would drop it.
+take_checks_lock() {
+    [ -d "${CHECKS_LOCK%/*}" ] || return 0
+    exec 9>>"${CHECKS_LOCK}"
+    "${PYTHON}" -I -c 'import fcntl, sys
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(1)'
+}
+release_checks_lock() {
+    exec 9>&-
+}
+# Whether nothing the swap must wait for is running. With the lock taken, every scheduled check
+# left is asleep in its start delay: one that wakes finds its bundle replaced, or the lock held, and
+# exits 75 having run nothing (downtimer.run_passes). With the lock held by another copy's check and
+# no scheduled check from this one, there is nothing here to wait for.
+checks_are_idle() {
+    [ -z "$(installed_pids check)" ] || return 1
+    take_checks_lock || [ -z "$(installed_pids scheduled)" ]
+}
+# Leaves nothing running from the installed copy but checks asleep in their start delay, or returns
+# 1 having changed nothing it started with. A running check is waited for and never stopped: it
+# would publish half a run. The checks go first so that giving up on one leaves the menubar copy
+# running as it was. The menubar copy is asked to quit through its own quit
 # handler, which exits 0, so the menubar agent's KeepAlive (SuccessfulExit: false) leaves it down
 # rather than restarting it from the bundle about to be replaced. The first quit asks the operator
 # to let the terminal control Downtimer (Privacy & Security > Automation).
 quit_installed_copy() {
-    local deadline checks
-    checks="$(installed_pids check)"
-    if [ -n "${checks}" ]; then
+    local deadline asleep
+    if ! checks_are_idle; then
         echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) waiting up to ${CHECK_WAIT_SECONDS}s for a check running from ${INSTALLED}:"
-        # shellcheck disable=SC2086  # one pid per word
-        describe_pids ${checks}
+        # shellcheck disable=SC2046  # one pid per word
+        describe_pids $(installed_pids check) $(installed_pids scheduled)
         deadline=$((SECONDS + CHECK_WAIT_SECONDS))
-        while [ -n "${checks}" ] && [ "${SECONDS}" -lt "${deadline}" ]; do
+        while ! checks_are_idle; do
+            if [ "${SECONDS}" -ge "${deadline}" ]; then
+                echo "a check is still running from ${INSTALLED} after ${CHECK_WAIT_SECONDS}s (CHECK_WAIT_SECONDS):" >&2
+                # shellcheck disable=SC2046  # one pid per word
+                describe_pids $(installed_pids check) $(installed_pids scheduled) >&2
+                return 1
+            fi
             sleep 5
-            checks="$(installed_pids check)"
         done
-        if [ -n "${checks}" ]; then
-            echo "a check is still running from ${INSTALLED} after ${CHECK_WAIT_SECONDS}s (CHECK_WAIT_SECONDS):" >&2
-            # shellcheck disable=SC2086  # one pid per word
-            describe_pids ${checks} >&2
-            return 1
-        fi
         echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) the check finished"
+    fi
+    asleep="$(installed_pids scheduled)"
+    if [ -n "${asleep}" ]; then
+        echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) not waiting for a scheduled check asleep before its start:"
+        # shellcheck disable=SC2086  # one pid per word
+        describe_pids ${asleep}
     fi
     [ -n "$(installed_pids menubar)" ] || return 0
     echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) quitting Downtimer (${BUNDLE_ID}, pid $(installed_pids menubar))"
@@ -717,6 +755,8 @@ if [ -n "${INSTALL_DIR}" ]; then
     PREVIOUS_AGENTS="$(agent_digests "${INSTALLED}")"
     rm -rf "${INSTALLED}"
     mv "${INSTALLING}" "${INSTALLED}"
+    # Before the relaunch, whose checks take the lock.
+    release_checks_lock
     echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) installed ${INSTALLED}"
 fi
 # Last, so a relaunch that goes wrong cannot keep the build from finishing anything else.

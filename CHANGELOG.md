@@ -7,6 +7,7 @@ Every release of Downtimer that is published to its update feed is listed here, 
 - *Restart to Update* no longer waits for a scheduled check that is only asleep before its start, which could be up to 30 minutes. While a check is running, a window says *Waiting for a check to finish*, names it, shows how far it is, such as *15 of 16 upstream versions done*, and restarts by itself when it ends. *Cancel* keeps the update for later. The button in the Resolutions window's title bar opens that window too, where before it did nothing you could see. Updating from an earlier build can still wait for that build's sleeping checks once.
 - A repository no longer fails the Git square for a linked worktree of its own inside it, such as the `.claude/worktrees/` a coding agent makes, which `git status` shows as the untracked folder `.claude/`. The worktree's work is named beside the repository's, and the repository is never offered for removal while one is inside it. Any other untracked file there still counts.
 - *Duplicate recipe repos have work not on any remote* says which repository fails the light and why, names what each one has that no remote does, and gives each a command that shows it, where before it said only *No single command fixes this one*.
+- `build.sh` installs over a copy whose scheduled checks are only asleep before their start, which could be up to 30 minutes. Before, it waited 5 minutes for them, then stopped with exit 2 and installed nothing. It still waits for a check that is running.
 
 ## [0.1.1+20261228.0930] - 2026-12-28
 

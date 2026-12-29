@@ -181,6 +181,7 @@ docs/design-complexity.md settings and states counted against the purpose; an ea
 docs/ux-guided-flow.md    why the work exists, the categories by kind, and the side-quests plan
 docs/resolution-ranking.md the operator's expert, effort and impact table the wheel and Expert switch read
 docs/roadmap.md           what blocks a first release, and what waits until after
+docs/vm-tests/            one record per test run in a clean-Mac VM, named by date and topic
 docs/open-sourcing.md     every outstanding upstream issue, patch and recipe change, with draft text
 docs/help/front-page.md   the Help book's front page: what downtimer does and never does
 docs/help/lights.md       the Help book's page on the three lights, failing and optional work
