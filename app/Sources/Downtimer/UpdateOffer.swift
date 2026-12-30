@@ -128,7 +128,8 @@ final class UpdateOffer: ObservableObject {
         var signing: SigningReader
         var transport: UpdateTransport
         var unpack: (URL, URL) throws -> Void
-        /// A menu open, a window on screen, or a check running: an auto-restart waits for none.
+        /// A menu open, a window in use (`WindowUse`), or a check running: an auto-restart waits
+        /// until there is none.
         var isBusy: () -> Bool
         var arm: (_ layout: UpdateLayout, _ from: String, _ to: String) -> String?
         /// Starts the installed build; nil when something is starting it, else why nothing is.
@@ -579,9 +580,13 @@ final class UpdateOffer: ObservableObject {
         guard retryTimer == nil else { return }
         attemptAutoRestart()
         guard isStaged else { return }
-        retryTimer = Timer.scheduledTimer(withTimeInterval: Self.autoRestartRetry, repeats: true) { _ in
+        // In the common modes: in the default one a modal alert stops the timer, so an alert left
+        // open would hold the update back for as long as it stayed there.
+        let timer = Timer(timeInterval: Self.autoRestartRetry, repeats: true) { _ in
             Task { @MainActor in self.attemptAutoRestart() }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        retryTimer = timer
     }
 
     private func attemptAutoRestart() {

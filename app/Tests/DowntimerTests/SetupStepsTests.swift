@@ -534,9 +534,12 @@ final class SetupStepsTests: XCTestCase {
             ))
         }
         XCTAssertEqual(schedule("apple"), FootprintMenu.Schedule(interval: 1800, splay: 600))
-        XCTAssertNotNil(schedule("thirdparty"))
-        XCTAssertNotNil(schedule("git"))
+        XCTAssertEqual(schedule("git"), FootprintMenu.Schedule(interval: 5400, splay: 900))
+        XCTAssertEqual(schedule("thirdparty"), FootprintMenu.Schedule(interval: 10800, splay: 1800))
         XCTAssertNil(schedule("nonexistent"))
+        XCTAssertNil(FootprintMenu.longestGap([]))
+        XCTAssertNil(FootprintMenu.longestGap([["Minute": 0], ["Hour": 1, "Minute": 0]]))
+        XCTAssertEqual(FootprintMenu.longestGap([["Hour": 1, "Minute": 0], ["Hour": 7, "Minute": 0]]), 18 * 3600)
     }
 
     /// Only an interpreter that is not there stops every check; one below the bar's 3.15 still

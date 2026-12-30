@@ -31,8 +31,12 @@ enum MainMenu {
         NSApp.mainMenu = main
     }
 
+    /// When a window was last shown, which `WindowUse` counts as using it.
+    private(set) static var lastWindowShown = Date.distantPast
+
     /// Call when a window becomes visible: the app needs a Dock presence to own a menu bar.
     static func beginWindowedSession() {
+        lastWindowShown = Date()
         install()
         if NSApp.activationPolicy() != .regular {
             NSApp.setActivationPolicy(.regular)

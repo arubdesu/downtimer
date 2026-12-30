@@ -849,8 +849,8 @@ RESIGNATION_LAST_ERROR = "; last error: "
 def splay_and_wait(maximum_seconds: int, label: str) -> float:
     """Sleep a uniformly random 0..maximum_seconds before doing any work.
 
-    launchd's StartInterval fires on a schedule anchored to load time, so every machine that
-    installed this at the same moment would hit the same upstream in the same second. Spreading
+    launchd starts a check at fixed times by the clock (StartCalendarInterval), so every Mac
+    awake at that minute would hit the same upstream in the same second. Spreading
     over a window wide enough to cross minute boundaries keeps a fleet from arriving together;
     with the default 600s window two random hosts share a second with p=1/600 and a minute with
     p=1/10. SystemRandom because a seeded PRNG would resynchronize hosts built from one image.

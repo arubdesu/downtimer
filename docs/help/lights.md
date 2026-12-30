@@ -1,20 +1,38 @@
 # The three lights
 
-Downtimer's menubar icon is three small squares, called lights. From left to right they are the **Apple** light, the **Git** light and the **Third-party** light. Each light is one check, and each check answers yes or no: either everything it looked at is current, or it found something you can fix. There is no "almost".
+Downtimer's menubar icon is three small squares, called lights in our [glossary](https://github.com/arubdesu/downtimer/blob/main/docs/glossary-tour.md). Like traffic lights there are several states, but our coloring scheme helps indicate only one thing confidently: if action is required. We call a checks result a 'finding' and describe an actionable finding under a category 'blocking' that specific light.
+
+From left to right (or top to bottom, when the preference to stack them vertically is chosen) they are the **Apple** light, the **Git** light and the **Third-party** light. Each light is one category of checks, and the summary answers 100% verifiably current or not*: either it found something actionable, or you can reasonably ignore it for now (unless you have time for [Side Quests](https://github.com/arubdesu/downtimer/blob/main/docs/glossary-tour.md#other-windows)!). There is no "almost" or shades of grey or excessive human thought required - we want you to get in and out easily or we don't attract your attention.
 
 ## Reading the squares
 
-A square shows its answer by its shape. The colors can be changed in **Settings** > **All Settings** > **This app**, and the macOS setting *Differentiate without color* (System Settings > Accessibility > Display) removes them, so read the shape:
+A square shows its state by its shape. The colors can be changed in **Settings** > **All Settings** > **This app**, and the macOS setting *Differentiate without color* (System Settings > Accessibility > Display) removes them, so while orange is the default for accessibility, this is the generic way to interpret them:
 
 | Square in the menubar | Mark in the menu | Means |
 | --- | --- | --- |
 | Filled | ■ | **Failing.** This light found something you can fix. |
 | Hollow | □ | **Passing.** Nothing to do. |
-| Half filled, split corner to corner | ◩ | **Not known.** There is no result yet, or the last result is more than six hours old, so it is too old to trust. |
+| Half filled, split corner to corner | ◩ | **Not known.** There is no result yet, or the last result is more than six hours old, so it is too old to trust. *Should be exceedingly rare*. |
 
 While a light is being checked, its square flashes hollow.
 
-The Git light is off until you turn it on, because only people who keep code repositories need it. With it off the icon shows two squares. To turn it on, open **Settings**, choose the **Setup** tab, and turn on **Check Git repositories** under **Advanced**. While Python or AutoPkg, the two tools downtimer needs to check your apps at all, is missing, the middle position shows an outlined triangle instead. If you have turned the Git light on, the triangle appears there only while git itself can't be used. Whatever is missing, the menu has a △ **Setup** row that names each missing tool and what adding it unlocks. **Open Setup…** in that row takes you to the Setup tab. The triangle goes away when Python and AutoPkg (and git, with the Git light on) are present.
+The Git light is off until you turn it on, because only people who keep code repositories need it. With it off the icon shows two squares. To turn it on, open **Settings**, choose the **Setup** tab, and turn on **Check Git repositories** under **Advanced**. While Python or AutoPkg, (the two tools downtimer needs to check your apps at all) is missing, the middle position shows an outlined triangle instead. If you have turned the Git light on, the triangle appears there only while git itself can't be used. Whatever is missing, the menu has a △ **Setup** row that names each missing tool and what adding it unlocks. **Open Setup…** in that row takes you to the Setup tab. The triangle goes away when Python and AutoPkg (and git, with the Git light on) are present.
+
+## How often each light is checked
+
+| Light | Time between checks | Random wait before a check starts | Why this often |
+| --- | --- | --- | --- |
+| Apple | 30 minutes | up to 10 minutes | The lightest check, about one second of processor time, and Apple's servers are expected to answer without delay. |
+| Git | 90 minutes | up to 15 minutes | It reads every folder of code and asks each configured remote/server what is new, roughly timed to use CPU resources for about one minute when checking the status of 110 folders. |
+| Third-party | 3 hours | up to 30 minutes | The heaviest check, about two minutes of processor time. It asks the developer of each app, and sometimes downloads an installer to learn its version. |
+
+These times are chosen so that you hear about a change soon, without a cost you would notice. A check that finds the same things as the last one marks nothing as new. The random wait keeps many Macs from asking the same server at the same moment.
+
+The processor times were measured on the developer's Mac, an M4 Pro with 12 cores. Over a whole day there, the three checks together used about 2.5% of one core, and the Third-party check downloaded about 540 MB on a typical day. Yours depends on how many apps and folders of code you have. To see your own Mac's figures, open **Settings**, choose the **Setup** tab, and turn on **Show a Footprint menu in the status menu** under **Advanced**.
+
+A check that comes due while your Mac sleeps runs once after it wakes, after its random wait. Until then its square can be half filled. **Run all checks** in the menu checks everything at once, and **Re-scan** in a light's submenu checks only that light.
+
+There is no setting for these times yet.
 
 ## What failing means
 

@@ -149,6 +149,7 @@ app/…/UpdateVerification.swift Ed25519 via CryptoKit; team and notarization vi
 app/…/UpdateStaging.swift     download and stage beside the app; swap under the run locks
 app/…/UpdateHealth.swift      the health check after a restart, and the --rollback watcher
 app/…/UpdateOffer.swift       the updater's preferences, its isStaged state and the restart
+app/…/WindowUse.swift         whether an open window is in use, which an automatic restart waits for
 app/…/UpdateHandover.swift    a root-owned copy: whether the Mac is managed, the one-time chown
 app/…/UpdateCheckWindow.swift Check for Updates…: names a newer build and its notes, Install, the restart
 app/Tests/DowntimerTests/ XCTest: model decoding, typography, icon geometry, layout

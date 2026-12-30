@@ -4,6 +4,14 @@ Every release of Downtimer that is published to its update feed is listed here, 
 
 ## [Unreleased]
 
+## [0.1.1+20261230.0620] - 2026-12-30
+
+- The nightly build `0.1.1 (20261230.0620)`.
+- With `UpdateAutoRestart` on, an open window no longer holds an update back once nobody has used it for an hour. A window behind other apps counts from when Downtimer was last in front, and one left in front counts from the last key press or pointer movement on the Mac. An alert left open no longer holds one back either.
+- The checks run at times by the clock, so one that came due while the Mac slept runs once after it wakes. Before, the countdown stopped during sleep, and a square could stay half filled for hours after a night's sleep.
+- When macOS refuses to register a check's background agent again after an update, the next launch tries again. Before, the build was recorded as registered, and a changed schedule would not have taken effect.
+- One text value from osquery that is not UTF-8 no longer ends the rest of that check's osquery queries. The bad bytes show as `�`.
+- Help says how often each light is checked, why, and what the checks cost a Mac, in *How often each light is checked* on the page about the three lights.
 - The disk image is about 16% smaller, 9.1 MB in place of 10.8 for the same app. It is made uncompressed and then compressed, because `hdiutil` packs the app's small files badly when it does both at once.
 
 ## [0.1.1+20261229.0800] - 2026-12-29
@@ -100,6 +108,7 @@ Every release of Downtimer that is published to its update feed is listed here, 
 - The splash page at `https://downtimer.jp.net`, from `site/`, published the same day, with the download, the getting-started guide rendered on the site, and a disclosure of how the app was made.
 
 [Unreleased]: https://github.com/arubdesu/downtimer/commits/main
+[0.1.1+20261230.0620]: https://upd8s.downtimer.jp.net/releases/0.1.1/20261230.0620/Downtimer-0.1.1-20261230.0620.dmg
 [0.1.1+20261229.0800]: https://upd8s.downtimer.jp.net/releases/0.1.1/20261229.0800/Downtimer-0.1.1-20261229.0800.dmg
 [0.1.1+20261228.0930]: https://upd8s.downtimer.jp.net/releases/0.1.1/20261228.0930/Downtimer-0.1.1-20261228.0930.dmg
 [0.1.1]: https://upd8s.downtimer.jp.net/releases/0.1.1/20261228.0505/Downtimer-0.1.1-20261228.0505.dmg

@@ -69,6 +69,9 @@ enum AgentRegistration {
         var reregistered = false
         /// Whether it was unregistered because its light is off.
         var unregisteredOff = false
+        /// Whether macOS refused the registration. The status can still read `.enabled` then, for
+        /// the registration an earlier build made, whose schedule and arguments launchd keeps.
+        var refused = false
 
         /// The label launchd knows it by, which is the file name without `.plist`.
         var label: String {
@@ -138,8 +141,10 @@ enum AgentRegistration {
     /// unregistering first when the executable changed. A failure to unregister something that
     /// was never registered is expected and ignored.
     ///
-    /// The build is recorded only when every agent ends `.enabled`, so a refused or unapproved
-    /// registration is attempted again next launch rather than remembered as done.
+    /// The build is recorded only when every agent ends `.enabled` and none was refused, so a
+    /// refused or unapproved registration is attempted again next launch rather than remembered
+    /// as done. The status alone does not say so: seen on 2026-12-29 after an update, both
+    /// checks' registrations answered "Operation not permitted" and still read `.enabled`.
     ///
     /// The Git agent is one of them only while the Git light is on. Off, it is never registered,
     /// and unregistered when a launch finds it registered, so it no longer wakes to do nothing.
@@ -177,7 +182,8 @@ enum AgentRegistration {
         // Only the agents that should be registered decide whether the build is recorded: one
         // left unregistered because its light is off is the intended end state.
         let settled = outcomes.filter { wanted.contains($0.plistName) }
-        if let running, running != last, settled.allSatisfy({ $0.status == .enabled }) {
+        if let running, running != last,
+            settled.allSatisfy({ $0.status == .enabled && !$0.refused }) {
             recordRegistered(running, in: defaults)
         }
         return (outcomes, gateSummary(last: last, running: running, due: due))
@@ -198,7 +204,8 @@ enum AgentRegistration {
             let status = registrar.status(plistName)
             return Outcome(
                 plistName: plistName, registered: status == .enabled, status: status,
-                failure: error.localizedDescription, reregistered: true
+                failure: error.localizedDescription, reregistered: true,
+                refused: (error as NSError).code != kSMErrorAlreadyRegistered
             )
         }
     }

@@ -1322,7 +1322,6 @@ Measured 2026-12-17 read-only on this Mac: 24 products have more than one cache 
 - **Rust:** Apache's `thrift` with code generated from `osquery.thrift`, on a socket with its own timeouts, plus a text reader of about 25 lines for values that are not UTF-8. The two Rust osquery libraries never stop waiting for an osquery that does not answer.
 - **Go:** osquery-go's generated code on a buffered socket, which skips the library's 200 ms wait and reads 50,000 rows in 78 ms against its 679. The SOFA tables need no osquery at all when called as a library.
 - **Swift:** a library written by hand, 613 lines for the whole interface, tested as client and table server ([*Swift library*](native-code.md#swift-library)).
-- **A fault in today's client:** one value that is not UTF-8 ends the light's shared osquery session. It can be fixed in `daemon/osquery_client.py` before any of this.
 - **Until the callers move:** the daemon's lights are Python, so the helper takes their queries and prints JSON. One helper has to stay connected for a whole light, since each new `osqueryi` costs its extension's 3 seconds again.
 - **Tables too:** Rust, Go and Swift each served a table to `osqueryi`, so the two Python extensions in `osquery-extensions/`, which import the vendored packages, can move as well. Decisions *osquery: Thrift client, and `--extensions_autoload`* and *The Python and Go extensions stay redundant, deliberately* change with it.
 - **Not tested:** the automatic table for app usage, osquery older than 5.24.1, and any of it on macOS 26.
@@ -1355,9 +1354,25 @@ Measured 2026-12-17 read-only on this Mac: 24 products have more than one cache 
 
 ### T72 · Run the checks a sleeping Mac missed
 
-- **Status:** open, found on 2026-12-30 when the operator asked why two squares were half filled.
-- **What happens:** a square is half filled when its last result is over six hours old (`StatusStore.stalenessThreshold`). A check's schedule does not run while the Mac sleeps: launchd's manual says a `StartInterval` that comes due during sleep is missed. So after a night's sleep, the Git and third-party squares have no answer until up to 90 minutes and 3 hours of waking time have passed, plus the start delay. On the operator's Mac the Git check went more than six hours without a run 15 times in three weeks, and the third-party one 12 times.
-- **Ships as:** soon after the Mac wakes, each check whose result is older than its own schedule runs once.
-- **How:** the agents use `StartCalendarInterval` in place of `StartInterval`. launchd's manual says such a job starts when the Mac wakes, once however many times it was due, and the start delay already keeps Macs from asking at the same second. It needs no app running. To be measured across a real sleep before it ships. The other way is the menubar app starting overdue checks on `NSWorkspace.didWakeNotification`.
-- **Also:** the menu's row says only the light's name when it is half filled. It could say how old the result is, such as *last checked 10 hours ago*.
-- **Where:** `app/Sources/Downtimer/AppDelegate.swift`, `app/LaunchAgents/`, `app/Sources/Downtimer/Status.swift`.
+- **Status:** built on 2026-12-30, and not seen across a real sleep yet. The three check agents use `StartCalendarInterval`, which launchd's manual says starts a job once at the wake ([*Scheduling*](daemon.md#scheduling) has the schedules and why `StartInterval` left squares half filled for hours).
+- **Ships as:** a check that came due while the Mac slept runs once after it wakes.
+- **To measure before a release relies on it:** with a build that has the new schedules installed, one night's sleep. `apple.log`, `git.log` and `thirdparty.log` in `~/Library/Logs/Downtimer` should each have a `splaying` line within a minute of the wake `pmset -g log` shows. Also whether a dark wake counts as the wake: from 2026-12-23 to 2026-12-30, 65 of 232 Apple, 25 of 85 Git and 9 of 45 third-party starts were in one, and one that lasts seconds pauses the check until the next.
+- **Left:** the menu's row says only the light's name when its square is half filled. It could say how old the result is, such as *last checked 10 hours ago* (`app/Sources/Downtimer/AppDelegate.swift`, `app/Sources/Downtimer/Status.swift`).
+
+### T73 · Let a person set how often a light is checked, with a floor from their own Mac's measurements
+
+- **Status:** open, asked for by the operator on 2026-12-30. The defaults stay at 30 minutes, 90 minutes and 3 hours.
+- **Ships as:** the time between a light's checks can be made longer in Settings, and shorter only down to a floor worked out from what that light's checks cost on this Mac. The field shows the floor and the figure behind it.
+- **Proposed floor:** a light may average 1% of one processor core, so its floor is the median processor time of its recorded runs divided by 1%. `footprint.json` already keeps the last 50 runs of each light. On the operator's Mac (M4 Pro, 110 repositories), read on 2026-12-30:
+
+| Light | Processor time per check, median | Average use at today's schedule | Floor at 1% |
+| --- | --- | --- | --- |
+| Apple | 1.0 s | 0.06% of one core | 2 minutes |
+| Git | 56.9 s | 1.05% | 95 minutes |
+| Third-party | 128.2 s | 1.19% | 214 minutes |
+
+- **What that says:** Git and third-party are already slightly past 1% here, so neither should run more often on this Mac. A default is never raised by the floor, only a shorter choice is refused.
+- **What processor time does not limit:** Apple's servers, which every Apple check asks, so its floor stays 30 minutes until [the full-scan question](roadmap.md#the-apple-lights-full-softwareupdate---list-scan-every-30-minutes) is answered. GitHub's 60 anonymous calls an hour from one address, which the Git and third-party checks share. Downloads: the third-party check received a median of 542 MB a day from 2026-12-18 to 2026-12-29, and 960 MB at most. Battery is not measured, because the energy of the tools a check starts is recorded only with `FootprintMeasureChildren` on.
+- **How:** the schedules are in plists inside the signed app, so a setting cannot change them. launchd starts each agent on a fixed, shorter tick, and `Downtimer Checks` exits before it starts Python when the light's last result is newer than the chosen time. T72 can use the same test.
+- **Changes with it:** a square goes half filled after six hours (`StatusStore.stalenessThreshold`), so a light checked less often than that needs a limit that follows its own schedule. *How often each light is checked* in [the Help page](help/lights.md#how-often-each-light-is-checked) says there is no setting.
+- **Where:** `daemon/footprint_store.py`, `daemon/dtconfig.py`, `app/Sources/Downtimer/DowntimerApp.swift`, `app/Sources/Downtimer/Status.swift`, `app/LaunchAgents/`, Settings → All Settings.

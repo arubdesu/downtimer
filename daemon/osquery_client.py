@@ -200,6 +200,7 @@ def open_session(
 
     try:
         client = _extension_client(path=socket_path)
+        read_text_tolerantly(client)
     except Exception as client_error:  # noqa: BLE001 - whatever the vendored client raises
         close_session(session)
         return None, "could not create osquery client: {}".format(client_error)
@@ -223,6 +224,24 @@ def registered_count(row: Any) -> Optional[int]:
         return int(row.get("registered", "0") or "0")
     except (AttributeError, TypeError, ValueError):
         return None
+
+
+def read_text_tolerantly(client: Any) -> None:
+    """Read a value that is not UTF-8 with U+FFFD in place of each bad byte, where Thrift's own
+    `readString` raises. Raised mid-reply, it left the stream at an unknown point, so
+    `timed_query` spent the session and the light lost every query after it to one bad value.
+
+    Set on the client's protocol, which its manager shares. A client without the vendored layout
+    is left as it is, and a bad value there spends the session as before."""
+    protocol = getattr(client, "_protocol", None)
+    read_binary = getattr(protocol, "readBinary", None)
+    if protocol is None or read_binary is None:
+        return
+
+    def read_string() -> str:
+        return bytes(read_binary()).decode("utf-8", "replace")
+
+    protocol.readString = read_string
 
 
 def connect_session(

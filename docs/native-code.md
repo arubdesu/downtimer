@@ -80,7 +80,7 @@ How each one behaves when something is wrong:
 
 | Client | osquery accepts and never answers, limit 2 s | A value that is not UTF-8 | The query after it |
 | --- | --- | --- | --- |
-| Python, vendored Thrift (today) | stops at 2.3 s | error | the session has ended |
+| Python, vendored Thrift, on 2026-12-29 | stops at 2.3 s | error | the session has ended |
 | Rust, `thrift` and generated code | stops at 2.2 s | error | error, needs a new connection |
 | Rust, the same with a 25-line text reader | not run, same socket code | reads it with `U+FFFD` | answers |
 | Rust, osquery-rs-sdk 0.2.0 | never stops | never stops | not reached |
@@ -91,7 +91,7 @@ How each one behaves when something is wrong:
 
 An emoji, a null, a text with a NUL in it and an SQL error read the same in all of them.
 
-**The Python client has this fault today.** One value that is not UTF-8 raises `UnicodeDecodeError`, and `timed_query` then ends the whole shared session. How often a real table returns such a value is not known.
+**The Python client reads such a value too, since 2026-12-30.** `osquery_client.read_text_tolerantly` puts `U+FFFD` in place of each bad byte. The table's first row is from the day before, when the value raised `UnicodeDecodeError` and `timed_query` ended the whole shared session. How often a real table returns such a value is not known.
 
 **A wrong extension file ends `osqueryi`.** Given the extension's Linux build, `osqueryi` logged `Could not start extension process … error: 8` and crashed a few seconds later. The signature check refuses such a file before downtimer uses it.
 

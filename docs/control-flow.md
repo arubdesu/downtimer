@@ -629,8 +629,8 @@ flowchart LR
     logged16["build_caches.py"]
     logged17["app_usage.py"]
     logged18["github_forks.py"]
-    logged19["download_versions.py"]
-    logged20["osquery_client.py"]
+    logged19["osquery_client.py"]
+    logged20["download_versions.py"]
     logged21["cask_hints.py"]
     logged22["artifacts.py"]
     logged23["download_gate.py"]
@@ -720,9 +720,9 @@ flowchart LR
 | `app_usage.py` | 699 | 2 | **0** |
 | `binary_version.py` | 673 | 0 | **0** |
 | `github_forks.py` | 634 | 1 | **0** |
+| `osquery_client.py` | 587 | 4 | **0** |
 | `download_versions.py` | 585 | 1 | **0** |
 | `footprint.py` | 573 | 0 | **0** |
-| `osquery_client.py` | 568 | 4 | **0** |
 | `hook_tools.py` | 555 | 0 | **0** |
 | `coverage_report.py` | 517 | 0 | **0** |
 | `cask_hints.py` | 506 | 4 | **0** |

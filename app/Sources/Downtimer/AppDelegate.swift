@@ -301,10 +301,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The same three things that keep a hand-off from quitting: an open menu, a window on screen,
-    /// or a check this copy started. An automatic restart waits for all three to clear.
+    /// What an automatic restart waits for: an open menu, a window in use, or a check this copy
+    /// started. A hand-off waits for any open window; `WindowUse` says when this one stops.
     private var updaterMayNotRestart: Bool {
-        rootMenuOpen || NSApp.activationPolicy() == .regular || !runningChecks.isEmpty
+        let window = WindowUse(
+            isOpen: NSApp.activationPolicy() == .regular, isFront: NSApp.isActive,
+            lastUsed: max(lastInFront, MainMenu.lastWindowShown),
+            sinceInput: WindowUse.secondsSinceInput()
+        )
+        return rootMenuOpen || !runningChecks.isEmpty || window.holdsRestart(now: Date())
+    }
+
+    /// When this copy last stopped being the front app.
+    private var lastInFront = Date.distantPast
+
+    func applicationDidResignActive(_ notification: Notification) {
+        lastInFront = Date()
     }
 
     /// stderr for a copy run from a terminal, and the unified log for every other launch:

@@ -15,6 +15,7 @@ Downtimer never runs that command. It hands the command to you, and you decide w
 | To | Read |
 | --- | --- |
 | install it on your own Mac | [docs/getting-started.md](docs/getting-started.md) |
+| see how often each light is checked, and why | [docs/help/lights.md](docs/help/lights.md#how-often-each-light-is-checked) |
 | deploy it to managed Macs and stop the consent prompts | [docs/deployment.md](docs/deployment.md) |
 | understand how updates are published and installed | [docs/auto-update.md](docs/auto-update.md) |
 | publish a release or change the splash page | [docs/releasing.md](docs/releasing.md) |

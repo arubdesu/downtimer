@@ -402,12 +402,22 @@ class HelpBookFromTheRepository(unittest.TestCase):
                 self.assertTrue(os.path.isfile(os.path.join(localized, page)), page)
             self.assertEqual(unresolved_links(localized), [])
 
+    # "the orange square", "the light turns red": a state named by a hue the palette can change.
+    # Naming the palette's own colors, as in "orange is the default", is not that.
+    STATE_BY_COLOR = re.compile(
+        r"\b(?:red|green|orange|blue|amber|yellow) (?:square|light|mark|icon|state)s?\b"
+        r"|\b(?:square|light|mark|icon)s? (?:is|are|turns?|goes|shows?|becomes?|stays?) "
+        r"(?:red|green|orange|blue|amber|yellow)\b"
+    )
+
     def test_the_lights_page_names_no_state_by_color(self) -> None:
         # The palette is configurable, so a state is failing, passing or not known, never a hue.
+        for named in ("an orange square", "the light turns red", "both squares are green"):
+            self.assertIsNotNone(self.STATE_BY_COLOR.search(named), named)
+        self.assertIsNone(self.STATE_BY_COLOR.search("orange is the default"))
         with open(os.path.join(ROOT, help_book.LIGHTS_DOCUMENT)) as handle:
             lights = handle.read().lower()
-        for color in ("red", "green", "orange", "blue", "amber", "yellow"):
-            self.assertIsNone(re.search(r"\b{}\b".format(color), lights), color)
+        self.assertIsNone(self.STATE_BY_COLOR.search(lights))
         for light in ("## the apple light", "## the git light", "## the third-party light"):
             self.assertIn(light, lights)
 

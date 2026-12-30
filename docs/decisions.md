@@ -1180,6 +1180,10 @@ Then a copy opened by hand quits once the menubar agent is `.enabled` and launch
 
 **Cost:** worst-case run time is long — four retryable operations at defaults can exceed ten minutes, plus up to ten of splay. Still inside the 30-minute interval, and overlapping runs are lock-protected.
 
+**Amended 2026-12-30: the schedules are times by the clock.** The three check agents use `StartCalendarInterval` in place of `StartInterval`, whose countdown stops while the Mac sleeps and left squares half filled for hours after a night's sleep. The splay matters more with it, since every Mac now starts a check at the same minute.
+
+**Cost of the amendment:** a check can run twice close together, when a login or a wake starts one just before a time in its schedule.
+
 **Amended 2026-10-27: an error no retry can fix is not retried.** `retry_with_backoff` takes a `stop_on` predicate, and an error it matches returns at once, unwrapped. Light 3's recipe checks stop on GitHub's rate limit after one attempt, because its reset is an hour and two sets of retries spent three to four minutes per refused recipe inside it; see *A rate limit is not a failure*. "Lock-protected" also had to be made true: it meant the status write under `status.json.lock` only, and two runs of one light could and did overlap. Each light now holds its own `run-<light>.lock` from start to publication, and a second run of it does nothing.
 
 ## 74. downtimer keeps its own autopkg cache
@@ -1849,6 +1853,12 @@ A report with only the menubar's time is from a copy that quit before its probes
 **Why:** taking the choice from an administrator is unacceptable, and so is forcing an update on one. An organization that delivers downtimer through munki or AutoPkg turns this off by profile and keeps its own channel; one that wants its own feed forces `UpdateFeedURL` instead.
 
 **Cost:** two more preferences and a managed one to document. A restart nobody chose is still possible when someone sets `UpdateAutoRestart`, which is their choice to make.
+
+**Amended 2026-12-30 (operator): with `UpdateAutoRestart` on, a window nobody is using does not hold an update back.** A window left open behind other apps, or in front on a Mac nobody is at, blocked every hands-free update for as long as it stayed open, which defeats a setting whose whole point is not waiting for a person. The restart now waits for a window only while Downtimer is the front app with input on the Mac in the last hour, or for an hour after it was last in front. An open menu and a running check still hold it back. The setting stays off by default, and `UpdatesDisabled` still wins.
+
+**Cost of the amendment:** the window closes and is not opened again, and text typed in a Settings field and not saved is lost. The hour is fixed: a setting for it was put off by the operator.
+
+**Rejected for the amendment:** Munki's application usage database. It has one row per app and event with the time of the last activation, not of leaving the front, and a Mac without Munki has none.
 
 **Amended 2026-12-17: a build staged before updates were turned off is deleted.** With `UpdatesDisabled` true, from any layer, the next check, or the next launch, deletes `staged/` and `staged.json` and logs `deleted build <build>, staged before updates were turned off`. Only a build `staged.json` names is deleted, and nothing while `install.json` records an interrupted install, when `staged/` may contain the version that was installed, which a rollback needs (amended 2026-12-25 with decision *An update swaps beside the app under all three run locks, and keeps one previous version*: a swap no longer leaves `staged/` without `staged.json`). `previous/` is never touched, so a rollback still works after updates are turned off. The operator left this recommendation unticked and did not object to it being built.
 
@@ -2559,7 +2569,7 @@ Installed first, because Foundation starts a child with every signal's default a
 
 **Cost:** the page reads less sure of itself than the code may deserve, and someone has to remember to change it back after the clean-Mac test.
 
-**Amended 2026-12-29: the forced rollback passes on a clean macOS 27.3.1 and 26.6.2** ([record](vm-tests/2026-12-29-forced-rollback.md)), so the page and the guide may say the updater puts the previous build back. The operator writes that text, so both places are on the roadmap's list for it.
+**Amended 2026-12-29: the forced rollback passes on a clean macOS 27.3.1 and 26.6.2** ([record](vm-tests/2026-12-29-forced-rollback.md)), so the page and the guide may say the updater puts the previous build back. Both say so since 2026-12-30.
 
 ## 189. Wrangler is a pinned development dependency of the Worker, and the release uses that copy
 

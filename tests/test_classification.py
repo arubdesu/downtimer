@@ -4112,9 +4112,25 @@ class QuitIsHonoredByTheAgentThatKeepsTheIconUp(unittest.TestCase):
             with self.subTest(agent=suffix):
                 agent = self.agent(suffix)
                 self.assertNotIn("KeepAlive", agent)
-                self.assertIn("StartInterval", agent)
+                # Its countdown stops while the Mac sleeps, so a square stayed unknown for hours.
+                self.assertNotIn("StartInterval", agent)
                 self.assertEqual(agent["BundleProgram"], self.CHECKS_BUNDLE_PROGRAM)
                 self.assertEqual(agent["ProgramArguments"][:2], ["Downtimer", "--run-checks"])
+
+    def test_the_schedules_are_evenly_spaced_and_never_start_two_lights_together(self):
+        """Every 30, 90 and 180 minutes by the clock, with no minute of the day in two agents."""
+        taken: dict = {}
+        for suffix, every in (("apple", 30), ("git", 90), ("thirdparty", 180)):
+            with self.subTest(agent=suffix):
+                minutes = set()
+                for entry in self.agent(suffix)["StartCalendarInterval"]:
+                    hours = [entry["Hour"]] if "Hour" in entry else range(24)
+                    minutes |= {hour * 60 + entry["Minute"] for hour in hours}
+                self.assertEqual(minutes, set(range(min(minutes), 24 * 60, every)))
+                self.assertLess(min(minutes), every)
+                for minute in minutes:
+                    self.assertNotIn(minute, taken)
+                    taken[minute] = suffix
 
     def test_the_checks_app_path_is_one_value_in_the_plists_the_app_and_the_build(self):
         """Three places name the checks executable; one drifting leaves an agent with no program.

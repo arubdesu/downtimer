@@ -585,16 +585,20 @@ final class ChecksHelperIdentityTests: XCTestCase {
 private final class RecordingRegistrar {
     var statuses: [String: SMAppService.Status] = [:]
     var calls: [String] = []
+    /// What `register` throws for an agent, whose status then stays what it was.
+    var errors: [String: NSError] = [:]
 
     var registrar: AgentRegistration.Registrar {
         AgentRegistration.Registrar(
             status: { [unowned self] in self.statuses[$0] ?? .notRegistered },
             register: { [unowned self] in
                 self.calls.append("register \($0)")
+                if let error = self.errors[$0] { throw error }
                 self.statuses[$0] = .enabled
             },
             unregister: { [unowned self] in
                 self.calls.append("unregister \($0)")
+                if let error = self.errors[$0] { throw error }
                 self.statuses[$0] = .notRegistered
             }
         )
@@ -678,6 +682,42 @@ final class GitAgentRegistrationTests: XCTestCase {
             registrar: fake.registrar
         )
         XCTAssertTrue(fake.calls.contains("register \(git)"), "\(fake.calls)")
+    }
+
+    /// Seen after an update: macOS refused both checks' registrations, and their status still read
+    /// enabled for the build before, so the new build was recorded and nothing tried again.
+    func testARefusedRegistrationIsTriedAgainAtTheNextLaunch() {
+        let fake = RecordingRegistrar()
+        AgentRegistration.plistNames.forEach { fake.statuses[$0] = .enabled }
+        fake.errors[git] = NSError(domain: "SMAppServiceErrorDomain", code: 1)
+        let defaults = FakePreferences([:])
+        let first = AgentRegistration.registerAll(
+            gitEnabled: true, runningAs: nil, defaults: defaults, running: built,
+            registrar: fake.registrar
+        )
+        XCTAssertEqual(first.outcomes.filter(\.refused).map(\.plistName), [git])
+        XCTAssertNil(AgentRegistration.lastRegistered(in: defaults))
+        fake.errors = [:]
+        fake.calls = []
+        _ = AgentRegistration.registerAll(
+            gitEnabled: true, runningAs: nil, defaults: defaults, running: built,
+            registrar: fake.registrar
+        )
+        XCTAssertTrue(fake.calls.contains("register \(git)"))
+        XCTAssertEqual(AgentRegistration.lastRegistered(in: defaults), built)
+    }
+
+    func testAnAgentAlreadyRegisteredIsNotARefusal() {
+        let fake = RecordingRegistrar()
+        AgentRegistration.plistNames.forEach { fake.statuses[$0] = .enabled }
+        fake.errors[git] = NSError(domain: "SMAppServiceErrorDomain", code: kSMErrorAlreadyRegistered)
+        let defaults = FakePreferences([:])
+        let outcome = AgentRegistration.registerAll(
+            gitEnabled: true, runningAs: nil, defaults: defaults, running: built,
+            registrar: fake.registrar
+        )
+        XCTAssertEqual(outcome.outcomes.filter(\.refused).map(\.plistName), [])
+        XCTAssertEqual(AgentRegistration.lastRegistered(in: defaults), built)
     }
 
     func testTheMenuNamesNoGitAgentWhileTheLightIsOff() {

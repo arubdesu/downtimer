@@ -62,7 +62,7 @@ Until every tool is present, the menu bar menu shows *Setup — N tools to add*,
 
 ## Updates {#updates}
 
-For now/until we hit 1.0, updates come from the nightly, or unstable, channel. After launch, and then every 24 hours, Downtimer reads the feed it is set to, downloads a newer build beside itself, and checks that it has the release signature and was signed by the same developer and notarized by Apple. A *Restart to Update* button then appears in the Resolutions window, and nothing changes until you click it, unless you set `UpdateAutoRestart`. The updater is designed to put the previous build back if the new one does not pass its health checks, but that rollback has not yet been tested on a clean Mac. The updater is experimental, and one `defaults write` turns it off, as [How updates arrive](getting-started.md#how-updates-arrive) shows.
+For now/until we hit 1.0, updates come from the nightly, or unstable, channel. After launch, and then every 24 hours, Downtimer reads the feed it is set to, downloads a newer build beside itself, and checks that it has the release signature and was signed by the same developer and notarized by Apple. A *Restart to Update* button then appears in the Resolutions window, and nothing changes until you click it, unless you set `UpdateAutoRestart`. The updater puts the previous build back if the new one does not pass its health checks, a rollback tested on clean copies of macOS 27.3.1 and 26.6.2. The updater is experimental, and one `defaults write` turns it off, as [How updates arrive](getting-started.md#how-updates-arrive) shows.
 
 ## What it reads, stores and sends {#privacy}
 

@@ -32,10 +32,18 @@ You write this text and decide each fix. Nobody else edits it unless you ask. Ti
 - [ ] Give *Remove what Downtimer stored* its own heading, so it can be linked.
 - [ ] Move *Reporting a security problem* up a level, out of this section.
 
+**No longer true in the next build, since 2026-12-30:**
+
+- [x] The guide's [How updates arrive](getting-started.md#how-updates-arrive), step 3, says `UpdateAutoRestart` restarts once "no Downtimer window is open". An open window now holds it back only while it is in use: Downtimer in front with someone at the Mac in the last hour, or in front within the last hour. Fixed when you asked, checked 2026-12-30T04:52Z.
+
+**Missing from both pages, since 2026-12-30:**
+
+- [ ] How often each square is checked, and why. The splash page says only "on a schedule", and the guide's [What the first run shows](getting-started.md#what-the-first-run-shows) gives only the random wait. Help has it in [How often each light is checked](help/lights.md#how-often-each-light-is-checked), which either page can link: every 30 minutes for Apple, 90 minutes for Git and 3 hours for third-party.
+
 **No longer true, both since 2026-12-29:**
 
-- [ ] The rollback is tested on a clean Mac now. The splash page's *Updates* says "that rollback has not yet been tested on a clean Mac", and the guide's [How updates arrive](getting-started.md#how-updates-arrive), step 4, says it in bold and explains why in the two sentences after it.
-- [ ] The guide's [MacAdmins Python step](getting-started.md#3-macadmins-python-315) says `installer` in Terminal does not ask for Rosetta 2. On macOS 26 it refuses the pkg without it. Setup's *Copy Install Command* copies this command now, which works on macOS 26 and 27: `(cd "$(mktemp -d)" && pkg="$(ls -t ~/Downloads/python_recommended_signed-*.pkg | head -1)" && spctl --assess --type install "$pkg" && pkgutil --expand "$pkg" full && pkgutil --flatten full/*.pkg python.pkg && sudo installer -pkg python.pkg -target /)`
+- [x] The rollback is tested on a clean Mac now. The splash page's *Updates* says "that rollback has not yet been tested on a clean Mac", and the guide's [How updates arrive](getting-started.md#how-updates-arrive), step 4, says it in bold and explains why in the two sentences after it. Fixed when you asked, checked 2026-12-30T04:52Z.
+- [x] The guide's [MacAdmins Python step](getting-started.md#3-macadmins-python-315) says `installer` in Terminal does not ask for Rosetta 2. On macOS 26 it refuses the pkg without it. Setup's *Copy Install Command* copies this command now, which works on macOS 26 and 27: `(cd "$(mktemp -d)" && pkg="$(ls -t ~/Downloads/python_recommended_signed-*.pkg | head -1)" && spctl --assess --type install "$pkg" && pkgutil --expand "$pkg" full && pkgutil --flatten full/*.pkg python.pkg && sudo installer -pkg python.pkg -target /)` Fixed when you asked, checked 2026-12-30T04:52Z.
 
 **Smaller fixes to the guide and the site:**
 

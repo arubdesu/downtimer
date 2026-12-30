@@ -5,6 +5,7 @@ lock until something killed the process, and every later run exited "already run
 manager here is a fake whose query blocks until the test releases it.
 """
 
+import importlib
 import io
 import os
 import shutil
@@ -137,6 +138,44 @@ class AQueryIsBounded(unittest.TestCase):
         manager.release.set()
         rows, error = osquery_client.query({"manager": manager}, "select 1")
         self.assertEqual((rows, error), ([{"answer": "1"}], None))
+
+
+class AValueThatIsNotUTF8IsRead(unittest.TestCase):
+    """One bad value in a reply used to raise mid-stream and end the light's osquery session."""
+
+    BAD = b"caf\xe9.app"
+
+    def test_a_bad_byte_becomes_a_replacement_character(self) -> None:
+        class Protocol:
+            def readBinary(self) -> bytes:  # noqa: N802 - thrift's own name
+                return AValueThatIsNotUTF8IsRead.BAD
+
+        client = unittest.mock.Mock(_protocol=Protocol())
+        osquery_client.read_text_tolerantly(client)
+        self.assertEqual(client._protocol.readString(), "caf\ufffd.app")
+
+    def test_a_client_without_the_vendored_layout_is_left_alone(self) -> None:
+        osquery_client.read_text_tolerantly(object())
+
+    @unittest.skipUnless(osquery_client.available(), "the vendored bindings are not built")
+    def test_the_vendored_client_reads_the_value_after_a_bad_one(self) -> None:
+        # The bundled protocol over a memory buffer: what follows the bad value is read from
+        # where it starts, which is what lets the session go on.
+        # By name, because the bindings are on the path only once `available()` has put them there.
+        TBinaryProtocol = importlib.import_module("thrift.protocol.TBinaryProtocol")
+        TTransport = importlib.import_module("thrift.transport.TTransport")
+
+        written = TTransport.TMemoryBuffer()
+        writer = TBinaryProtocol.TBinaryProtocol(written)
+        writer.writeBinary(self.BAD)
+        writer.writeString("Zed.app")
+        reader = TBinaryProtocol.TBinaryProtocol(TTransport.TMemoryBuffer(written.getvalue()))
+        with self.assertRaises(UnicodeDecodeError):
+            TBinaryProtocol.TBinaryProtocol(
+                TTransport.TMemoryBuffer(written.getvalue())
+            ).readString()
+        osquery_client.read_text_tolerantly(unittest.mock.Mock(_protocol=reader))
+        self.assertEqual([reader.readString(), reader.readString()], ["caf\ufffd.app", "Zed.app"])
 
 
 # osqueryi's stand-in: an extension in its group that records its pid, then both wait.

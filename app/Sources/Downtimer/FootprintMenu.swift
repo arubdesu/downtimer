@@ -176,8 +176,8 @@ enum FootprintMenu {
     enum FirstRecording: Equatable {
         /// MacAdmins Python is not where the daemon looks: no check runs at all.
         case noInterpreter
-        /// The next scheduled check starts by this time: its last check, plus its agent's
-        /// `StartInterval`, plus the agent's `--splay` window.
+        /// The next scheduled check starts by this time: its last check, plus the longest gap in
+        /// its agent's schedule, plus the agent's `--splay` window.
         case nextCheck(Date)
         /// Nothing says when: no check has finished, or the estimate has passed (the Mac slept).
         case afterFirstCheck
@@ -198,21 +198,35 @@ enum FootprintMenu {
         )
     }
 
-    /// `StartInterval` and the argument after `--splay`, or nil when the plist is not there or
-    /// lacks either, as in an unbundled `swift run`.
+    /// The longest gap between two `StartCalendarInterval` times and the argument after `--splay`,
+    /// or nil when the plist is not there or lacks either, as in an unbundled `swift run`.
     static func schedule(plist url: URL) -> Schedule? {
         guard let plist = NSDictionary(contentsOf: url) as? [String: Any],
-              let interval = plist["StartInterval"] as? Int,
+              let times = plist["StartCalendarInterval"] as? [[String: Int]],
+              let interval = longestGap(times),
               let arguments = plist["ProgramArguments"] as? [String],
               let flag = arguments.firstIndex(of: "--splay"), flag + 1 < arguments.count,
               let splay = Int(arguments[flag + 1])
         else { return nil }
-        return Schedule(interval: TimeInterval(interval), splay: TimeInterval(splay))
+        return Schedule(interval: interval, splay: TimeInterval(splay))
     }
 
-    /// The light's next record. launchd starts the next run `interval` after the last one
-    /// started, which was before it finished, and the run then waits up to `splay`: so it
-    /// starts no later than the last finish plus both. Past that, nothing says when.
+    /// Times with an hour repeat daily, and times with only a minute repeat hourly. A plist that
+    /// mixes the two, or names a day, is not one of ours and has no answer here.
+    static func longestGap(_ times: [[String: Int]]) -> TimeInterval? {
+        let hourly = times.allSatisfy { Set($0.keys) == ["Minute"] }
+        let daily = times.allSatisfy { Set($0.keys) == ["Hour", "Minute"] }
+        guard !times.isEmpty, hourly || daily else { return nil }
+        let period = hourly ? 60 : 24 * 60
+        let minutes = times.map { ($0["Hour"] ?? 0) * 60 + ($0["Minute"] ?? 0) }.sorted()
+        // The last gap runs over the end of the hour or the day to the first time in the next.
+        let following = minutes.dropFirst() + [minutes[0] + period]
+        return zip(minutes, following).map { $1 - $0 }.max().map { TimeInterval($0 * 60) }
+    }
+
+    /// The light's next record. The next time in the schedule is at most `interval` after the
+    /// last finish, and the run then waits up to `splay`: so it starts no later than the last
+    /// finish plus both. Past that, nothing says when.
     static func firstRecording(
         interpreterMissing: Bool, checked: Date?, schedule: Schedule?, now: Date,
         running: Bool = false
